@@ -68,16 +68,18 @@ export default function RightSidebar({
 
   /** AI 出题：点过才有 vid（null = 还没出过题） */
   const [quizVid, setQuizVid] = useState<number | null>(null)
+  /** ★ 每次点「出题」自增 —— 让 effect 在 vid 生效后再发请求 */
+  const [quizSeq, setQuizSeq] = useState(0)
   const quiz = useAiChat(projectRef, quizVid, 'challenge', false)
-  const quizText = (() => {
-    const last = quiz.items.length ? quiz.items[quiz.items.length - 1] : null
-    if (!last) return ''
-    return String(
-      (last as { answer?: string; text?: string }).answer ??
-        (last as { text?: string }).text ??
-        '',
-    )
-  })()
+  // ★ QaItem 的答案字段是 `a`（不是 answer/text）
+  const quizText = quiz.items.length ? String(quiz.items[quiz.items.length - 1].a || '') : ''
+
+  useEffect(() => {
+    if (!quizVid || !quizSeq) return
+    // ★ 必须放在 effect 里：点按钮时刚 setQuizVid，同一轮闭包里的 quiz.vid 仍是 null
+    void quiz.ask('请按 system 的要求，对这个节点出题。', undefined, 'questions')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quizVid, quizSeq])
 
   /** 知识点 */
   const [concepts, setConcepts] = useState('')
@@ -426,14 +428,8 @@ export default function RightSidebar({
                                 busy={quiz.busy}
                                 disabled={!node.vid}
                                 onClick={() => {
-                                  if (quizVid !== node.vid) setQuizVid(node.vid)
-                                  if (!quiz.busy) {
-                                    void quiz.ask(
-                                      '请按 system 的要求，对这个节点出题。',
-                                      undefined,
-                                      'questions',
-                                    )
-                                  }
+                                  setQuizVid(node.vid)
+                                  setQuizSeq((n) => n + 1)
                                 }}
                               />
                               {quizText ? <CopyCell text={quizText} /> : null}

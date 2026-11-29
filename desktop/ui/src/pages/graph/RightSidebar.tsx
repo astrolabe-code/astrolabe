@@ -256,6 +256,7 @@ export default function RightSidebar({
                       这里显示它的完整信息
                     </div>
                   ) : (
+                    <>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                       <thead>
                         <tr>
@@ -380,65 +381,71 @@ export default function RightSidebar({
                           </td>
                         </tr>
 
-                        {/* ── AI 出题 ── */}
-                        <tr style={{ borderTop: '1px solid var(--divider, #eef2f7)' }}>
-                          <td
-                            style={{
-                              padding: '6px 8px 6px 0',
-                              fontWeight: 600,
-                              color: 'var(--text, #1f2937)',
-                              verticalAlign: 'top',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            出题
-                          </td>
-                          <td
-                            style={{
-                              padding: '6px 8px 6px 0',
-                              verticalAlign: 'top',
-                              wordBreak: 'break-word',
-                              lineHeight: 1.6,
-                              color: quizText
-                                ? 'var(--text, #1f2937)'
-                                : 'var(--text-faint, #cbd5e1)',
-                            }}
-                          >
-                            {quiz.busy ? (
-                              '出题中…'
-                            ) : quizText ? (
-                              <MarkdownText text={quizText} compact />
-                            ) : (
-                              '（未出题 —— 点右侧图标让 AI 针对这段代码提问）'
-                            )}
-                            {quiz.err && (
-                              <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 3 }}>
-                                {quiz.err}
-                              </div>
-                            )}
-                          </td>
-                          <td style={{ verticalAlign: 'top', paddingTop: 6, whiteSpace: 'nowrap' }}>
-                            <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-                              <IconCell
-                                title={quizText ? '换一批题目' : 'AI 出题'}
-                                busy={quiz.busy}
-                                disabled={!node.vid}
-                                onClick={() => {
-                                  if (!quiz.busy) {
-                                    void quiz.ask(
-                                      '请按 system 的要求，对这个节点出题。',
-                                      undefined,
-                                      'questions',
-                                    )
-                                  }
-                                }}
-                              />
-                              {quizText ? <CopyCell text={quizText} /> : null}
-                            </span>
-                          </td>
-                        </tr>
                       </tbody>
                     </table>
+
+                    {/* ── AI 出题：独立区块（⛔ 不放表格里，免得 Key 列吃掉宽度）── */}
+                    <div
+                      style={{
+                        marginTop: 10,
+                        border: '1px solid var(--divider, #eef2f7)',
+                        borderRadius: 8,
+                        padding: '9px 11px 11px',
+                        background: 'var(--surface, #fafbfc)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 5 }}>
+                        <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-sub, #475569)' }}>
+                          出题
+                        </span>
+                        <span
+                          style={{
+                            marginLeft: 'auto',
+                            display: 'inline-flex',
+                            gap: 4,
+                            alignItems: 'center',
+                          }}
+                        >
+                          <IconCell
+                            title={quizText ? '换一批题目' : 'AI 出题'}
+                            busy={quiz.busy}
+                            disabled={!node.vid}
+                            onClick={() => {
+                              if (!quiz.busy) {
+                                void quiz.ask(
+                                  '请按 system 的要求，对这个节点出题。',
+                                  undefined,
+                                  'questions',
+                                )
+                              }
+                            }}
+                          />
+                          {quizText ? <CopyCell text={quizText} /> : null}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          lineHeight: 1.85,
+                          color: quizText ? 'var(--text, #1f2937)' : 'var(--text-faint, #cbd5e1)',
+                        }}
+                      >
+                        {quiz.busy ? (
+                          '出题中…'
+                        ) : quizText ? (
+                          <MarkdownText text={quizText} />
+                        ) : (
+                          '（未出题 —— 点右上角图标让 AI 针对这段代码提问）'
+                        )}
+                      </div>
+                      {quiz.err && (
+                        <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 4 }}>
+                          {quiz.err}
+                        </div>
+                      )}
+                    </div>
+                    </>
+
                   )}
                 </div>
 

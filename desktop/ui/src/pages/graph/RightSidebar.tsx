@@ -66,20 +66,13 @@ export default function RightSidebar({
   const [lower, setLower] = useState<LowerTab>('detail')
   const [lowerCollapsed, setLowerCollapsed] = useState(false)
 
-  /** AI 出题：点过才有 vid（null = 还没出过题） */
-  const [quizVid, setQuizVid] = useState<number | null>(null)
-  /** ★ 每次点「出题」自增 —— 让 effect 在 vid 生效后再发请求 */
-  const [quizSeq, setQuizSeq] = useState(0)
-  const quiz = useAiChat(projectRef, quizVid, 'challenge', false)
+  /**
+   * AI 出题：直接绑当前节点（选中节点常驻，⛔ 不需要 state + effect 那套异步，
+   *   异步容易拿到旧 vid 发出空请求）。
+   */
+  const quiz = useAiChat(projectRef, node?.vid ?? null, 'challenge', false)
   // ★ QaItem 的答案字段是 `a`（不是 answer/text）
   const quizText = quiz.items.length ? String(quiz.items[quiz.items.length - 1].a || '') : ''
-
-  useEffect(() => {
-    if (!quizVid || !quizSeq) return
-    // ★ 必须放在 effect 里：点按钮时刚 setQuizVid，同一轮闭包里的 quiz.vid 仍是 null
-    void quiz.ask('请按 system 的要求，对这个节点出题。', undefined, 'questions')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quizVid, quizSeq])
 
   /** 知识点 */
   const [concepts, setConcepts] = useState('')
@@ -89,7 +82,6 @@ export default function RightSidebar({
   useEffect(() => {
     setConcepts('')
     setConceptErr('')
-    setQuizVid(null)
     if (!node?.vid) return
     let alive = true
     personalApi
@@ -428,8 +420,13 @@ export default function RightSidebar({
                                 busy={quiz.busy}
                                 disabled={!node.vid}
                                 onClick={() => {
-                                  setQuizVid(node.vid)
-                                  setQuizSeq((n) => n + 1)
+                                  if (!quiz.busy) {
+                                    void quiz.ask(
+                                      '请按 system 的要求，对这个节点出题。',
+                                      undefined,
+                                      'questions',
+                                    )
+                                  }
                                 }}
                               />
                               {quizText ? <CopyCell text={quizText} /> : null}

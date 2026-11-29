@@ -15,7 +15,7 @@ import CommunityPanel from './CommunityPanel'
 import FlowPanel from './FlowPanel'
 import LearningPathPanel from './LearningPathPanel'
 
-export type LowerTab = 'concepts' | 'community' | 'flow' | 'path' | 'qa'
+export type LowerTab = 'detail' | 'concepts' | 'community' | 'flow' | 'path' | 'qa'
 
 interface Props {
   projectRef: string
@@ -31,6 +31,7 @@ interface Props {
 }
 
 const LOWER_LABEL: Record<LowerTab, string> = {
+  detail: '详情',
   concepts: '知识点',
   community: '社区',
   flow: '执行流',
@@ -61,7 +62,7 @@ export default function RightSidebar({
   nameOf,
   onPickNode,
 }: Props) {
-  const [lower, setLower] = useState<LowerTab>('concepts')
+  const [lower, setLower] = useState<LowerTab>('detail')
   const [lowerCollapsed, setLowerCollapsed] = useState(false)
 
   /** 知识点 */
@@ -236,7 +237,56 @@ export default function RightSidebar({
 
           {!lowerCollapsed && (
             <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
-              {lower === 'concepts' ? (
+              {lower === 'detail' ? (
+                <div style={{ padding: '10px 12px', fontSize: 12, lineHeight: 1.9 }}>
+                  {!node ? (
+                    <div style={{ fontSize: 11.5, color: 'var(--text-faint, #cbd5e1)' }}>
+                      在图谱里点一个节点，这里显示它的完整信息
+                    </div>
+                  ) : (
+                    <>
+                      <DetailRow label="名称" value={node.qname && node.qname !== node.name ? node.qname : node.name} mono />
+                      <DetailRow label="类型" value={node.kind} />
+                      <DetailRow
+                        label="位置"
+                        value={
+                          node.rel_path
+                            ? `${node.rel_path}:${node.line}${node.line_end ? `-${node.line_end}` : ''}`
+                            : '—'
+                        }
+                        mono
+                      />
+                      <DetailRow label="语言" value={node.lang || '—'} />
+                      {node.signature && (
+                        <DetailRow label="签名" value={node.signature} mono wrap />
+                      )}
+                      <DetailRow label="来源" value={node.origin === 'manual' ? '手动添加' : '解析生成'} />
+                      {node.patched && <DetailRow label="标记" value="已被修改" />}
+                      <DetailRow label="标识" value={`vid ${node.vid}`} mono />
+                      {node.blob_url && (
+                        <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(node.blob_url || '')
+                            }}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--accent, #2563eb)',
+                              fontSize: 11,
+                              cursor: 'pointer',
+                              padding: 0,
+                            }}
+                          >
+                            复制永久链接
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : lower === 'concepts' ? (
                 <div style={{ padding: '8px 12px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
                     <span style={{ fontSize: 11.5, color: 'var(--text-faint, #94a3b8)' }}>
@@ -315,4 +365,41 @@ function kindColorOf(kind: string): string {
     manual: '#64748b',
   }
   return m[kind] || '#94a3b8'
+}
+
+/** 详情里的一行：标签 + 值（长文本可换行） */
+function DetailRow({
+  label,
+  value,
+  mono,
+  wrap,
+}: {
+  label: string
+  value: string
+  mono?: boolean
+  wrap?: boolean
+}) {
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '2px 0' }}>
+      <span style={{ width: 44, flex: 'none', fontSize: 11, color: 'var(--text-faint, #94a3b8)' }}>
+        {label}
+      </span>
+      <span
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: 11.5,
+          wordBreak: wrap ? 'break-word' : 'normal',
+          overflowWrap: wrap ? 'anywhere' : 'normal',
+          whiteSpace: wrap ? 'pre-wrap' : 'nowrap',
+          overflow: wrap ? 'visible' : 'hidden',
+          textOverflow: 'ellipsis',
+          fontFamily: mono ? 'ui-monospace, monospace' : undefined,
+        }}
+        title={value}
+      >
+        {value}
+      </span>
+    </div>
+  )
 }

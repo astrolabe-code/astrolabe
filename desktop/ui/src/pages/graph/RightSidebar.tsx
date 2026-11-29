@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { personalApi } from '../../api/personal'
+import { useAiChat } from '../../lib/useAiChat'
 import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
 import SplitPane from '../../components/SplitPane'
@@ -65,6 +66,19 @@ export default function RightSidebar({
   const [lower, setLower] = useState<LowerTab>('detail')
   const [lowerCollapsed, setLowerCollapsed] = useState(false)
 
+  /** AI 出题：点过才有 vid（null = 还没出过题） */
+  const [quizVid, setQuizVid] = useState<number | null>(null)
+  const quiz = useAiChat(projectRef, quizVid, 'challenge', false)
+  const quizText = (() => {
+    const last = quiz.items.length ? quiz.items[quiz.items.length - 1] : null
+    if (!last) return ''
+    return String(
+      (last as { answer?: string; text?: string }).answer ??
+        (last as { text?: string }).text ??
+        '',
+    )
+  })()
+
   /** 知识点 */
   const [concepts, setConcepts] = useState('')
   const [conceptBusy, setConceptBusy] = useState(false)
@@ -73,6 +87,7 @@ export default function RightSidebar({
   useEffect(() => {
     setConcepts('')
     setConceptErr('')
+    setQuizVid(null)
     if (!node?.vid) return
     let alive = true
     personalApi
@@ -366,6 +381,62 @@ export default function RightSidebar({
                                 onClick={() => void annotate()}
                               />
                               {concepts ? <CopyCell text={concepts} /> : null}
+                            </span>
+                          </td>
+                        </tr>
+
+                        {/* ── AI 出题 ── */}
+                        <tr style={{ borderTop: '1px solid var(--divider, #eef2f7)' }}>
+                          <td
+                            style={{
+                              padding: '6px 8px 6px 0',
+                              fontWeight: 600,
+                              color: 'var(--text, #1f2937)',
+                              verticalAlign: 'top',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            出题
+                          </td>
+                          <td
+                            style={{
+                              padding: '6px 8px 6px 0',
+                              verticalAlign: 'top',
+                              wordBreak: 'break-word',
+                              lineHeight: 1.6,
+                              whiteSpace: 'pre-wrap',
+                              color: quizText
+                                ? 'var(--text, #1f2937)'
+                                : 'var(--text-faint, #cbd5e1)',
+                            }}
+                          >
+                            {quiz.busy
+                              ? '出题中…'
+                              : quizText || '（未出题 —— 点右侧图标让 AI 针对这段代码提问）'}
+                            {quiz.err && (
+                              <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 3 }}>
+                                {quiz.err}
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ verticalAlign: 'top', paddingTop: 6, whiteSpace: 'nowrap' }}>
+                            <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                              <IconCell
+                                title={quizText ? '换一批题目' : 'AI 出题'}
+                                busy={quiz.busy}
+                                disabled={!node.vid}
+                                onClick={() => {
+                                  if (quizVid !== node.vid) setQuizVid(node.vid)
+                                  if (!quiz.busy) {
+                                    void quiz.ask(
+                                      '请按 system 的要求，对这个节点出题。',
+                                      undefined,
+                                      'questions',
+                                    )
+                                  }
+                                }}
+                              />
+                              {quizText ? <CopyCell text={quizText} /> : null}
                             </span>
                           </td>
                         </tr>

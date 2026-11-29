@@ -12,7 +12,6 @@ import { graphLog, n1 } from '../../lib/graphLog'
 import type { EffectiveGraph, GraphEdge, GraphNode } from '../../lib/mergeGraph'
 import { kindColor, kindLabel } from '../../lib/kindLabel'
 import { useParams } from 'react-router-dom'
-import { useAiChat } from '../../lib/useAiChat'
 import { useAiBusy } from '../../lib/aiBusy'
 import EdgeHoverCard from './EdgeHoverCard'
 
@@ -136,9 +135,6 @@ export default function GraphCanvas({
   const fittedRef = useRef(false)
 
   const { projectRef } = useParams<{ projectRef: string }>()
-  /** 右键菜单里 AI 出题的节点（null = 不出题） */
-  const [ctxChatVid, setCtxChatVid] = useState<number | null>(null)
-  const chat = useAiChat(projectRef || '', ctxChatVid, 'challenge', false)
   const [edgeHover, setEdgeHover] = useState<{ edge: GraphEdge; x: number; y: number } | null>(null)
   /** 右键菜单：{vid, 屏幕x, 屏幕y} */
   const [ctxMenu, setCtxMenu] = useState<{ vid: number; x: number; y: number } | null>(null)
@@ -642,7 +638,6 @@ export default function GraphCanvas({
         {ctxMenu && (() => {
           // 节点信息（右键菜单头部）
           const n = nodesRef.current.find((x) => Number(x.id) === ctxMenu.vid)?.node
-          const last = chat.items.length ? chat.items[chat.items.length - 1] : null
           const kc = n ? kindColor(n.kind) : '#64748b'
           const title = n ? ((n.qname && n.qname !== n.name) ? n.qname : n.name) : String(ctxMenu.vid)
           return (
@@ -700,27 +695,6 @@ export default function GraphCanvas({
                 >{it.label}</div>
               ))}
 
-              {/* ── AI 出题（点了在菜单下方展开，不关闭菜单）── */}
-              <div style={{ borderTop: '1px solid #e5e7eb', marginTop: 4, paddingTop: 4 }}>
-                <div
-                  style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap', color: '#0e7490' }}
-                  onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = '#f3f4f6' }}
-                  onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = 'transparent' }}
-                  onClick={() => {
-                    if (ctxChatVid !== ctxMenu.vid) setCtxChatVid(ctxMenu.vid)
-                    if (!chat.busy) void chat.ask('请按 system 的要求，对这个节点出题。', undefined, 'questions')
-                  }}
-                >{chat.busy ? '出题中…' : (last ? '换一批题目' : 'AI 出题')}</div>
-
-                {chat.err && (
-                  <div style={{ padding: '4px 12px', fontSize: 11, color: '#ef4444' }}>{chat.err}</div>
-                )}
-                {last && (
-                  <div style={{ padding: '2px 12px 8px', fontSize: 11, lineHeight: 1.6, maxHeight: 220, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
-                    {String((last as { answer?: string; text?: string }).answer ?? (last as { text?: string }).text ?? '')}
-                  </div>
-                )}
-              </div>
             </div>
           )
         })()}

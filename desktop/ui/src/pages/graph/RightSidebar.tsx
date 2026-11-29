@@ -73,7 +73,42 @@ export default function RightSidebar({
    */
   const quiz = useAiChat(projectRef, node?.vid ?? null, 'challenge', false)
   // ★ QaItem 的答案字段是 `a`（不是 answer/text）
-  const quizText = quiz.items.length ? String(quiz.items[quiz.items.length - 1].a || '') : ''
+  //   ★★ 只保留 陷阱/优化/背景/简评 四类：模型爱在正文里写「我先读一下这个节点」
+  //      「源码读取失败」「问题 1（…）」这类过程旁白，那些一律丢给读者看不见
+  const quizRaw = quiz.items.length ? String(quiz.items[quiz.items.length - 1].a || '') : ''
+  const liveQuiz = quizRaw ? extractQuizSections(quizRaw) : ''
+
+  /** ★ 节点属性里存的出题结果（Code.quiz；空 = 没出过题） */
+  const [savedQuiz, setSavedQuiz] = useState('')
+
+  // 切节点 ⇒ 读已存的那份
+  useEffect(() => {
+    setSavedQuiz('')
+    if (!node?.vid) return
+    let alive = true
+    personalApi
+      .getQuiz(projectRef, node.vid)
+      .then((r) => {
+        if (alive) setSavedQuiz(String(r.quiz || ''))
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [projectRef, node?.vid])
+
+  // 出题完成 ⇒ 自动存进节点属性（⛔ 没出过题就保持空）
+  useEffect(() => {
+    if (quiz.busy || !liveQuiz || !node?.vid) return
+    if (liveQuiz === savedQuiz) return
+    void personalApi
+      .saveQuiz(projectRef, node.vid, liveQuiz)
+      .then(() => setSavedQuiz(liveQuiz))
+      .catch(() => {})
+  }, [quiz.busy, liveQuiz, node?.vid, savedQuiz, projectRef])
+
+  /** 本次出题结果优先，其次读库里的 */
+  const quizText = liveQuiz || savedQuiz
 
   /** 知识点 */
   const [concepts, setConcepts] = useState('')
@@ -553,4 +588,40 @@ function IconCell({
       />
     </button>
   )
+}
+
+/** 出题允许出现的类别（与后端 QUESTIONS_SYSTEM 一一对应） */
+const QUIZ_SECTIONS = ['陷阱', '优化', '背景', '简评']
+
+/**
+ * ★★ 从出题回答里**只抽出** 陷阱 / 优化 / 背景 / 简评 四类，其余全部丢弃。
+ *
+ * 模型常把执行过程写进正文（「我先读一下这个节点的代码」「源码读取失败」
+ * 「改用方法节点试试」「问题 1（languages 参数的边界）」）——
+ * 这些对读者毫无价值，渲染前就该滤掉（所有者：「只要把类别提取出来不就完了」）。
+ *
+ * 一个类别都识别不到时，退回原文（宁可看到杂的，也别显示空白）。
+ */
+function extractQuizSections(text: string): string {
+  const clean = text.replace(/\*\*/g, '')
+  // ★ 边界 = 四类之一 + 也要挡住「下一步：」「问题 N（…）」这类旧格式
+  //   （组 1 为空表示「非允许类别」的边界，只用来截断，不输出）
+  const re = new RegExp(
+    `(${QUIZ_SECTIONS.join('|')}|下一步)[：:]|问题\\s*\\d+\\s*[（(：:]`,
+    'g',
+  )
+  const marks: { name: string; start: number; end: number }[] = []
+  let m: RegExpExecArray | null
+  while ((m = re.exec(clean)) !== null) {
+    marks.push({ name: m[1] || '', start: m.index, end: m.index + m[0].length })
+  }
+  if (!marks.some((x) => x.name)) return text.trim()
+  const out: string[] = []
+  for (let i = 0; i < marks.length; i += 1) {
+    if (!QUIZ_SECTIONS.includes(marks[i].name)) continue
+    const body = clean.slice(marks[i].end, marks[i + 1]?.start ?? clean.length).trim()
+    if (!body) continue
+    out.push(`**${marks[i].name}：** ${body}`)
+  }
+  return out.length ? out.join('\n\n') : text.trim()
 }

@@ -325,6 +325,17 @@ export const personalApi = {
       ),
 
 
+    /** 出题：读取与保存（存 Code.quiz；AI 调用走 useAiChat，这里只管存取） */
+    getQuiz: (ref: string, vid: number) =>
+      get<{ vid: number; quiz: string }>(
+        `/api/projects/${encodeURIComponent(ref)}/quiz/?vid=${vid}`,
+      ),
+    saveQuiz: (ref: string, vid: number, quiz: string) =>
+      post<{ vid: number; saved: boolean }>(
+        `/api/projects/${encodeURIComponent(ref)}/quiz/`, { vid, quiz },
+      ),
+
+
   /** ★★ 问答历史（JSON，挂在节点上；见 sidecar/qa.py） */
   /** ★ scope: main=问答 tab / challenge=节点浮窗（两份历史互不读写） */
   qaList: (ref: string, vid: number, scope: 'main' | 'challenge' = 'main') =>

@@ -31,7 +31,7 @@ _SCHEMA = [
     "CREATE NODE TABLE IF NOT EXISTS Code("
     "vid INT64, kind STRING, name STRING, qname STRING,"
     "rel_path STRING, line INT64, lineEnd INT64, signature STRING, origin STRING,"
-    "lang STRING,"
+    "lang STRING, concepts STRING, quiz STRING,"
     "PRIMARY KEY(vid))",
     "CREATE REL TABLE IF NOT EXISTS Rel("
     "FROM Code TO Code, kind STRING, origin STRING, line INT64, MANY_MANY)",
@@ -71,6 +71,8 @@ def _open(data_dir: str):
                 conn.execute("ALTER TABLE Code ADD IF NOT EXISTS concepts STRING DEFAULT ''")
                 # ★ 语言列（旧库没有 ⇒ 加空列，下次解析自动回填）
                 conn.execute("ALTER TABLE Code ADD IF NOT EXISTS lang STRING DEFAULT ''")
+                # ★ 出题结果（AI 回答原文；空 = 没出过题）
+                conn.execute("ALTER TABLE Code ADD IF NOT EXISTS quiz STRING DEFAULT ''")
             except Exception:
                 pass
         except Exception as e:
@@ -412,6 +414,30 @@ def get_concepts(data_dir: str, vid: int) -> str:
     try:
         rows = conn.execute(
             "MATCH (c:Code {vid:$v}) RETURN c.concepts", {"v": int(vid)}
+        ).get_all()
+        return str(rows[0][0] or "") if rows else ""
+    except Exception:
+        return ""
+
+def set_quiz(data_dir: str, vid: int, text: str) -> bool:
+    """★ 存出题结果：只写一个属性，不重建图。"""
+    conn = _open(data_dir)
+    try:
+        conn.execute(
+            "MATCH (c:Code {vid:$v}) SET c.quiz = $txt",
+            {"v": int(vid), "txt": str(text or "")},
+        )
+        return True
+    except Exception:
+        return False
+
+
+def get_quiz(data_dir: str, vid: int) -> str:
+    """读出题结果（空串 = 没出过题）。"""
+    conn = _open(data_dir)
+    try:
+        rows = conn.execute(
+            "MATCH (c:Code {vid:$v}) RETURN c.quiz", {"v": int(vid)}
         ).get_all()
         return str(rows[0][0] or "") if rows else ""
     except Exception:

@@ -250,6 +250,7 @@ R_AITITLE = re.compile(r"^/api/projects/([^/]+)/ai/title/$")
 R_AIRECOMMEND = re.compile(r"^/api/projects/([^/]+)/ai/recommend/$")
 R_AISCORE = re.compile(r"^/api/projects/([^/]+)/ai/score/$")
 R_CONCEPTS = re.compile(r"^/api/projects/([^/]+)/concepts/$")
+R_QUIZ = re.compile(r"^/api/projects/([^/]+)/quiz/$")
 R_PQA = re.compile(r"^/api/projects/([^/]+)/qa/$")
 R_AIASK = re.compile(r"^/api/projects/([^/]+)/ai/ask/$")
 R_AICANCEL = re.compile(r"^/api/projects/([^/]+)/ai/cancel/$")
@@ -1300,6 +1301,22 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
                        "comment": "(AI 打分不可用，按写了小结计)", "evidence": {}})
 
   # ★★ 知识点标注：读节点源码 → AI 列知识点 → 按单位截断 → 存 Code.concepts
+    # ★★ 出题结果：纯存取（AI 调用走 /ai/ask/，这里只管 Code.quiz 这个属性）
+    m = R_QUIZ.match(path)
+    if m:
+        p = _project(m.group(1))
+        if not p:
+            return bad("项目不存在", 404)
+        vid = int(body.get("vid") or 0)
+        if not vid:
+            return bad("缺少 vid")
+        if method == "GET":
+            return ok({"vid": vid, "quiz": graphdb.get_quiz(ROOT, vid)})
+        if method == "POST":
+            saved = graphdb.set_quiz(ROOT, vid, str(body.get("quiz") or ""))
+            return ok({"vid": vid, "saved": bool(saved)})
+        return bad("不支持的方法", 405)
+
     m = R_CONCEPTS.match(path)
     if m:
       p = _project(m.group(1))

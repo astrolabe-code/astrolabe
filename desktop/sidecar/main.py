@@ -1349,7 +1349,9 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             en = min(en, st + 80, len(ls))
             if en > st: snippet = "\n".join(ls[st:en])
         messages = build_concepts_messages(snippet, name)
-        raw = ai.chat_once(messages, max_tokens=120)
+        # ★ 120 太小：推理模型的思考也算在 max_tokens 里，
+        #   思考完就没额度输出正文 ⇒ concepts 恒为空（2026-11-29 实测）
+        raw = ai.chat_once(messages, max_tokens=800)
         # ★★ 先截断（按知识点为单位，不切半截），再存
         concepts = clean_concepts(raw)
         saved = graphdb.set_concepts(ROOT, vid, concepts)
@@ -1359,7 +1361,15 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
                  f"clean={concepts!r} saved={saved} snippetLen={len(snippet)}")
         except Exception:
             pass
-        return ok({"vid": vid, "concepts": concepts, "saved": saved})
+        return ok(
+            {
+                "vid": vid,
+                "concepts": concepts,
+                "saved": saved,
+                # ★ 诊断用：AI 原始输出（前端忽略，DevTools 里能看到为什么空）
+                "raw": str(raw or "")[:200],
+            }
+        )
       except Exception as exc:  # noqa: BLE001
         return bad(f"知识点标注失败：{ai.redact(exc)}", 500)
 

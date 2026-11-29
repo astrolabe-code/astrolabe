@@ -132,4 +132,8 @@ def clean_concepts(text: str) -> str:
             continue
         parts.append(line)
     raw = "、".join(parts)
-    return clip_concepts(raw, limit=100)
+    out = clip_concepts(raw, limit=100)
+    # ★ 兜底：清理把内容吃光了，但模型确实输出了东西 ⇒ 用原文前 100 字
+    if not out and str(text or "").strip():
+        out = clip_concepts(str(text).strip().replace("\n", "、"), limit=100)
+    return out

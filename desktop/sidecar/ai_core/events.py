@@ -12,9 +12,34 @@
 
 import ai_core.client as ai
 import graphdb
+import source
 from ai_core import context
 from ai_core.log import _log
+# ★★ 问答和出题都走 chat_with_tools，都需要工具集与执行器。
+#   ⛔ 上一轮删死代码时误删了这条 import —— 表现为「NameError: READ_TOOLS」。
+from ai_core.tools import READ_TOOLS, _make_tool_executor
 
+
+
+def _snippet_of(project, node: dict) -> tuple[str, str]:
+    """当前节点的源码片段 + 语言（≤120 行）。
+
+    ★ 出题**必须**把代码交给模型：否则它只能自己 read_file，
+      正文里就会冒出「我先读一下这个节点」「源码读取失败」这类过程旁白。
+    """
+    try:
+        f = source.read(project["root"], node["rel_path"])
+        lang = str(f.get("lang") or "")
+        lines = str(f.get("text") or "").splitlines()
+        start = max(0, int(node["line"] or 1) - 1)
+        end_line = int(node["line_end"] or 0)
+        end = end_line if end_line > start else start + 60
+        end = min(end, start + 120, len(lines))
+        if end > start:
+            return "\n".join(lines[start:end]), lang
+    except Exception:  # noqa: BLE001 —— 读不到也要能出题（质量差些）
+        pass
+    return "（源码读不到）", ""
 
 
 def _ask_events(project, vid: int, question: str, system: str = "ask"):
@@ -33,9 +58,15 @@ def _ask_events(project, vid: int, question: str, system: str = "ask"):
     if not q:
         raise ValueError("问题不能为空")
 
-    # ★ 不再预读源码：只把节点本身交给模型，需要时它自己 read_file
-    #   （所有者 2026-11-18：「让ai自己根据传入的类型，自行判断要读哪些节点信息」）
-    messages = ai.build_ask_messages(node, "", "", [], [], [], q, system=system)
+    # ★ 问答：不预读源码，让模型自己 read_file（所有者 2026-11-18 原话）
+    # ★★ 出题：**必须**预读 —— 否则模型得先读一遍文件，正文里就全是
+    #    「我先读一下这个节点」「源码读取失败」「改用方法节点试试」的过程旁白，
+    #    真正的问题被淹没（所有者 2026-11-29：「这些怕不是思考过程的文字呀」）
+    if system == "questions":
+        snippet, lang = _snippet_of(project, node)
+    else:
+        snippet, lang = "", ""
+    messages = ai.build_ask_messages(node, snippet, lang, [], [], [], q, system=system)
     # ★★ 建取消令牌，并把 token 作为第一个事件告诉前端
     #   （所有者 2026-11-19：「openwebui应该都可以的吧？这是标准配置吧？」）
     token, cancel_evt = ai.new_cancel_token()

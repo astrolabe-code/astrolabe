@@ -5,6 +5,7 @@
  *   下 = 关于当前节点的信息（知识点 / 社区 / 执行流 / 学习路径 / 问答）
  */
 import { useEffect, useState } from 'react'
+import { Check, Copy } from 'lucide-react'
 import { personalApi } from '../../api/personal'
 import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
@@ -237,7 +238,7 @@ export default function RightSidebar({
           {!lowerCollapsed && (
             <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
               {lower === 'detail' ? (
-                <div style={{ padding: '12px 12px 14px' }}>
+                <div style={{ padding: '8px 12px 12px' }}>
                   {!node ? (
                     <div style={{ fontSize: 11.5, color: 'var(--text-faint, #cbd5e1)', lineHeight: 2 }}>
                       在图谱里点一个节点
@@ -245,153 +246,139 @@ export default function RightSidebar({
                       这里显示它的完整信息
                     </div>
                   ) : (
-                    <>
-                      {/* ── 标题：色点 + 名字 ── */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                        <span
-                          style={{
-                            width: 9, height: 9, borderRadius: 9, flex: 'none',
-                            background: kindColorOf(node.kind),
-                          }}
-                        />
-                        <b
-                          style={{
-                            fontSize: 13.5, letterSpacing: '.1px',
-                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                          }}
-                          title={node.qname || node.name}
-                        >
-                          {node.qname && node.qname !== node.name ? node.qname : node.name}
-                        </b>
-                      </div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                      <thead>
+                        <tr>
+                          <th
+                            align="left"
+                            style={{
+                              padding: '2px 8px 6px 0',
+                              fontWeight: 600,
+                              fontSize: 11,
+                              color: 'var(--text-sub, #475569)',
+                              width: 68,
+                            }}
+                          >
+                            Key
+                          </th>
+                          <th
+                            align="left"
+                            style={{
+                              padding: '2px 8px 6px 0',
+                              fontWeight: 600,
+                              fontSize: 11,
+                              color: 'var(--text-sub, #475569)',
+                            }}
+                          >
+                            Value
+                          </th>
+                          <th style={{ width: 22 }} />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[
+                          {
+                            k: '名称',
+                            v: node.qname && node.qname !== node.name ? node.qname : node.name,
+                          },
+                          { k: '类型', v: node.kind },
+                          {
+                            k: '位置',
+                            v: node.rel_path
+                              ? `${node.rel_path}:${node.line}${node.line_end ? `-${node.line_end}` : ''}`
+                              : '—',
+                          },
+                          { k: '语言', v: node.lang || '—' },
+                          ...(node.signature ? [{ k: '签名', v: node.signature }] : []),
+                          { k: '来源', v: node.origin === 'manual' ? '手动添加' : '解析生成' },
+                          ...(node.patched ? [{ k: '状态', v: '已被修改' }] : []),
+                          { k: 'id', v: String(node.vid) },
+                        ].map((r) => (
+                          <tr
+                            key={r.k}
+                            style={{ borderTop: '1px solid var(--divider, #eef2f7)' }}
+                          >
+                            <td
+                              style={{
+                                padding: '6px 8px 6px 0',
+                                fontWeight: 600,
+                                color: 'var(--text, #1f2937)',
+                                verticalAlign: 'top',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {r.k}
+                            </td>
+                            <td
+                              style={{
+                                padding: '6px 8px 6px 0',
+                                color: 'var(--text, #1f2937)',
+                                verticalAlign: 'top',
+                                wordBreak: 'break-word',
+                                lineHeight: 1.6,
+                              }}
+                            >
+                              {r.v}
+                            </td>
+                            <td style={{ verticalAlign: 'top', paddingTop: 6 }}>
+                              <CopyCell text={r.v} />
+                            </td>
+                          </tr>
+                        ))}
 
-                      {/* ── 类型徽章 + 位置 ── */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
-                        <span
-                          style={{
-                            fontSize: 10, padding: '1px 7px', borderRadius: 999,
-                            background: 'var(--accent-soft, #eef2ff)',
-                            color: 'var(--accent, #3730a3)',
-                            border: '1px solid var(--card-border, #c7d2fe)',
-                            flex: 'none',
-                          }}
-                        >
-                          {node.kind}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: 10.5, color: 'var(--text-faint, #94a3b8)',
-                            fontFamily: 'ui-monospace, monospace',
-                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                          }}
-                          title={node.rel_path}
-                        >
-                          {node.rel_path ? `${node.rel_path}:${node.line}${node.line_end ? `-${node.line_end}` : ''}` : '—'}
-                        </span>
-                      </div>
-
-                      {/* ── 元信息：两列小格 ── */}
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 10 }}>
-                        <MetaCell label="语言" value={node.lang || '—'} />
-                        <MetaCell label="来源" value={node.origin === 'manual' ? '手动添加' : '解析生成'} />
-                        {node.signature && (
-                          <div style={{ gridColumn: '1 / -1' }}>
-                            <MetaCell label="签名" value={node.signature} mono />
-                          </div>
-                        )}
-                        <MetaCell label="标识" value={`vid ${node.vid}`} mono />
-                        {node.patched && <MetaCell label="状态" value="已被修改" accent />}
-                      </div>
-
-                      {/* ── 知识点 ── */}
-                      <div
-                        style={{
-                          border: '1px solid var(--divider, #eef2f7)',
-                          borderRadius: 8,
-                          padding: '8px 10px',
-                          background: 'var(--surface, #fafbfc)',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
-                          <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-sub, #475569)' }}>
+                        {/* ── 知识点（值里有「标注」动作，所以单独一行）── */}
+                        <tr style={{ borderTop: '1px solid var(--divider, #eef2f7)' }}>
+                          <td
+                            style={{
+                              padding: '6px 8px 6px 0',
+                              fontWeight: 600,
+                              color: 'var(--text, #1f2937)',
+                              verticalAlign: 'top',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
                             知识点
-                          </span>
-                          <button
-                            type="button"
-                            disabled={conceptBusy || !node.vid}
-                            onClick={() => void annotate()}
+                          </td>
+                          <td
                             style={{
-                              marginLeft: 'auto', border: 'none', background: 'transparent',
-                              color: 'var(--accent, #2563eb)', fontSize: 10.5,
-                              cursor: 'pointer', padding: 0,
+                              padding: '6px 8px 6px 0',
+                              verticalAlign: 'top',
+                              wordBreak: 'break-word',
+                              lineHeight: 1.6,
+                              color: concepts
+                                ? 'var(--text, #1f2937)'
+                                : 'var(--text-faint, #cbd5e1)',
                             }}
                           >
-                            {conceptBusy ? '标注中…' : concepts ? '重新标注' : '标注'}
-                          </button>
-                        </div>
-                        {concepts ? (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                            {concepts
-                              .split(/[、，,]/)
-                              .map((c) => c.trim())
-                              .filter(Boolean)
-                              .map((c, i) => (
-                                <span
-                                  key={`${c}-${i}`}
-                                  style={{
-                                    fontSize: 11,
-                                    lineHeight: 1.5,
-                                    padding: '2px 7px',
-                                    borderRadius: 5,
-                                    background: 'var(--accent-soft, #eff6ff)',
-                                    color: 'var(--accent, #1d4ed8)',
-                                    border: '1px solid var(--card-border, #dbeafe)',
-                                  }}
-                                >
-                                  {c}
-                                </span>
-                              ))}
-                          </div>
-                        ) : (
-                          <div style={{ fontSize: 11, color: 'var(--text-faint, #cbd5e1)', lineHeight: 1.7 }}>
-                            （未标注）
-                          </div>
-                        )}
-                        {conceptErr && (
-                          <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 4 }}>
-                            {conceptErr}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* ── 操作 ── */}
-                      <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
-                        {node.blob_url && (
-                          <button
-                            type="button"
-                            onClick={() => void navigator.clipboard?.writeText(node.blob_url || '')}
-                            style={{
-                              border: 'none', background: 'transparent',
-                              color: 'var(--accent, #2563eb)', fontSize: 11,
-                              cursor: 'pointer', padding: 0,
-                            }}
-                          >
-                            复制永久链接
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => node.rel_path && void navigator.clipboard?.writeText(node.rel_path)}
-                          style={{
-                            border: 'none', background: 'transparent',
-                            color: 'var(--text-muted, #64748b)', fontSize: 11,
-                            cursor: 'pointer', padding: 0,
-                          }}
-                        >
-                          复制路径
-                        </button>
-                      </div>
-                    </>
+                            {concepts || '（未标注）'}
+                            <button
+                              type="button"
+                              disabled={conceptBusy || !node.vid}
+                              onClick={() => void annotate()}
+                              style={{
+                                marginLeft: 8,
+                                border: 'none',
+                                background: 'transparent',
+                                color: 'var(--accent, #2563eb)',
+                                fontSize: 10.5,
+                                cursor: 'pointer',
+                                padding: 0,
+                              }}
+                            >
+                              {conceptBusy ? '标注中…' : concepts ? '重新标注' : '标注'}
+                            </button>
+                            {conceptErr && (
+                              <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 3 }}>
+                                {conceptErr}
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ verticalAlign: 'top', paddingTop: 6 }}>
+                            {concepts ? <CopyCell text={concepts} /> : null}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
                   )}
                 </div>
 
@@ -443,41 +430,28 @@ function kindColorOf(kind: string): string {
   return m[kind] || '#94a3b8'
 }
 
-/** 详情里的一个小信息格：小标题在上，值在下 */
-function MetaCell({
-  label,
-  value,
-  mono,
-  accent,
-}: {
-  label: string
-  value: string
-  mono?: boolean
-  accent?: boolean
-}) {
+/** 表格右侧的复制按钮：点一下复制，1.2s 内显示勾 */
+function CopyCell({ text }: { text: string }) {
+  const [done, setDone] = useState(false)
   return (
-    <div
+    <button
+      type="button"
+      title={done ? '已复制' : '复制'}
+      onClick={() => {
+        void navigator.clipboard?.writeText(text)
+        setDone(true)
+        window.setTimeout(() => setDone(false), 1200)
+      }}
       style={{
-        border: '1px solid var(--divider, #eef2f7)',
-        borderRadius: 6,
-        padding: '5px 8px',
-        background: 'var(--bg, #fff)',
-        minWidth: 0,
+        border: 'none',
+        background: 'transparent',
+        cursor: 'pointer',
+        padding: 0,
+        lineHeight: 0,
+        color: done ? 'var(--accent, #2563eb)' : 'var(--text-faint, #cbd5e1)',
       }}
     >
-      <div style={{ fontSize: 9.5, color: 'var(--text-faint, #94a3b8)', marginBottom: 1 }}>{label}</div>
-      <div
-        style={{
-          fontSize: 11.5,
-          color: accent ? 'var(--accent, #2563eb)' : 'var(--text, #1f2937)',
-          fontFamily: mono ? 'ui-monospace, monospace' : undefined,
-          wordBreak: 'break-word',
-          lineHeight: 1.5,
-        }}
-        title={value}
-      >
-        {value}
-      </div>
-    </div>
+      {done ? <Check size={12} strokeWidth={2} /> : <Copy size={12} strokeWidth={1.8} />}
+    </button>
   )
 }

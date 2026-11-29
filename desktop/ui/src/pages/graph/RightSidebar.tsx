@@ -237,101 +237,164 @@ export default function RightSidebar({
           {!lowerCollapsed && (
             <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
               {lower === 'detail' ? (
-                <div style={{ padding: '10px 12px', fontSize: 12, lineHeight: 1.9 }}>
+                <div style={{ padding: '12px 12px 14px' }}>
                   {!node ? (
-                    <div style={{ fontSize: 11.5, color: 'var(--text-faint, #cbd5e1)' }}>
-                      在图谱里点一个节点，这里显示它的完整信息
+                    <div style={{ fontSize: 11.5, color: 'var(--text-faint, #cbd5e1)', lineHeight: 2 }}>
+                      在图谱里点一个节点
+                      <br />
+                      这里显示它的完整信息
                     </div>
                   ) : (
                     <>
-                      <DetailRow label="名称" value={node.qname && node.qname !== node.name ? node.qname : node.name} mono />
-                      <DetailRow label="类型" value={node.kind} />
-                      <DetailRow
-                        label="位置"
-                        value={
-                          node.rel_path
-                            ? `${node.rel_path}:${node.line}${node.line_end ? `-${node.line_end}` : ''}`
-                            : '—'
-                        }
-                        mono
-                      />
-                      <DetailRow label="语言" value={node.lang || '—'} />
-                      {node.signature && (
-                        <DetailRow label="签名" value={node.signature} mono wrap />
-                      )}
-                      <DetailRow label="来源" value={node.origin === 'manual' ? '手动添加' : '解析生成'} />
-                      {node.patched && <DetailRow label="标记" value="已被修改" />}
-                      <DetailRow label="标识" value={`vid ${node.vid}`} mono />
-                      {node.blob_url && (
-                        <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(node.blob_url || '')
-                            }}
-                            style={{
-                              border: 'none',
-                              background: 'transparent',
-                              color: 'var(--accent, #2563eb)',
-                              fontSize: 11,
-                              cursor: 'pointer',
-                              padding: 0,
-                            }}
-                          >
-                            复制永久链接
-                          </button>
-                        </div>
-                      )}
+                      {/* ── 标题：色点 + 名字 ── */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                        <span
+                          style={{
+                            width: 9, height: 9, borderRadius: 9, flex: 'none',
+                            background: kindColorOf(node.kind),
+                          }}
+                        />
+                        <b
+                          style={{
+                            fontSize: 13.5, letterSpacing: '.1px',
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                          }}
+                          title={node.qname || node.name}
+                        >
+                          {node.qname && node.qname !== node.name ? node.qname : node.name}
+                        </b>
+                      </div>
 
-                      {/* ── 知识点（属于节点属性，和上面几行同类）── */}
+                      {/* ── 类型徽章 + 位置 ── */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+                        <span
+                          style={{
+                            fontSize: 10, padding: '1px 7px', borderRadius: 999,
+                            background: 'var(--accent-soft, #eef2ff)',
+                            color: 'var(--accent, #3730a3)',
+                            border: '1px solid var(--card-border, #c7d2fe)',
+                            flex: 'none',
+                          }}
+                        >
+                          {node.kind}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 10.5, color: 'var(--text-faint, #94a3b8)',
+                            fontFamily: 'ui-monospace, monospace',
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                          }}
+                          title={node.rel_path}
+                        >
+                          {node.rel_path ? `${node.rel_path}:${node.line}${node.line_end ? `-${node.line_end}` : ''}` : '—'}
+                        </span>
+                      </div>
+
+                      {/* ── 元信息：两列小格 ── */}
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 10 }}>
+                        <MetaCell label="语言" value={node.lang || '—'} />
+                        <MetaCell label="来源" value={node.origin === 'manual' ? '手动添加' : '解析生成'} />
+                        {node.signature && (
+                          <div style={{ gridColumn: '1 / -1' }}>
+                            <MetaCell label="签名" value={node.signature} mono />
+                          </div>
+                        )}
+                        <MetaCell label="标识" value={`vid ${node.vid}`} mono />
+                        {node.patched && <MetaCell label="状态" value="已被修改" accent />}
+                      </div>
+
+                      {/* ── 知识点 ── */}
                       <div
                         style={{
-                          marginTop: 8,
-                          paddingTop: 8,
-                          borderTop: '1px dashed var(--divider, #eef2f7)',
+                          border: '1px solid var(--divider, #eef2f7)',
+                          borderRadius: 8,
+                          padding: '8px 10px',
+                          background: 'var(--surface, #fafbfc)',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span style={{ fontSize: 11, color: 'var(--text-faint, #94a3b8)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
+                          <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-sub, #475569)' }}>
                             知识点
                           </span>
                           <button
                             type="button"
-                            disabled={conceptBusy || !node?.vid}
+                            disabled={conceptBusy || !node.vid}
                             onClick={() => void annotate()}
                             style={{
-                              marginLeft: 'auto',
-                              border: 'none',
-                              background: 'transparent',
-                              color: 'var(--accent, #2563eb)',
-                              fontSize: 10.5,
-                              cursor: 'pointer',
-                              padding: 0,
+                              marginLeft: 'auto', border: 'none', background: 'transparent',
+                              color: 'var(--accent, #2563eb)', fontSize: 10.5,
+                              cursor: 'pointer', padding: 0,
                             }}
                           >
                             {conceptBusy ? '标注中…' : concepts ? '重新标注' : '标注'}
                           </button>
                         </div>
-                        <div
-                          style={{
-                            fontSize: 11.5,
-                            lineHeight: 1.8,
-                            marginTop: 3,
-                            color: concepts ? 'var(--text, #1f2937)' : 'var(--text-faint, #cbd5e1)',
-                            wordBreak: 'break-word',
-                          }}
-                        >
-                          {concepts || '（未标注 —— 点右上「标注」让 AI 读一遍代码）'}
-                        </div>
+                        {concepts ? (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                            {concepts
+                              .split(/[、，,]/)
+                              .map((c) => c.trim())
+                              .filter(Boolean)
+                              .map((c, i) => (
+                                <span
+                                  key={`${c}-${i}`}
+                                  style={{
+                                    fontSize: 11,
+                                    lineHeight: 1.5,
+                                    padding: '2px 7px',
+                                    borderRadius: 5,
+                                    background: 'var(--accent-soft, #eff6ff)',
+                                    color: 'var(--accent, #1d4ed8)',
+                                    border: '1px solid var(--card-border, #dbeafe)',
+                                  }}
+                                >
+                                  {c}
+                                </span>
+                              ))}
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: 11, color: 'var(--text-faint, #cbd5e1)', lineHeight: 1.7 }}>
+                            （未标注）
+                          </div>
+                        )}
                         {conceptErr && (
                           <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 4 }}>
                             {conceptErr}
                           </div>
                         )}
                       </div>
+
+                      {/* ── 操作 ── */}
+                      <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+                        {node.blob_url && (
+                          <button
+                            type="button"
+                            onClick={() => void navigator.clipboard?.writeText(node.blob_url || '')}
+                            style={{
+                              border: 'none', background: 'transparent',
+                              color: 'var(--accent, #2563eb)', fontSize: 11,
+                              cursor: 'pointer', padding: 0,
+                            }}
+                          >
+                            复制永久链接
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => node.rel_path && void navigator.clipboard?.writeText(node.rel_path)}
+                          style={{
+                            border: 'none', background: 'transparent',
+                            color: 'var(--text-muted, #64748b)', fontSize: 11,
+                            cursor: 'pointer', padding: 0,
+                          }}
+                        >
+                          复制路径
+                        </button>
+                      </div>
                     </>
                   )}
                 </div>
+
               ) : lower === 'community' ? (
                 <div style={{ padding: 8 }}>
                   <CommunityPanel projectRef={projectRef} onPick={onPickHighlight} activeKey={activeKey} />
@@ -380,39 +443,41 @@ function kindColorOf(kind: string): string {
   return m[kind] || '#94a3b8'
 }
 
-/** 详情里的一行：标签 + 值（长文本可换行） */
-function DetailRow({
+/** 详情里的一个小信息格：小标题在上，值在下 */
+function MetaCell({
   label,
   value,
   mono,
-  wrap,
+  accent,
 }: {
   label: string
   value: string
   mono?: boolean
-  wrap?: boolean
+  accent?: boolean
 }) {
   return (
-    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '2px 0' }}>
-      <span style={{ width: 44, flex: 'none', fontSize: 11, color: 'var(--text-faint, #94a3b8)' }}>
-        {label}
-      </span>
-      <span
+    <div
+      style={{
+        border: '1px solid var(--divider, #eef2f7)',
+        borderRadius: 6,
+        padding: '5px 8px',
+        background: 'var(--bg, #fff)',
+        minWidth: 0,
+      }}
+    >
+      <div style={{ fontSize: 9.5, color: 'var(--text-faint, #94a3b8)', marginBottom: 1 }}>{label}</div>
+      <div
         style={{
-          flex: 1,
-          minWidth: 0,
           fontSize: 11.5,
-          wordBreak: wrap ? 'break-word' : 'normal',
-          overflowWrap: wrap ? 'anywhere' : 'normal',
-          whiteSpace: wrap ? 'pre-wrap' : 'nowrap',
-          overflow: wrap ? 'visible' : 'hidden',
-          textOverflow: 'ellipsis',
+          color: accent ? 'var(--accent, #2563eb)' : 'var(--text, #1f2937)',
           fontFamily: mono ? 'ui-monospace, monospace' : undefined,
+          wordBreak: 'break-word',
+          lineHeight: 1.5,
         }}
         title={value}
       >
         {value}
-      </span>
+      </div>
     </div>
   )
 }

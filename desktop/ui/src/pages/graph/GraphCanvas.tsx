@@ -64,7 +64,6 @@ interface GraphCanvasProps {
   highlightVids?: number[]
   focusVid?: number | null
   onSelect: (vid: number) => void
-  onDeselect?: () => void
   onPhase?: (phase: string) => void
   onGraphChanged?: () => void
     onOpenCode?: (vid: number) => void
@@ -98,7 +97,6 @@ export default function GraphCanvas({
   highlightVids,
   focusVid,
   onSelect,
-  onDeselect,
   onPhase,
     onOpenCode,
     onWriteSummary,
@@ -417,7 +415,7 @@ export default function GraphCanvas({
     svg.on('click', () => {
       setCtxMenu(null)
       clearActive(nodeSel, linkSel)
-      onDeselect?.()
+      // ★ 点空白只关菜单 + 清高亮，⛔ 不清选中（所有者：一直要有一个选中节点）
     })
 
     // ⑭ 首次渲染 + 启动
@@ -622,8 +620,8 @@ export default function GraphCanvas({
     graphLog('hide', { target: id, removing: [...removing] })
 
     setDataVersion((v) => v + 1)
-    if (selectedVid != null && removing.has(String(selectedVid))) onDeselect?.()
-  }, [selectedVid, onDeselect])
+    // ★ 选中的节点被隐藏 ⇒ 交给上层兜底重选一个（⛔ 不留空选中）
+  }, [selectedVid])
 
 
   return (

@@ -340,6 +340,16 @@ export default function ProjectGraphPage() {
   }, [g, selectedVid])
   const codeData = useCodeData(projectRef, selected)
 
+  /**
+   * ★★ 一直要有一个选中节点（所有者：「点击画布没点击节点，就显示未选中节点，这不行」）
+   *   没选中 / 选中的节点被隐藏了 ⇒ 自动挑第一个。
+   */
+  useEffect(() => {
+    if (selectedVid != null) return
+    const first = g?.nodes?.[0]
+    if (first) setSelectedVid(first.vid)
+  }, [g, selectedVid])
+
   // ★ 把文件树/源码数据挂到 ribbonBus ⇒ 全局「目录」面板与右栏共享同一份
   useEffect(() => {
     patchRibbon({ codeData })
@@ -738,7 +748,6 @@ export default function ProjectGraphPage() {
                   selectedVid={selectedVid}
                   highlightVids={flowVids}
                   onSelect={setSelectedVid}
-                  onDeselect={() => setSelectedVid(null)}
                   // ★ 全屏代码区已废弃 ⇒ 选中节点并把右栏切到「代码」
                   onOpenCode={(vid) => setSelectedVid(vid)}
                   onAddToPath={(vid) => {

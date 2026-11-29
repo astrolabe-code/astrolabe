@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { personalApi } from '../../api/personal'
-import type { SourceFile } from '../../api/code'
+import { langFromPath, type SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
 import SplitPane from '../../components/SplitPane'
 import CodeViewer from '../code/CodeViewer'
@@ -288,7 +288,7 @@ export default function RightSidebar({
                               ? `${node.rel_path}:${node.line}${node.line_end ? `-${node.line_end}` : ''}`
                               : '—',
                           },
-                          { k: '语言', v: node.lang || '—' },
+                          { k: '语言', v: node.lang || langFromPath(node.rel_path) || '—' },
                           ...(node.signature ? [{ k: '签名', v: node.signature }] : []),
                           { k: '来源', v: node.origin === 'manual' ? '手动添加' : '解析生成' },
                           ...(node.patched ? [{ k: '状态', v: '已被修改' }] : []),

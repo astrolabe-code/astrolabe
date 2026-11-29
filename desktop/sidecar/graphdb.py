@@ -19,6 +19,8 @@ from __future__ import annotations
 import os
 import threading
 
+import source  # 按扩展名推断语言（与读源码时同一份表）
+
 _lock = threading.Lock()
 _cache: dict[str, tuple] = {}
 
@@ -29,6 +31,7 @@ _SCHEMA = [
     "CREATE NODE TABLE IF NOT EXISTS Code("
     "vid INT64, kind STRING, name STRING, qname STRING,"
     "rel_path STRING, line INT64, lineEnd INT64, signature STRING, origin STRING,"
+    "lang STRING,"
     "PRIMARY KEY(vid))",
     "CREATE REL TABLE IF NOT EXISTS Rel("
     "FROM Code TO Code, kind STRING, origin STRING, line INT64, MANY_MANY)",
@@ -66,6 +69,8 @@ def _open(data_dir: str):
             # 旧库兼容：Code 表可能没有 concepts 列（LadybugDB 用 ADD，不是 SQL 的 ADD COLUMN）
             try:
                 conn.execute("ALTER TABLE Code ADD IF NOT EXISTS concepts STRING DEFAULT ''")
+                # ★ 语言列（旧库没有 ⇒ 加空列，下次解析自动回填）
+                conn.execute("ALTER TABLE Code ADD IF NOT EXISTS lang STRING DEFAULT ''")
             except Exception:
                 pass
         except Exception as e:
@@ -98,6 +103,13 @@ def _code_rows(nodes: list[dict]) -> list[dict]:
             "lineEnd": int(n.get("line_end") or -1),
             "signature": str(n.get("signature") or ""),
             "origin": str(n.get("origin") or "parsed"),
+            # ★ 语言：解析器给了就用，否则按扩展名推断
+            "lang": str(
+                n.get("lang")
+                or source.lang_of(
+                    str(n.get("rel_path") or n.get("file_path") or n.get("file") or "")
+                )
+            ),
         }
         for n in nodes
     ]
@@ -148,6 +160,7 @@ def sync_code(data_dir: str, nodes: list[dict], edges: list[dict]) -> dict:
                 "lineEnd": int(line_end) if line_end is not None else -1,
                 "signature": str(signature or ""),
                 "origin": "manual",
+                "lang": source.lang_of(str(file or "")),
             }
         )
 
@@ -193,7 +206,8 @@ def sync_code(data_dir: str, nodes: list[dict], edges: list[dict]) -> dict:
             conn.execute(
                 "UNWIND $rows AS r CREATE (:Code {vid: r.vid, kind: r.kind, "
                 "name: r.name, qname: r.qname, rel_path: r.rel_path, line: r.line, "
-                "lineEnd: r.lineEnd, signature: r.signature, origin: r.origin})",
+                "lineEnd: r.lineEnd, signature: r.signature, origin: r.origin, "
+                "lang: r.lang})",
                 {"rows": rows[i : i + BATCH]},
             )
         for i in range(0, len(erows), BATCH):
@@ -263,12 +277,12 @@ def nodes(data_dir: str, limit: int = 500, offset: int = 0, kinds: list[str] | N
     # ★ 入口节点排最前（main / __main__），其余按文件、行号 —— 与旧版分页排序一致
     items = conn.execute(
         f"MATCH (c:Code){where} RETURN c.vid, c.kind, c.name, c.qname, c.rel_path, c.line, "
-        f"c.lineEnd, c.signature, c.origin "
+        f"c.lineEnd, c.signature, c.origin, c.lang "
         f"ORDER BY CASE WHEN c.name = 'main' OR c.name = '__main__' THEN 0 ELSE 1 END, "
         f"c.rel_path, c.line SKIP {int(offset)} LIMIT {int(limit)}",
         params,
     ).get_all()
-    cols = ["vid", "kind", "name", "qname", "rel_path", "line", "line_end", "signature", "origin"]
+    cols = ["vid", "kind", "name", "qname", "rel_path", "line", "line_end", "signature", "origin", "lang"]
     return {
         "total": int(total),
         "limit": int(limit),
@@ -290,7 +304,8 @@ def graph_full(data_dir: str) -> dict:
     """整张代码图（图谱页用）。★ 两点之间**聚合成一条展示边**，details 带全部原始边。"""
     conn = _open(data_dir)
     nodes = conn.execute(
-        "MATCH (c:Code) RETURN c.vid, c.kind, c.name, c.qname, c.rel_path, c.line, c.lineEnd, c.origin"
+        "MATCH (c:Code) RETURN c.vid, c.kind, c.name, c.qname, c.rel_path, c.line, "
+        "c.lineEnd, c.signature, c.origin, c.lang"
     ).get_all()
     edges = conn.execute(
         "MATCH (a:Code)-[r:Rel]->(b:Code) RETURN a.vid, b.vid, r.kind, r.origin, r.line "
@@ -322,7 +337,10 @@ def graph_full(data_dir: str) -> dict:
             }
         )
 
-    ncols = ["vid", "kind", "name", "qname", "rel_path", "line", "line_end", "origin"]
+    ncols = [
+        "vid", "kind", "name", "qname", "rel_path",
+        "line", "line_end", "signature", "origin", "lang",
+    ]
     return {"nodes": [dict(zip(ncols, r)) for r in nodes], "edges": shown}
 
 def neighbors(data_dir: str, vid: int, depth: int = 1) -> dict:
@@ -487,7 +505,8 @@ def _is_dup_pk(exc) -> bool:
 
 _CODE_CREATE = (
     "CREATE (:Code {vid:$vid, kind:$kind, name:$name, qname:$qname, "
-    "rel_path:$rel_path, line:$line, lineEnd:$lineEnd, signature:$signature, origin:$origin})"
+    "rel_path:$rel_path, line:$line, lineEnd:$lineEnd, signature:$signature, "
+    "origin:$origin, lang:$lang})"
 )
 
 
@@ -498,6 +517,7 @@ def _create_code(conn, row: dict, attempt: int = 0) -> bool:
       · 撞的是「同 kind/文件/名字/行号」⇒ 同一个节点，跳过（⛔ 绝不造重复节点）
       · 撞的是「别的内容」⇒ 哈希碰撞，加盐重算 vid 再试（与 assign_vids 同规则）
     """
+    row.setdefault("lang", source.lang_of(str(row.get("rel_path") or "")))
     try:
         conn.execute(_CODE_CREATE, row)
         return True
@@ -521,14 +541,14 @@ def _clear_code(conn) -> None:
 def _get_code(conn, vid: int) -> dict | None:
     rows = conn.execute(
         "MATCH (c:Code {vid:$v}) RETURN c.vid, c.kind, c.name, c.qname, c.rel_path, "
-        "c.line, c.lineEnd, c.signature, c.origin",
+        "c.line, c.lineEnd, c.signature, c.origin, c.lang",
         {"v": int(vid)},
     ).get_all()
     if not rows:
         return None
     return dict(
         zip(
-            ["vid", "kind", "name", "qname", "rel_path", "line", "line_end", "signature", "origin"],
+            ["vid", "kind", "name", "qname", "rel_path", "line", "line_end", "signature", "origin", "lang"],
             rows[0],
         )
     )

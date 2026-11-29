@@ -61,7 +61,8 @@ function toGraphNode(n: any): GraphNode {
     line_end: Number(n.line_end ?? -1),
     // ★ 签名（`static int f(int a)`）—— 面板上显示，帮人少点开一次文件
     signature: String(n.signature || ''),
-    lang: '',
+    // ★ 语言（后端按扩展名推断后存在节点属性上，见 graphdb._code_rows）
+    lang: String(n.lang || ''),
     origin: String(n.origin || 'parsed'),
     parent_uid: '',
   } as unknown as GraphNode

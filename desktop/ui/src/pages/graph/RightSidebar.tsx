@@ -13,6 +13,7 @@ import type { GraphNode } from '../../lib/mergeGraph'
 import SplitPane from '../../components/SplitPane'
 import CodeViewer from '../code/CodeViewer'
 import QaPanel from '../code/QaPanel'
+import MarkdownText from '../../components/ui/MarkdownText'
 import CommunityPanel from './CommunityPanel'
 import FlowPanel from './FlowPanel'
 import LearningPathPanel from './LearningPathPanel'
@@ -398,15 +399,18 @@ export default function RightSidebar({
                               verticalAlign: 'top',
                               wordBreak: 'break-word',
                               lineHeight: 1.6,
-                              whiteSpace: 'pre-wrap',
                               color: quizText
                                 ? 'var(--text, #1f2937)'
                                 : 'var(--text-faint, #cbd5e1)',
                             }}
                           >
-                            {quiz.busy
-                              ? '出题中…'
-                              : quizText || '（未出题 —— 点右侧图标让 AI 针对这段代码提问）'}
+                            {quiz.busy ? (
+                              '出题中…'
+                            ) : quizText ? (
+                              <MarkdownText text={quizText} compact />
+                            ) : (
+                              '（未出题 —— 点右侧图标让 AI 针对这段代码提问）'
+                            )}
                             {quiz.err && (
                               <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 3 }}>
                                 {quiz.err}

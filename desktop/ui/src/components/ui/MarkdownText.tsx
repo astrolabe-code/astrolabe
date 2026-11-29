@@ -216,29 +216,68 @@ interface MarkdownTextProps {
   text: string
   /** 紧凑模式：问答气泡里用，行距小一点 */
   compact?: boolean
+  /**
+   * ★ 松散模式：长文本阅读用（所有者：「像小说那样，一两句话一段」）
+   *   行距 2.0 + 段间距 16px
+   */
+  loose?: boolean
 }
 
-export default function MarkdownText({ text, compact }: MarkdownTextProps) {
+export default function MarkdownText({ text, compact, loose }: MarkdownTextProps) {
   const tree = useMemo(() => {
     try {
       // GFM：表格、删除线、任务列表、自动链接
-      return remark().use(remarkGfm).parse(String(text || ''))
+      return remark().use(remarkGfm).parse(loose ? loosenLongParagraphs(String(text || '')) : String(text || ''))
     } catch {
       return null
     }
-  }, [text])
+  }, [text, loose])
 
   const body = tree ? renderBlocks((tree as any).children, 'md') : text
 
   return (
     <div
+      className={loose ? 'md-loose' : undefined}
       style={{
         fontSize: 12.5,
-        lineHeight: compact ? 1.7 : 1.75,
+        lineHeight: loose ? 2 : compact ? 1.7 : 1.75,
         wordBreak: 'break-word',
       }}
     >
       {body}
     </div>
   )
+}
+
+/**
+ * ★ 长文本阅读：把「一大段」拆成 1~2 句一段（所有者：像小说那样才不费劲）
+ *
+ * 只动**纯文本长段落**，⛔ 不碰：代码块、列表、标题、表格、引用。
+ */
+function loosenLongParagraphs(md: string): string {
+  const blocks = md.split(/(```[\s\S]*?```)/g)
+  return blocks
+    .map((chunk, i) => {
+      if (i % 2 === 1) return chunk // 代码块原样
+      return chunk
+        .split(/(\n\s*\n)/)
+        .map((seg) => {
+          const t = seg.trim()
+          if (!t) return seg
+          if (/^([-*+]|\d+\.)\s/.test(t)) return seg // 列表
+          if (/^#{1,6}\s/.test(t)) return seg // 标题
+          if (/^\|/.test(t)) return seg // 表格
+          if (/^>/.test(t)) return seg // 引用
+          if (t.length < 60) return seg // 短段不动
+          const sentences = t.match(/[^。！？!?；;]+[。！？!?；;]?/g) || [t]
+          if (sentences.length <= 2) return seg
+          const out: string[] = []
+          for (let k = 0; k < sentences.length; k += 2) {
+            out.push(sentences.slice(k, k + 2).join('').trim())
+          }
+          return out.join('\n\n')
+        })
+        .join('')
+    })
+    .join('')
 }

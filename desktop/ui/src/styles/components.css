@@ -832,3 +832,19 @@ body.page-hidden *::after { animation-play-state: paused !important; }
 /* SplitPane 的栏容器：只承载尺寸（grid 让子项自动撑满），
    ⛔ 不碰子元素的边框/圆角/阴影 —— 外观完全由页面自己决定 */
 .sp-pane { min-width: 0; min-height: 0; }
+
+/* ★ 长文本阅读：段与段拉开，一段一两句才不费劲 */
+.md-loose p {
+  margin: 0 0 16px;
+}
+.md-loose p:last-child {
+  margin-bottom: 0;
+}
+.md-loose ul,
+.md-loose ol {
+  margin: 0 0 16px;
+  padding-left: 18px;
+}
+.md-loose li {
+  margin-bottom: 6px;
+}

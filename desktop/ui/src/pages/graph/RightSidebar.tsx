@@ -387,15 +387,13 @@ export default function RightSidebar({
                     {/* ── AI 出题：独立区块（⛔ 不放表格里，免得 Key 列吃掉宽度）── */}
                     <div
                       style={{
-                        marginTop: 10,
-                        border: '1px solid var(--divider, #eef2f7)',
-                        borderRadius: 8,
-                        padding: '9px 11px 11px',
-                        background: 'var(--surface, #fafbfc)',
+                        marginTop: 22,
+                        paddingTop: 14,
+                        borderTop: '1px solid var(--divider, #eef2f7)',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 5 }}>
-                        <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-sub, #475569)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text, #1f2937)' }}>
                           出题
                         </span>
                         <span
@@ -425,17 +423,15 @@ export default function RightSidebar({
                       </div>
                       <div
                         style={{
-                          fontSize: 12.5,
-                          lineHeight: 1.85,
                           color: quizText ? 'var(--text, #1f2937)' : 'var(--text-faint, #cbd5e1)',
                         }}
                       >
                         {quiz.busy ? (
-                          '出题中…'
+                          <span style={{ fontSize: 12.5 }}>出题中…</span>
                         ) : quizText ? (
-                          <MarkdownText text={quizText} />
+                          <MarkdownText text={quizText} loose />
                         ) : (
-                          '（未出题 —— 点右上角图标让 AI 针对这段代码提问）'
+                          <span style={{ fontSize: 12 }}>（未出题 —— 点右上角图标让 AI 针对这段代码提问）</span>
                         )}
                       </div>
                       {quiz.err && (

@@ -835,14 +835,14 @@ body.page-hidden *::after { animation-play-state: paused !important; }
 
 /* ★ 长文本阅读：段与段拉开，一段一两句才不费劲 */
 .md-loose p {
-  margin: 0 0 16px;
+  margin: 0 0 20px;
 }
 .md-loose p:last-child {
   margin-bottom: 0;
 }
 .md-loose ul,
 .md-loose ol {
-  margin: 0 0 16px;
+  margin: 0 0 20px;
   padding-left: 18px;
 }
 .md-loose li {

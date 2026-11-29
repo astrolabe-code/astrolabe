@@ -227,7 +227,7 @@ export default function MarkdownText({ text, compact, loose }: MarkdownTextProps
   const tree = useMemo(() => {
     try {
       // GFM：表格、删除线、任务列表、自动链接
-      return remark().use(remarkGfm).parse(loose ? loosenLongParagraphs(String(text || '')) : String(text || ''))
+      return remark().use(remarkGfm).parse(loose ? loosenLongParagraphs(emphasizeCategories(String(text || ''))) : String(text || ''))
     } catch {
       return null
     }
@@ -280,4 +280,25 @@ function loosenLongParagraphs(md: string): string {
         .join('')
     })
     .join('')
+}
+
+/** 出题里常见的类别词（出现时单独成段并加粗） */
+const QUIZ_CATEGORIES = [
+  '陷阱', '优化', '盲区', '注意', '要点', '思路', '练习', '延伸',
+  '对比', '风险', '小结', '问题', '目标', '考察', '理解', '用途', '背景',
+]
+
+/**
+ * ★ 出题排版：「陷阱：」「优化：」这类类别词单独成段 + 加粗
+ *   （所有者：「陷阱：这些出题类别，要分清楚，换行，行间距更大，这些词加粗」）
+ */
+function emphasizeCategories(md: string): string {
+  let out = md
+  // ① 类别词不在行首时，前面补空行 ⇒ 单独成段
+  for (const w of QUIZ_CATEGORIES) {
+    out = out.replace(new RegExp(`([^\\n])\\s*(${w}[：:])`, 'g'), '$1\n\n$2')
+  }
+  // ② 行首 2~6 个汉字 + 冒号 ⇒ 加粗（已有 ** 就不重复加）
+  out = out.replace(/^(?!\*\*)([\u4e00-\u9fa5]{2,6})([：:])/gm, '**$1$2**')
+  return out
 }

@@ -15,7 +15,7 @@ import CommunityPanel from './CommunityPanel'
 import FlowPanel from './FlowPanel'
 import LearningPathPanel from './LearningPathPanel'
 
-export type LowerTab = 'detail' | 'concepts' | 'community' | 'flow' | 'path' | 'qa'
+export type LowerTab = 'detail' | 'community' | 'flow' | 'path' | 'qa'
 
 interface Props {
   projectRef: string
@@ -32,7 +32,6 @@ interface Props {
 
 const LOWER_LABEL: Record<LowerTab, string> = {
   detail: '详情',
-  concepts: '知识点',
   community: '社区',
   flow: '执行流',
   path: '学习路径',
@@ -283,40 +282,54 @@ export default function RightSidebar({
                           </button>
                         </div>
                       )}
+
+                      {/* ── 知识点（属于节点属性，和上面几行同类）── */}
+                      <div
+                        style={{
+                          marginTop: 8,
+                          paddingTop: 8,
+                          borderTop: '1px dashed var(--divider, #eef2f7)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontSize: 11, color: 'var(--text-faint, #94a3b8)' }}>
+                            知识点
+                          </span>
+                          <button
+                            type="button"
+                            disabled={conceptBusy || !node?.vid}
+                            onClick={() => void annotate()}
+                            style={{
+                              marginLeft: 'auto',
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--accent, #2563eb)',
+                              fontSize: 10.5,
+                              cursor: 'pointer',
+                              padding: 0,
+                            }}
+                          >
+                            {conceptBusy ? '标注中…' : concepts ? '重新标注' : '标注'}
+                          </button>
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            lineHeight: 1.8,
+                            marginTop: 3,
+                            color: concepts ? 'var(--text, #1f2937)' : 'var(--text-faint, #cbd5e1)',
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {concepts || '（未标注 —— 点右上「标注」让 AI 读一遍代码）'}
+                        </div>
+                        {conceptErr && (
+                          <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 4 }}>
+                            {conceptErr}
+                          </div>
+                        )}
+                      </div>
                     </>
-                  )}
-                </div>
-              ) : lower === 'concepts' ? (
-                <div style={{ padding: '8px 12px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                    <span style={{ fontSize: 11.5, color: 'var(--text-faint, #94a3b8)' }}>
-                      AI 读出这段代码用到的概念
-                    </span>
-                    <button
-                      type="button"
-                      disabled={conceptBusy || !node?.vid}
-                      onClick={() => void annotate()}
-                      style={{
-                        marginLeft: 'auto',
-                        border: 'none',
-                        background: 'transparent',
-                        color: 'var(--accent, #2563eb)',
-                        fontSize: 10.5,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {conceptBusy ? '标注中…' : concepts ? '重新标注' : '标注'}
-                    </button>
-                  </div>
-                  {concepts ? (
-                    <div style={{ fontSize: 12, lineHeight: 1.7 }}>{concepts}</div>
-                  ) : (
-                    <div style={{ fontSize: 11.5, color: 'var(--text-faint, #cbd5e1)' }}>
-                      （未标注 —— 点右上「标注」）
-                    </div>
-                  )}
-                  {conceptErr && (
-                    <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 4 }}>{conceptErr}</div>
                   )}
                 </div>
               ) : lower === 'community' ? (

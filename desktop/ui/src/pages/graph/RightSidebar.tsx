@@ -5,7 +5,7 @@
  *   下 = 关于当前节点的信息（知识点 / 社区 / 执行流 / 学习路径 / 问答）
  */
 import { useEffect, useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, RefreshCw } from 'lucide-react'
 import { personalApi } from '../../api/personal'
 import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
@@ -351,30 +351,22 @@ export default function RightSidebar({
                             }}
                           >
                             {concepts || '（未标注）'}
-                            <button
-                              type="button"
-                              disabled={conceptBusy || !node.vid}
-                              onClick={() => void annotate()}
-                              style={{
-                                marginLeft: 8,
-                                border: 'none',
-                                background: 'transparent',
-                                color: 'var(--accent, #2563eb)',
-                                fontSize: 10.5,
-                                cursor: 'pointer',
-                                padding: 0,
-                              }}
-                            >
-                              {conceptBusy ? '标注中…' : concepts ? '重新标注' : '标注'}
-                            </button>
                             {conceptErr && (
                               <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 3 }}>
                                 {conceptErr}
                               </div>
                             )}
                           </td>
-                          <td style={{ verticalAlign: 'top', paddingTop: 6 }}>
-                            {concepts ? <CopyCell text={concepts} /> : null}
+                          <td style={{ verticalAlign: 'top', paddingTop: 6, whiteSpace: 'nowrap' }}>
+                            <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                              <IconCell
+                                title={concepts ? '重新标注' : '标注知识点'}
+                                busy={conceptBusy}
+                                disabled={!node.vid}
+                                onClick={() => void annotate()}
+                              />
+                              {concepts ? <CopyCell text={concepts} /> : null}
+                            </span>
                           </td>
                         </tr>
                       </tbody>
@@ -452,6 +444,42 @@ function CopyCell({ text }: { text: string }) {
       }}
     >
       {done ? <Check size={12} strokeWidth={2} /> : <Copy size={12} strokeWidth={1.8} />}
+    </button>
+  )
+}
+
+/** 表格里的图标按钮（标注用）：忙碌时转圈 */
+function IconCell({
+  title,
+  busy,
+  disabled,
+  onClick,
+}: {
+  title: string
+  busy?: boolean
+  disabled?: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      title={busy ? '标注中…' : title}
+      disabled={disabled || busy}
+      onClick={onClick}
+      style={{
+        border: 'none',
+        background: 'transparent',
+        cursor: disabled || busy ? 'default' : 'pointer',
+        padding: 0,
+        lineHeight: 0,
+        color: busy ? 'var(--accent, #2563eb)' : 'var(--text-faint, #cbd5e1)',
+      }}
+    >
+      <RefreshCw
+        size={12}
+        strokeWidth={1.8}
+        className={busy ? 'animate-spin' : undefined}
+      />
     </button>
   )
 }

@@ -299,7 +299,7 @@ export default function QaPanel({ projectRef, vid, name }: QaPanelProps) {
                     {/* ★ 回答被 max_tokens 截断（推理模型吃思考时高发） */}
                     {it.truncated && !it.streaming && (
                       <div style={{ fontSize: 11, color: 'var(--text-faint, #94a3b8)', marginTop: 4 }}>
-                        （达到长度上限，回答可能不完整）
+                        （{it.truncated}）
                       </div>
                     )}
                   </>

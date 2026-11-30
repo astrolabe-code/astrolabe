@@ -476,7 +476,7 @@ export default function RightSidebar({
                                     marginTop: 4,
                                   }}
                                 >
-                                  （达到长度上限，题目可能不完整）
+                                  （{quiz.items[quiz.items.length - 1].truncated}）
                                 </div>
                               )}
                           </>

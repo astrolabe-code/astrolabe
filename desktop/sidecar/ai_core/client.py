@@ -1058,6 +1058,15 @@ def stream_chat(
             "模型没有返回任何内容。常见原因：模型名不对、该模型不支持 chat 补全，"
             "或 max_tokens 被思考吃光（推理模型可先关掉思考）。"
         )
+    # ★★ 只出思考、不出正文：think 已经 yield 给前端了，⛔ 不能抛错
+    #    （抛错会让前端丢掉已显示的思考），但也 ⛔ 不能静默当成功 ——
+    #    复用 truncated 事件说明原因（不新增协议）
+    if got == 0 and got_think > 0:
+        yield {
+            "event": "truncated",
+            "text": "模型只输出了思考过程，没有给出正文（max_tokens 可能太小，或该模型需要先关掉思考）",
+        }
     # ★ 被 max_tokens 截断：内容已部分产出，⛔ 不能抛错，但要告诉前端
-    if truncated:
+    #   ⚠ elif：与「只出思考」同时成立时说前者更准确，⛔ 不要连发两条
+    elif truncated:
         yield {"event": "truncated", "text": "输出达到 max_tokens 上限，可能不完整"}

@@ -58,8 +58,11 @@ export interface QaItem {
   steps?: ThinkStep[]
   /** ★ 仅前端：这一条正在流式生成（后端不会存这个字段） */
   streaming?: boolean
-    /** ★ 仅前端：回答被 max_tokens 截断（后端发 truncated 事件） */
-    truncated?: boolean
+    /**
+     * ★ 仅前端：回答不完整的原因（后端 truncated 事件带的 text）。
+     *   两种来源：① 被 max_tokens 截断 ② 模型只输出思考没给正文
+     */
+    truncated?: string
 }
 
 const EMPTY_USAGE: QaUsage = { total: 0, hit: 0, miss: 0, write: 0, think: 0, response: 0 }
@@ -212,8 +215,8 @@ export function useAiChat(
                 pushStep({ kind: 'think', text: piece })
               }
             } else if (evt.event === 'truncated') {
-              // ★ 回答被 max_tokens 截断（推理模型吃思考时高发）
-              patch((it) => ({ ...it, truncated: true }))
+              // ★ 回答不完整（被截断 / 只出思考），显示后端给的具体原因
+              patch((it) => ({ ...it, truncated: String(evt.text || '回答可能不完整') }))
             } else if (evt.event === 'usage') {
               tin = Number(evt.in || 0)
               tout = Number(evt.out || 0)

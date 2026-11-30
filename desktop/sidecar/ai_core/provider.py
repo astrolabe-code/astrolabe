@@ -35,7 +35,7 @@ from typing import Any
 import openai as _oai
 from openai import OpenAI, Timeout
 
-from ai_core.settings import get as provider_config, load
+from ai_core.settings import get as provider_config, snapshot
 
 # ============================================================================
 # stdout 隔离：sidecar 的 stdout 是 JSON 协议，⛔ 不能让 SDK 往里打日志
@@ -57,7 +57,9 @@ def _fingerprint() -> str:
     ⚠ 只取「会影响连接」的部分；key 不进指纹（只记长度），免得明文满天飞。
     """
     try:
-        cfg = load()
+        # ★ 用带 TTL 的快照：一轮问答里 active / provider_config / 这里
+        #   会各要一次配置，不缓存就是 3 次磁盘读
+        cfg = snapshot()
     except Exception:  # noqa: BLE001 —— 配置读不出来时退化为「每次重建」
         return ""
     items = []

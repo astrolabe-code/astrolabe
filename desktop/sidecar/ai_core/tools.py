@@ -14,7 +14,6 @@ import source
 import notefile
 import board
 import graphdb
-import qa
 import store
 from ai_core import context
 from ai_core.log import _log

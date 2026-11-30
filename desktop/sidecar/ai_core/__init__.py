@@ -9,8 +9,13 @@
 
 | 模块 | 职责 |
 |---|---|
-| `prompts.py` | 五个 system 提示词（BASE / ASK / COMPLETE / TITLE / QUESTIONS） |
-| `client.py` | OpenAI 兼容客户端：配置、redact、stream_chat、chat_with_tools、取消令牌 |
+| `settings.py` | 服务商配置：预设表 / 读写 ai.json / Key 打码与擦除 |
+| `provider.py` | OpenAI SDK 薄封装：client 池、chunk→event、SDK 异常→中文 |
+| `client.py` | 会话编排：stream_chat / chat_with_tools / chat_once、取消令牌、prompt 组装 |
+| `prompts.py` | 五个通用 system 提示词（BASE / ASK / COMPLETE / TITLE / QUESTIONS） |
+| `concepts_prompt.py` | 知识点标注：提示词 + 清洗（顿号分隔、按项截断） |
+| `path_prompts.py` | 学习路径两段提示词（推荐 / 小结评分） |
+| `path_score.py` | 小结打分：AI 只给证据，系统按固定权重算分 |
 | `tools.py` | 暴露给模型的只读工具（cypher / read_file / read_board / read_notes / search_notes）+ 执行器 |
 | `events.py` | 问答 / 出题的流式事件生成器 |
 | `context.py` | 运行时上下文（ROOT / CONN，由 main 注入，避免反向依赖） |

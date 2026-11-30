@@ -17,7 +17,10 @@
    · 任何异常/日志出海前都过一遍 redact() —— 有的 SDK 会把请求头打进异常
 
 ② 不刷爆 token
-   · 只在用户点按钮时调一次；⛔ 不自动重试（超时/失败直接报）
+   · 只在用户点按钮时调一次
+   · ★ 重试交给 SDK：max_retries=2，只在「请求未被受理」时重试
+     （408 / 409 / 429 / 5xx / 连接失败）；一旦开始 yield chunk 就不再重试，
+     ⛔ 不存在「重试导致重复计费」。详见 provider.get_client()
    · max_tokens 由调用方封顶
    · ⛔ 不做「批量给所有节点生成」
 
@@ -36,8 +39,8 @@ DeepSeek / Kimi / GLM / 通义 / OpenAI / **Ollama（`/v1`）** 都说同一套�
 from __future__ import annotations
 
 import json
-import os
 import threading
+import queue
 import time
 import urllib.error
 import urllib.request
@@ -860,9 +863,10 @@ def chat_with_tools(
     )
     convo = _compact_tool_results(convo)  # 收尾那次也压，别在最后一步超窗口
     for evt in stream_chat(convo, max_tokens=max_tokens, cancel=cancel):
-        if evt.get("event") == "delta":
-            yield evt
-        elif evt.get("event") == "usage":
+        # ★ 收尾轮也要透出 think / truncated：
+        #   think 让前端知道「还在想」，truncated 让用户知道收尾回答被截断
+        #   （⛔ 原来只转发 delta/usage ⇒ 收尾被截断时前端看不到任何提示）
+        if evt.get("event") in ("delta", "usage", "think", "truncated"):
             yield evt
 
 
@@ -1017,13 +1021,42 @@ def stream_chat(
     except Exception as exc:  # noqa: BLE001
         raise provider.map_error(exc) from None
 
+    # ★★ 取消：本地模型首 token 可能要 30 秒，而 `for chunk in stream` 会一直
+    #    阻塞在 socket read 上 —— close() 从别的线程调**打断不了**这个 read
+    #    （实测：服务端 5 秒后才出字，close 之后仍等满 5 秒）。
+    #    ⇒ 用 pump 线程喂队列，主线程每 0.2 秒就能响应 cancel / deadline。
+    chunk_q: queue.Queue = queue.Queue()
+    STREAM_DONE = object()
+
+    def _pump() -> None:
+        try:
+            for ch in stream:
+                chunk_q.put(ch)
+        except BaseException as exc:  # noqa: BLE001 —— 原样交给主线程翻译
+            chunk_q.put(exc)
+        finally:
+            chunk_q.put(STREAM_DONE)
+
+    threading.Thread(target=_pump, daemon=True, name="ai-stream-pump").start()
+
     try:
-        for chunk in stream:
-            # ★★ 用户点了停止 ⇒ 立刻跳出（finally 里 close 会断掉连接）
-            if cancel is not None and cancel.is_set():
-                raise CancelledError("已停止")
-            if time.time() - t0 > deadline_s:
-                raise RuntimeError("生成超时")
+        while True:
+            try:
+                item = chunk_q.get(timeout=0.2)
+            except queue.Empty:
+                # ★ 没有新 chunk 的这段空闲期，才是「停止 / 超时」真正能生效的地方
+                if cancel is not None and cancel.is_set():
+                    raise CancelledError("已停止")
+                if time.time() - t0 > deadline_s:
+                    raise RuntimeError("生成超时")
+                continue
+
+            if item is STREAM_DONE:
+                break
+            if isinstance(item, BaseException):
+                raise item
+
+            chunk = item
 
             for ev in provider.chunk_events(chunk):
                 if ev["event"] == "delta":
@@ -1058,9 +1091,13 @@ def stream_chat(
                 ue = provider.usage_event(getattr(chunk, "usage", None))
                 if ue:
                     yield ue
+
     except (CancelledError, RuntimeError):
         raise
     except Exception as exc:  # noqa: BLE001
+        # 看门狗关流会抛读错误 —— 那是「用户点了停止」，⛔ 不是真的失败
+        if cancel is not None and cancel.is_set():
+            raise CancelledError("已停止") from None
         raise provider.map_error(exc) from None
     finally:
         try:

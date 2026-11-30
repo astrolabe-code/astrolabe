@@ -22,8 +22,16 @@ pyinstaller>=6.10,<7
 pathspec>=0.12,<1
 
 # AI transport: official SDK (only transport + protocol; no agents/pydantic-ai)
-#   httpx is pulled transitively; keep the floor low for older pip.
-openai>=1.40
+#
+# PINNED - do not loosen to ">=": a drifting SDK silently changes streaming
+# semantics (e.g. delta.reasoning_content moved into pydantic model_extra,
+# and 3.x requires Timeout(connect,read,write,pool) - all four).
+# These four are the exact versions verified on 2026-11-30.
+# When bumping openai, re-check all four together.
+openai==3.60.0
+httpx2==2.16.2
+httpcore2==2.16.2
+pydantic==2.14.4
 
 # graph database (embedded, ships prebuilt wheels incl. cp312-win_amd64)
 # The graph is the source of truth for node/edge topology; binaries are

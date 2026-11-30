@@ -17,29 +17,23 @@ from ai_core import context
 from ai_core.log import _log
 # ★★ 问答和出题都走 chat_with_tools，都需要工具集与执行器。
 #   ⛔ 上一轮删死代码时误删了这条 import —— 表现为「NameError: READ_TOOLS」。
-from ai_core.tools import READ_TOOLS, _make_tool_executor
+from ai_core.tools import READ_TOOLS, _make_tool_executor, node_snippet
 
 
 
 def _snippet_of(project, node: dict) -> tuple[str, str]:
-    """当前节点的源码片段 + 语言（≤120 行）。
+    """出题预读：和 read_file 用**同一份**实现（line→lineEnd + 截断标注）。
 
-    ★ 出题**必须**把代码交给模型：否则它只能自己 read_file，
-      正文里就会冒出「我先读一下这个节点」「源码读取失败」这类过程旁白。
+    给的是初始窗口（120 行）；若节点更长，正文会带「截断 + offset」提示，
+    模型可以继续用 read_file 工具续读后半段。
     """
+    lang = ""
     try:
-        f = source.read(project["root"], node["rel_path"])
-        lang = str(f.get("lang") or "")
-        lines = str(f.get("text") or "").splitlines()
-        start = max(0, int(node["line"] or 1) - 1)
-        end_line = int(node["line_end"] or 0)
-        end = end_line if end_line > start else start + 60
-        end = min(end, start + 120, len(lines))
-        if end > start:
-            return "\n".join(lines[start:end]), lang
-    except Exception:  # noqa: BLE001 —— 读不到也要能出题（质量差些）
+        lang = str(source.read(project["root"], node.get("rel_path") or "").get("lang") or "")
+    except Exception:  # noqa: BLE001
         pass
-    return "（源码读不到）", ""
+    return node_snippet(project["root"], node, 120, 0), lang
+
 
 
 def _ask_events(project, vid: int, question: str, system: str = "ask"):

@@ -182,9 +182,15 @@ READ_TOOLS = [
             "name": "read_file",
             "description": (
                 "按节点的 rel_path 与行号范围，读那个**文件**里对应的那段代码。\n"
-                "图谱里只有行号和路径，没有源码正文。\n"
-                "只返回这段切片，**不返回上下游**（那用 cypher 查 Rel）。\n"
+                "★ 默认一次给**完整的函数 / 类**（node.line → node.lineEnd），"
+                "比按固定窗口读更精确。\n"
+                "图谱里只有行号和路径，没有源码正文。只返回这段切片，"
+                "**不返回上下游**（那用 cypher 查 Rel）。\n"
                 "没有对应文件的节点（比如目录，line=0）返回空。\n"
+                "\n"
+                "★ 若节点比 max_lines 长，回正文末尾会明确标注「截断：还剩 N 行」——"
+                "这时用 offset 续读（如 offset=120 从第 121 行起），"
+                "⛔ 不要为了看后半段把 max_lines 调到最大从头重读。\n"
                 "\n"
                 "WHEN TO USE: 你已经定位到某个节点，想读它对应的那段代码。\n"
                 "AFTER THIS: 想看它和谁相连，用 cypher 查 Rel；想知道作者写过什么，用 read_notes。"
@@ -194,9 +200,17 @@ READ_TOOLS = [
                 "properties": {
                     "name": {"type": "string", "description": "节点名"},
                     "uid": {"type": "string", "description": "精确 uid（可选）"},
+                    "offset": {
+                        "type": "integer",
+                        "description": (
+                            "从节点起点往后跳多少行（0 = 从头）。"
+                            "只在正文标注「截断」时用，例如 offset=120 读第 121 行起"
+                        ),
+                        "default": 0,
+                    },
                     "max_lines": {
                         "type": "integer",
-                        "description": "源码最多多少行（默认 120，上限 400）",
+                        "description": "本次最多读多少行（默认 120，上限 400）",
                         "default": 120,
                     },
                 },
@@ -274,6 +288,76 @@ READ_TOOLS = [
 ]
 
 
+def _node_end(root: str, node: dict, lines: list[str], start: int) -> int:
+    """节点结束行（0-based，**不含**）。
+
+    ★ 主路径用图谱给的 lineEnd —— 这样一次就是完整的函数 / 类。
+    ★ 只有手工节点（lineEnd = -1）才推断：取同文件里 line 更大的最近节点，
+      ⛔ 不再用「start + 40」那种会静默截断的保底值。
+    """
+    le = int(node.get("line_end") or 0)
+    if le > start:
+        return min(le, len(lines))
+
+    rel = str(node.get("rel_path") or "")
+    vid = int(node.get("vid") or 0)
+    next_line: int | None = None
+    try:
+        for n in graphdb.graph_full(root).get("nodes", []):
+            if int(n.get("vid") or 0) == vid:
+                continue
+            if str(n.get("rel_path") or "") != rel:
+                continue
+            begin = int(n.get("line") or 0) - 1
+            if begin > start and (next_line is None or begin < next_line):
+                next_line = begin
+    except Exception:  # noqa: BLE001 —— 推断不出来就读到文件末尾
+        pass
+    return min(next_line or len(lines), len(lines))
+
+
+def node_snippet(root: str, node: dict, limit: int = 120, offset: int = 0) -> str:
+    """读节点自身的源码片段（line → lineEnd），支持 offset 续读。
+
+    ★ 截断**一定显式标注**，并告诉模型该传什么 offset —— 模型永远不会
+      「以为自己读完了整个函数」却只看了前 40 行。
+
+    ★ 这是唯一实现：`tools.py` 的 read_file 与 `events.py` 的预读都用它。
+    """
+    rel = str(node.get("rel_path") or "")
+    if not rel or int(node.get("line") or 0) <= 0:
+        return ""
+    try:
+        text = str(source.read(root, rel).get("text") or "")
+    except Exception:  # noqa: BLE001
+        return "（源码读取失败：文件打不开或编码不支持）"
+    if not text.strip():
+        return "（空文件 —— 这个文件本来就没有代码）"
+
+    lines = text.splitlines()
+    node_start = max(0, int(node.get("line") or 1) - 1)
+    node_end = _node_end(root, node, lines, node_start)
+
+    start = node_start + max(0, int(offset or 0))
+    if start >= node_end:
+        return f"（offset 超出节点范围：本节点第 1~{node_end - node_start} 行）"
+    end = min(start + max(1, int(limit or 120)), node_end, len(lines))
+
+    body = "\n".join(lines[start:end])
+    prefix = ""
+    if start > node_start:
+        prefix = f"（续读：从第 {start - node_start + 1} 行开始）\n"
+
+    suffix = ""
+    if end < node_end:
+        suffix = (
+            f"\n…（截断：本节点共 {node_end - node_start} 行，"
+            f"本次读第 {start - node_start + 1}~{end - node_start} 行；"
+            f"续读请传 offset={end - node_start}）"
+        )
+    return prefix + body + suffix
+
+
 def _make_tool_executor(project):
     """构造只读工具执行器。⛔ 任何分支都不写：不落库、不改图、不执行代码。"""
 
@@ -311,26 +395,9 @@ def _make_tool_executor(project):
             )
         return None, "\n".join(lines)
 
-    def snippet_of(node: dict, limit: int) -> str:
-        """读 rel_path 指向的文件，按节点行号截一段。"""
-        try:
-            text = str(source.read(project["root"], node.get("rel_path") or "").get("text") or "")
-        except Exception:  # noqa: BLE001
-            return "（源码读取失败：文件打不开或编码不支持）"
-        if not text.strip():
-            return "（空文件 —— 这个文件本来就没有代码）"
-        lines = text.splitlines()
-        start = max(0, int(node.get("line") or 1) - 1)
-        end = int(node.get("line_end") or 0)
-        if end <= start:
-            end = start + 40
-        end = min(end, start + limit, len(lines))
-        if end <= start:
-            return "（行号对不上，读不到这一段）"
-        body = "\n".join(lines[start:end])
-        if end < len(lines) and (node.get("line_end") or 0) > end:
-            body += "\n…（已截断，需要更多请调高 max_lines）"
-        return body
+    def snippet_of(node: dict, limit: int, offset: int = 0) -> str:
+        """读节点源码（统一走模块级 node_snippet，⛔ 不再另写一套）。"""
+        return node_snippet(project["root"], node, limit, offset)
 
     def note_body(rel_path: str, limit: int = 800) -> str:
         try:
@@ -465,7 +532,8 @@ def _make_tool_executor(project):
             if not rel or line <= 0:
                 return ""
             max_lines = min(400, max(40, int(args.get("max_lines") or 120)))
-            return snippet_of(node, max_lines)
+            offset = max(0, int(args.get("offset") or 0))
+            return snippet_of(node, max_lines, offset)
 
         return f"未知工具：{tool}"
 

@@ -35,7 +35,7 @@ from typing import Any
 import openai as _oai
 from openai import OpenAI, Timeout
 
-from ai_core.settings import active, load
+from ai_core.settings import get as provider_config, load
 
 # ============================================================================
 # stdout 隔离：sidecar 的 stdout 是 JSON 协议，⛔ 不能让 SDK 往里打日志
@@ -94,8 +94,9 @@ def get_client(pid: str | None = None) -> OpenAI:
     所以 `settings.save()` 之后即使忘了调 `reset_clients()` 也不会用旧配置。
     """
     global _stamp
-    act = active()
-    key = str(pid or act.get("id") or "")
+    # ★ 按**指定的** provider 取配置（不传 = 当前 active），⛔ 不是「pid 只当缓存键」
+    act = provider_config(pid or "")
+    key = str(act.get("id") or "")
     fp = _fingerprint()
 
     with _pool_lock:

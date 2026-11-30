@@ -255,17 +255,26 @@ def public() -> dict:
     return {"active": cfg["active"], "items": items, "path": config_path()}
 
 
-def active() -> dict:
-    """当前生效的服务商（含明文 key，**只在服务端内部用**）。"""
+def get(pid: str = "") -> dict:
+    """某个服务商的**生效配置**（不传 = 当前 active）。含明文 key，⛔ 只在服务端内部用。
+
+    ★ 之所以参数化：`provider.get_client(pid)` 要对**指定的** provider 生效，
+      ⛔ 不能让 pid 只当缓存键、配置却永远取自 active（换 provider 后行为会诡异）。
+    """
     cfg = load()
-    pid = cfg["active"]
-    p = cfg["providers"].get(pid) or {}
-    preset = PRESETS.get(pid) or {}
+    key = str(pid or cfg.get("active") or "")
+    p = (cfg.get("providers") or {}).get(key) or {}
+    preset = PRESETS.get(key) or {}
     return {
-        "id": pid,
-        "label": preset.get("label") or pid,
+        "id": key,
+        "label": preset.get("label") or key,
         "base_url": (p.get("base_url") or preset.get("base_url") or "").rstrip("/"),
         "model": p.get("model") or preset.get("model") or "",
         "api_key": (p.get("api_key") or "").strip(),
         "needs_key": bool(preset.get("needs_key")),
     }
+
+
+def active() -> dict:
+    """当前生效的服务商（`get()` 的薄包装）。"""
+    return get()

@@ -296,20 +296,17 @@ def map_error(exc: BaseException) -> RuntimeError:
 
 
 # ============================================================================
-# 结构化输出：按能力带 response_format（降级链的第 1/2 级，第 3 级在调用方）
+# 流式用量开关
 # ============================================================================
-def response_format_for(pid: str, schema: dict | None, name: str = "result") -> Any:
-    """返回可直接塞进 create() 的 `response_format`；不支持时返回 None。
+def include_usage(pid: str) -> dict | None:
+    """流式请求要不要带 `stream_options={"include_usage": True}`。
 
-    ⚠ 调用方拿不到时必须保留 `_extract_json` 兜底 —— 本地 Ollama 走这条。
+    ⚠ 不加就完全拿不到 usage；但**本地 Ollama 会忽略它**（有的兼容层甚至直接
+      400），所以本地不传 —— 上层拿到 usage 为 None 时按「无统计」处理，
+      ⛔ 不要报错。
+
+    ★ 这里只有一个判断，所以不再单开 models.py 能力表
+      （所有者 2026-11-30：「models.py 没必要，这只是在假设 ai 能不能返回 json，
+        我现在几乎不用 json，只要前缀正确用正则提取就完了」）。
     """
-    from ai_core.models import pick_response_format
-
-    return pick_response_format(pid, schema or {}, name)
-
-
-def include_usage(pid: str) -> Any:
-    """流式是否带 `stream_options`（不支持的 provider 传了可能 400）。"""
-    from ai_core.models import stream_options
-
-    return stream_options(pid)
+    return None if str(pid or "") == "local" else {"include_usage": True}

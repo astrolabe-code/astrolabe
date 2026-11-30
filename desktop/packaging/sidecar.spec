@@ -93,7 +93,6 @@ HIDDEN = [
     #    加上 openai SDK 内部有动态 import 与版本元数据 ⇒ 必须显式列出
     "ai_core",
     "ai_core.settings",
-    "ai_core.models",
     "ai_core.provider",
     "ai_core.client",
     "ai_core.events",

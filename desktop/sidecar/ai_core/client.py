@@ -70,11 +70,13 @@ from ai_core.settings import (  # noqa: F401 —— 兼容旧调用（main.py �
 
 
 # ============================================================================
-# 管理类 HTTP（模型列表）
+# 管理类 HTTP（模型列表 / 本地连通探测）
 # ============================================================================
-# ⚠ 这里故意仍用标准库（2026-11-30 换 SDK 时保留）：
-#   `models.list()` 会做严格校验，各家兼容层的怪异返回会抛 ValidationError；
-#   手写的这版只取 `id`，宽容得多。⛔ 不要因为「统一用 SDK」把它换掉。
+# ⚠ 这里故意仍用标准库（2026-11-30 换 SDK 时保留），两个调用方：
+#   · list_models()：`models.list()` 会做严格校验，各家兼容层的怪异返回
+#     会抛 ValidationError；手写的这版只取 `id`，宽容得多。
+#   · probe() 的本地分支：`GET /models` 毫秒返回，问的是「Ollama 活着吗」。
+#   ⛔ 不要因为「统一用 SDK」把它们换掉。
 def _call(url: str, payload: dict | None, key: str, timeout: float) -> dict:
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST" if data else "GET")
@@ -149,28 +151,34 @@ def probe(provider_id: str = "") -> dict:
     t0 = time.time()
     model = p.get("model") or preset.get("model") or ""
     try:
-        # ★ 走 SDK 发一次 1-token 补全（⛔ 不再手写 HTTP，也不再给 local 走 GET /models）
-        #   原因：/models 只能说明 HTTP 通，不能说明这个模型真能补全。
-        #   ⚠ 这里用临时 client（不进程池）：探测的是「指定的 pid」，
-        #     而 client 池只缓存「当前 active」。
-        probe_client = OpenAI(
-            base_url=base,
-            api_key=key or "not-needed",
-            timeout=Timeout(connect=10, read=20, write=10, pool=10),
-            max_retries=0,  # 探测要立刻出结果，⛔ 不重试
-        )
-        try:
-            probe_client.chat.completions.create(
-                model=model,
-                messages=[{"role": "user", "content": "hi"}],
-                max_tokens=1,
-                stream=False,
+        # ★★ 本地 / 云端探测方式不同（所有者 2026-11-30）：
+        #   · 本地 Ollama → `GET /models`：毫秒级，问的就是「服务活着吗」。
+        #     ⛔ 绝不能发 chat 补全：7B 冷启动要 10~60 秒把权重读进内存，
+        #     探测超时后用户会被告知「连不上」，而模型其实正在加载。
+        #   · 云端 → 一次 1-token 补全：验证 key / 模型名 / 配额都对。
+        if pid == "local":
+            _call(f"{base}/models", None, key, 8)
+        else:
+            # ⚠ 临时 client（不进程池）：探测的是「指定的 pid」，
+            #   而 client 池只缓存「当前 active」。
+            probe_client = OpenAI(
+                base_url=base,
+                api_key=key or "not-needed",
+                timeout=Timeout(connect=10, read=20, write=10, pool=10),
+                max_retries=0,  # 探测要立刻出结果，⛔ 不重试
             )
-        finally:
             try:
-                probe_client.close()
-            except Exception:  # noqa: BLE001
-                pass
+                probe_client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": "hi"}],
+                    max_tokens=1,
+                    stream=False,
+                )
+            finally:
+                try:
+                    probe_client.close()
+                except Exception:  # noqa: BLE001
+                    pass
         return {
             "ok": True,
             "provider": pid,
@@ -178,8 +186,15 @@ def probe(provider_id: str = "") -> dict:
             "latency_ms": int((time.time() - t0) * 1000),
         }
     except Exception as exc:  # noqa: BLE001
-        # SDK 异常统一翻译（含 401/404/429/5xx 的差异化文案）
-        msg = str(provider.map_error(exc))
+        # 本地分支走标准库（urllib），云端走 SDK —— 两类异常统一成一句话
+        if isinstance(exc, urllib.error.HTTPError):
+            msg = f"HTTP {exc.code}"
+            try:
+                msg += f" {exc.read().decode('utf-8', 'replace')[:200]}"
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            msg = str(provider.map_error(exc))
         # ⚠ 本地连不上时把「怎么启动」说清楚，⛔ 不要只说 connection refused
         if pid == "local":
             # ★ 地址不是本机 ⇒ 是局域网里另一台机器，提示要换（不是「先 ollama serve」）

@@ -6,9 +6,12 @@
 ⛔ 不管 HTTP 路由、不管图库写入。
 """
 
+import os
 import re
 
 import ai_core.client as ai
+import source
+import notefile
 import board
 import graphdb
 import qa

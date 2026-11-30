@@ -153,16 +153,30 @@ def usage_event(u: Any) -> dict | None:
     pout = _num(getattr(u, "completion_tokens", 0))
     total = _num(getattr(u, "total_tokens", 0)) or (pin + pout)
 
+    # ★ 各家缓存字段不一致，都要认（extra="allow" 的顶层字段在 model_extra 里）
+    #   ① OpenAI / 新版兼容层：prompt_tokens_details.cached_tokens
+    #   ② DeepSeek：顶层 prompt_cache_hit_tokens / prompt_cache_miss_tokens
+    extra = getattr(u, "model_extra", None) or {}
+
     hit = 0
     pdet = getattr(u, "prompt_tokens_details", None)
     if pdet is not None:
         hit = _num(getattr(pdet, "cached_tokens", 0))
-    miss = max(0, pin - hit) if pin else 0
+    if not hit:
+        hit = _num(extra.get("prompt_cache_hit_tokens"))
+
+    miss = _num(extra.get("prompt_cache_miss_tokens"))
+    if not miss:
+        miss = max(0, pin - hit) if pin else 0
+
+    write = _num(extra.get("prompt_cache_write_tokens") or extra.get("cache_write_tokens"))
 
     think = 0
     cdet = getattr(u, "completion_tokens_details", None)
     if cdet is not None:
         think = _num(getattr(cdet, "reasoning_tokens", 0))
+    if not think:
+        think = _num(extra.get("reasoning_tokens"))
 
     return {
         "event": "usage",
@@ -171,7 +185,7 @@ def usage_event(u: Any) -> dict | None:
         "total": total,
         "hit": hit,
         "miss": miss,
-        "write": 0,
+        "write": write,
         "think": think,
         "response": max(0, pout - think),
     }
@@ -249,13 +263,15 @@ def map_error(exc: BaseException) -> RuntimeError:
     from ai_core.settings import redact  # 延迟 import，避免环
 
     e = exc
-    if isinstance(e, _oai.APIConnectionError):
+    # ★★ 顺序要紧：SDK 里 APITimeoutError 继承 APIConnectionError，
+    #    先判 Connection 会让所有超时都报成「连不上」（最高频的失败路径指错方向）
+    if isinstance(e, _oai.APITimeoutError):
+        msg = "首字超时。本地大模型在 CPU 上可能需要更久，请稍后重试"
+    elif isinstance(e, _oai.APIConnectionError):
         msg = (
             "连不上 AI 服务。本地模型请先运行 `ollama serve`；"
             "远程服务商可能要求把 OLLAMA_HOST 设为 0.0.0.0"
         )
-    elif isinstance(e, _oai.APITimeoutError):
-        msg = "首字超时。本地大模型在 CPU 上可能需要更久，请稍后重试"
     elif isinstance(e, _oai.AuthenticationError):
         msg = "API Key 无效"
     elif isinstance(e, _oai.NotFoundError):

@@ -992,7 +992,8 @@ def stream_chat(
         kwargs["tool_choice"] = "auto"
 
     t0 = time.time()
-    got = 0
+    got = 0          # 正文片段数
+    got_think = 0    # 思考片段数（★ 推理模型可能只吐 think 不吐正文）
     got_tool = False
     truncated = False
 
@@ -1012,6 +1013,10 @@ def stream_chat(
             for ev in provider.chunk_events(chunk):
                 if ev["event"] == "delta":
                     got += 1
+                elif ev["event"] == "think":
+                    # ★ 思考也算「模型开始了」：推理模型会把 max_tokens 全吃在思考上，
+                    #   只吐 think 不吐正文；这种情况 ⛔ 不能报「没有返回任何内容」
+                    got_think += 1
                 yield ev
 
             # ★ 工具调用：流式下是增量分片（同一 index 的 arguments 一段段来），
@@ -1048,7 +1053,7 @@ def stream_chat(
         except Exception:  # noqa: BLE001
             pass
 
-    if got == 0 and not got_tool:
+    if got == 0 and got_think == 0 and not got_tool:
         raise RuntimeError(
             "模型没有返回任何内容。常见原因：模型名不对、该模型不支持 chat 补全，"
             "或 max_tokens 被思考吃光（推理模型可先关掉思考）。"

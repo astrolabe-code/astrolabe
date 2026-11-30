@@ -88,6 +88,27 @@ HIDDEN = [
     "links",
     # ★ 图库：拓扑真相（LadybugDB 的二进制由 collect_all 收集）
     "graphdb",
+    # ★★ AI 内核：main.py 用 `import ai_core.client as ai` 静态可见，
+    #    但它下面的 settings/models/provider 是同一包内的兄弟模块，
+    #    加上 openai SDK 内部有动态 import 与版本元数据 ⇒ 必须显式列出
+    "ai_core",
+    "ai_core.settings",
+    "ai_core.models",
+    "ai_core.provider",
+    "ai_core.client",
+    "ai_core.events",
+    "ai_core.tools",
+    "ai_core.prompts",
+    "ai_core.concepts_prompt",
+    "ai_core.path_prompts",
+    "ai_core.path_score",
+    "ai_core.context",
+    "ai_core.log",
+    # ★ OpenAI SDK 的传输层（3.x 用 httpx2/httpcore2 这套新包名）
+    "openai",
+    "httpx2",
+    "httpcore2",
+    "anyio",
 ]
 
 a = Analysis(

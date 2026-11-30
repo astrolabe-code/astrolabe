@@ -37,13 +37,11 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import threading
 import time
 import urllib.error
 import urllib.request
 
-import library
 
 from ai_core.prompts import (  # noqa: E402 —— 提示词集中在 prompts.py
     ASK_SYSTEM,
@@ -54,243 +52,19 @@ from ai_core.prompts import (  # noqa: E402 —— 提示词集中在 prompts.py
 )
 from ai_core.path_prompts import RECOMMEND_SYSTEM, SCORE_SYSTEM  # 学习路径
 from ai_core.path_score import score_evidence, LEVEL_LABEL  # 学习路径打分
+from ai_core import provider  # ★ SDK 传输层（2026-11-30）
+from ai_core.settings import (  # noqa: F401 —— 兼容旧调用（main.py 用 ai.public/save/redact）
+    DEFAULT_ACTIVE,
+    PRESETS,
+    active,
+    config_path,
+    load,
+    mask,
+    public,
+    redact,
+    save,
+)
 
-
-# ============================================================================
-# 预设（选中自动填 base_url，用户只需填 key）
-# ============================================================================
-PRESETS: dict[str, dict] = {
-    "local": {
-        "label": "Ollama（本地）",
-        "base_url": "http://localhost:11434/v1",
-        "model": "qwen2.5-coder:7b",
-                "models": [
-            "qwen2.5-coder:7b",
-            "qwen2.5-coder:14b",
-            "qwen2.5-coder:32b",
-            "llama3.2",
-            "deepseek-r1:7b",
-            "codellama:13b",
-        ],
-"needs_key": False,
-    },
-    "deepseek": {
-        "label": "DeepSeek",
-        "base_url": "https://api.deepseek.com/v1",
-        "model": "deepseek-chat",
-                "models": [
-            "deepseek-chat",
-            "deepseek-reasoner",
-        ],
-"needs_key": True,
-    },
-    "kimi": {
-        "label": "Kimi（月之暗面）",
-        "base_url": "https://api.moonshot.cn/v1",
-        "model": "moonshot-v1-32k",
-                "models": [
-            "moonshot-v1-8k",
-            "moonshot-v1-32k",
-            "moonshot-v1-128k",
-        ],
-"needs_key": True,
-    },
-    "glm": {
-        "label": "智谱 GLM",
-        "base_url": "https://open.bigmodel.cn/api/paas/v4",
-        "model": "glm-4-flash",
-                "models": [
-            "glm-4-flash",
-            "glm-4-air",
-            "glm-4-plus",
-        ],
-"needs_key": True,
-    },
-    "qwen": {
-        "label": "通义千问",
-        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "model": "qwen-plus",
-                "models": [
-            "qwen-plus",
-            "qwen-turbo",
-            "qwen-max",
-            "qwen2.5-coder-32b-instruct",
-        ],
-"needs_key": True,
-    },
-    "openai": {
-        "label": "OpenAI",
-        "base_url": "https://api.openai.com/v1",
-        "model": "gpt-4o-mini",
-                "models": [
-            "gpt-4o-mini",
-            "gpt-4o",
-            "gpt-4.1-mini",
-        ],
-"needs_key": True,
-    },
-}
-
-DEFAULT_ACTIVE = "local"
-
-
-# ============================================================================
-# 配置读写
-# ============================================================================
-def config_path() -> str:
-    """`ai.json` 放**全局数据目录**（exe 旁的 data/），⛔ 不在项目目录里。"""
-    return os.path.join(library.data_dir(), "ai.json")
-
-
-def _defaults() -> dict:
-    return {
-        "active": DEFAULT_ACTIVE,
-        "providers": {
-            pid: {
-                "base_url": p["base_url"],
-                "model": p["model"],
-                "api_key": "",
-            }
-            for pid, p in PRESETS.items()
-        },
-    }
-
-
-def load() -> dict:
-    """读配置；坏文件/缺字段都退回默认值（⛔ 不因为配置文件坏了就崩）。"""
-    base = _defaults()
-    try:
-        with open(config_path(), encoding="utf-8") as f:
-            raw = json.load(f)
-    except Exception:  # noqa: BLE001
-        return base
-    if not isinstance(raw, dict):
-        return base
-
-    active = str(raw.get("active") or DEFAULT_ACTIVE)
-    if active not in PRESETS:
-        active = DEFAULT_ACTIVE
-    base["active"] = active
-
-    providers = raw.get("providers")
-    if isinstance(providers, dict):
-        for pid, p in providers.items():
-            if pid not in base["providers"] or not isinstance(p, dict):
-                continue
-            for field in ("base_url", "model", "api_key"):
-                if isinstance(p.get(field), str):
-                    base["providers"][pid][field] = p[field].strip()
-    return base
-
-
-def save(patch: dict) -> dict:
-    """合并保存；**空 key 表示不改**（前端不会拿回明文，所以不能靠它回填）。"""
-    cfg = load()
-    patch = patch if isinstance(patch, dict) else {}
-
-    active = patch.get("active")
-    if isinstance(active, str) and active in PRESETS:
-        cfg["active"] = active
-
-    incoming = patch.get("providers")
-    if isinstance(incoming, dict):
-        for pid, p in incoming.items():
-            if pid not in cfg["providers"] or not isinstance(p, dict):
-                continue
-            cur = cfg["providers"][pid]
-            for field in ("base_url", "model"):
-                if isinstance(p.get(field), str) and p[field].strip():
-                    cur[field] = p[field].strip()
-            key = p.get("api_key")
-            # ★ 只有显式传了非空 key 才覆盖；传 "" / 不传 ⇒ 保留原 key
-            if isinstance(key, str) and key.strip():
-                cur["api_key"] = key.strip()
-
-    path = config_path()
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
-    try:
-        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)  # 600：仅本人可读
-    except Exception:  # noqa: BLE001 —— Windows 上 chmod 支持有限
-        pass
-    os.replace(tmp, path)
-    return public()
-
-
-# ============================================================================
-# 密钥脱敏（所有对外文本都要过这一层）
-# ============================================================================
-def _known_keys() -> list[str]:
-    cfg = load()
-    return [
-        (p.get("api_key") or "").strip()
-        for p in cfg["providers"].values()
-        if (p.get("api_key") or "").strip()
-    ]
-
-
-def redact(text: str) -> str:
-    """把任何已知 key 从文本里抹掉。
-
-    ⚠ 这是最后一道闸：异常信息、HTTP 响应体、第三方库的报错都可能带上 key。
-    """
-    out = str(text or "")
-    for key in _known_keys():
-        if len(key) > 8:
-            out = out.replace(key, "***")
-    # 兜底：形如 sk-xxxx 的串一律打码（哪怕不是我们配置里的）
-    import re
-
-    return re.sub(r"\b(sk|pk)-[A-Za-z0-9_\-]{8,}", "***", out)
-
-
-def mask(key: str) -> str:
-    k = (key or "").strip()
-    if not k:
-        return ""
-    if len(k) <= 8:
-        return "***"
-    return f"{k[:3]}****{k[-4:]}"
-
-
-def public() -> dict:
-    """对外视图：**不含 key 明文**。"""
-    cfg = load()
-    items = []
-    for pid, preset in PRESETS.items():
-        p = cfg["providers"].get(pid) or {}
-        key = (p.get("api_key") or "").strip()
-        items.append(
-            {
-                "id": pid,
-                "label": preset["label"],
-                "base_url": p.get("base_url") or preset["base_url"],
-                "model": p.get("model") or preset["model"],
-                "models": list(preset.get("models") or []),
-                "needs_key": bool(preset.get("needs_key")),
-                "has_key": bool(key),
-                "key_masked": mask(key),
-            }
-        )
-    return {"active": cfg["active"], "items": items, "path": config_path()}
-
-
-def active() -> dict:
-    """当前生效的服务商（含明文 key，**只在服务端内部用**）。"""
-    cfg = load()
-    pid = cfg["active"]
-    p = cfg["providers"].get(pid) or {}
-    preset = PRESETS.get(pid) or {}
-    return {
-        "id": pid,
-        "label": preset.get("label") or pid,
-        "base_url": (p.get("base_url") or preset.get("base_url") or "").rstrip("/"),
-        "model": p.get("model") or preset.get("model") or "",
-        "api_key": (p.get("api_key") or "").strip(),
-        "needs_key": bool(preset.get("needs_key")),
-    }
 
 
 # ============================================================================
@@ -369,20 +143,19 @@ def probe(provider_id: str = "") -> dict:
 
     t0 = time.time()
     try:
-        if pid == "local":
-            _call(f"{base}/models", None, key, 8)
-        else:
-            _call(
-                f"{base}/chat/completions",
-                {
-                    "model": p.get("model") or preset.get("model") or "",
-                    "messages": [{"role": "user", "content": "hi"}],
-                    "max_tokens": 1,
-                    "stream": False,
-                },
-                key,
-                20,
-            )
+        # ★ 统一用「一次 1-token 补全」验证（⛔ 不再给 local 走 GET /models 特判）
+        #   原因：/models 只能说明 HTTP 通，不能说明这个模型真能补全。
+        _call(
+            f"{base}/chat/completions",
+            {
+                "model": p.get("model") or preset.get("model") or "",
+                "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": 1,
+                "stream": False,
+            },
+            key,
+            20,
+        )
         return {
             "ok": True,
             "provider": pid,
@@ -644,18 +417,34 @@ def build_score_messages(body_text: str, snippet: str, name: str = "") -> list[d
     ]
 
 
-def parse_recommend(text: str, valid_vids: list[int]) -> dict:
-    """解析推荐输出：必须是合法候选 vid，否则视为 null（本地校验）。"""
+def _extract_json(text: str) -> dict:
+    """从可能带前后缀/```围栏的文本里提取第一个 JSON 对象。"""
     import json
     raw = str(text or "").strip()
-    if raw.startswith("```"):
-        raw = raw.strip("`")
-        if raw.lower().startswith("json"):
-            raw = raw[4:].strip()
+    # ① 直接解析
     try:
-        obj = json.loads(raw)
+        o = json.loads(raw)
+        return o if isinstance(o, dict) else {}
     except Exception:
-        return {"vid": None, "reason": "(AI 输出不是合法 JSON)"}
+        pass
+    # ② 找第一个 { 到最后一个 }（模型常在前面写「好的」或在后面写说明）
+    a, b = raw.find("{"), raw.rfind("}")
+    if a >= 0 and b > a:
+        try:
+            o = json.loads(raw[a:b + 1])
+            return o if isinstance(o, dict) else {}
+        except Exception:
+            pass
+    return {}
+
+
+def parse_recommend(text: str, valid_vids: list[int]) -> dict:
+    """解析推荐输出：必须是合法候选 vid，否则视为 null（本地校验）。"""
+    obj = _extract_json(text)
+    if not obj:
+        # ★ 把原始输出前 160 字带回来，方便定位是截断还是格式问题
+        snippet = " ".join(str(text or "").split())[:160]
+        return {"vid": None, "reason": f"(AI 输出不是合法 JSON: {snippet})"}
     try:
         vid = int(obj.get("vid"))
     except (TypeError, ValueError):
@@ -667,16 +456,7 @@ def parse_recommend(text: str, valid_vids: list[int]) -> dict:
 
 def parse_score(text: str) -> dict:
     """解析打分输出：4 个布尔 + comment，再按固定权重算分。"""
-    import json
-    raw = str(text or "").strip()
-    if raw.startswith("```"):
-        raw = raw.strip("`")
-        if raw.lower().startswith("json"):
-            raw = raw[4:].strip()
-    try:
-        obj = json.loads(raw)
-    except Exception:
-        obj = {}
+    obj = _extract_json(text)
     ev = {
         "covers_what": bool(obj.get("covers_what")),
         "covers_how": bool(obj.get("covers_how")),
@@ -1170,10 +950,13 @@ def stream_chat(
     tools: list[dict] | None = None,
     cancel: threading.Event | None = None,
 ):
-    """逐块 yield `{"event":"delta","text":...}`，最后可能有一条 `usage`。
+    """逐块 yield `{"event":"delta"|"think","text":...}`，末尾可能有 `usage`。
 
-    ⚠ 不自动重试：超时/失败直接抛，由调用方转成 error 事件（
-      所有者原话：「不要...刷爆别人的token」—— 静默重试最容易烧钱）。
+    ★ 传输交给 OpenAI SDK（`provider.py`），这里只管：
+      · 取消（cancel Event）
+      · 总时长（deadline_s，SDK 的 timeout 只管单次）
+      · 「一个字都没出」必须报错（⛔ 不静默返回空）
+      · finish_reason == "length" 要显式告诉前端（回答被截断了）
     """
     act = active()
     if act["needs_key"] and not act["api_key"]:
@@ -1181,149 +964,91 @@ def stream_chat(
     if not act["base_url"] or not act["model"]:
         raise RuntimeError("AI 配置不完整（缺 base_url 或 model）")
 
-    url = f"{act['base_url']}/chat/completions"
-    payload = {
+    pid = str(act.get("id") or "")
+    try:
+        client = provider.get_client(pid)
+    except RuntimeError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise provider.map_error(exc) from None
+
+    kwargs: dict = {
         "model": act["model"],
         "messages": messages,
         "max_tokens": int(max_tokens),
-        "stream": True,
         "temperature": 0.3,
+        "stream": True,
     }
-    # ★ 只读工具（读节点 / 列邻居 / 搜索）：模型可主动要求读更多
+    # ★ 不加 stream_options 就完全拿不到 usage（本地 Ollama 可能忽略 ⇒ 查表决定）
+    opts = provider.include_usage(pid)
+    if opts:
+        kwargs["stream_options"] = opts
     if tools:
-        payload["tools"] = tools
-        payload["tool_choice"] = "auto"
-    req = urllib.request.Request(
-        url, data=json.dumps(payload).encode("utf-8"), method="POST"
-    )
-    req.add_header("Content-Type", "application/json")
-    if act["api_key"]:
-        req.add_header("Authorization", f"Bearer {act['api_key']}")
+        kwargs["tools"] = tools
+        kwargs["tool_choice"] = "auto"
 
     t0 = time.time()
-    # ★ 统计「到底吐了多少字」：一个字都没出时必须报错，
-    #   ⛔ 不能静默返回空回答（用户只会看到「问了但没回答」，无从排查）
     got = 0
     got_tool = False
-    think_piece = ""
+    truncated = False
+
     try:
-        # ⚠ 首字超时给足：本地 7B/14B 在 CPU 上第一块可能要几十秒，
-        #   30 秒会误判成超时（此处是单次读超时，不是总时长）
-        with urllib.request.urlopen(req, timeout=90) as resp:  # noqa: S310
-            for raw in resp:
-                # ★★ 用户点了停止 ⇒ 立刻跳出（关闭 resp 会断掉 LLM 连接）
-                if cancel is not None and cancel.is_set():
-                    raise CancelledError("已停止")
-                if time.time() - t0 > deadline_s:
-                    raise RuntimeError("生成超时")
-                line = raw.decode("utf-8", "replace").strip()
-                if not line:
-                    continue
-                # ★★ 三种返回形态都认：
-                #   ① OpenAI / DeepSeek 的 SSE：`data: {"choices":[{"delta":{...}}]}`
-                #   ② 有的兼容层忽略 stream：一整块 JSON，内容在 `message.content`
-                #   ③ Ollama 原生 NDJSON：`{"message":{"content":"..."}}`（无 data: 前缀）
-                payload = line[5:].strip() if line.startswith("data:") else line
-                if payload == "[DONE]":
-                    break
-                try:
-                    obj = json.loads(payload)
-                except Exception:  # noqa: BLE001
-                    continue
+        stream = client.chat.completions.create(**kwargs)
+    except Exception as exc:  # noqa: BLE001
+        raise provider.map_error(exc) from None
 
-                piece = ""
-                if isinstance(obj, dict):
-                    choices = obj.get("choices") or []
-                    if choices:
-                        ch = choices[0] if isinstance(choices[0], dict) else {}
-                        dl = ch.get("delta") or {}
-                        piece = dl.get("content") or ""
-                        # ★★ 思考过程：DeepSeek R1 / V3.2 用 reasoning_content，
-                        #   部分实现用 reasoning。⛔ 它与正文分开，不能混进回答。
-                        think_piece = dl.get("reasoning_content") or dl.get("reasoning") or ""
-                        if not piece:
-                            piece = (ch.get("message") or {}).get("content") or ""
-                    if not piece and isinstance(obj.get("message"), dict):
-                        piece = obj["message"].get("content") or ""
+    try:
+        for chunk in stream:
+            # ★★ 用户点了停止 ⇒ 立刻跳出（finally 里 close 会断掉连接）
+            if cancel is not None and cancel.is_set():
+                raise CancelledError("已停止")
+            if time.time() - t0 > deadline_s:
+                raise RuntimeError("生成超时")
 
-                if piece:
+            for ev in provider.chunk_events(chunk):
+                if ev["event"] == "delta":
                     got += 1
-                    yield {"event": "delta", "text": piece}
+                yield ev
 
-                # ★★ 思考也计入 got：推理模型的思考会吃大量 max_tokens，
-                #   可能只出思考不出正文。⛔ 原来 got 只数 delta.content，
-                #   于是明明流了一半思考却报「模型没有返回任何内容」。
-                if think_piece:
-                    got += 1
-                    yield {"event": "think", "text": think_piece}
+            # ★ 工具调用：流式下是增量分片（同一 index 的 arguments 一段段来），
+            #   这里只透出片段，累积交给 chat_with_tools（保持原协议不变）
+            for tc in provider.delta_tool_calls(chunk):
+                got_tool = True
+                fn = getattr(tc, "function", None)
+                yield {
+                    "event": "tool",
+                    "index": getattr(tc, "index", 0) or 0,
+                    "id": getattr(tc, "id", None),
+                    "function": {
+                        "name": getattr(fn, "name", None) if fn is not None else None,
+                        "arguments": getattr(fn, "arguments", None) if fn is not None else None,
+                    },
+                }
 
-                # ★★ 工具调用：流式下是**增量分片**（同一 index 的 arguments 一段段来），
-                #   这里只透出原始片段，累积交给 chat_with_tools。
-                if isinstance(obj, dict):
-                    chs = obj.get("choices") or []
-                    dl = (chs[0].get("delta") or {}) if chs and isinstance(chs[0], dict) else {}
-                    tcs = dl.get("tool_calls") if isinstance(dl, dict) else None
-                    if isinstance(tcs, list):
-                        for tc in tcs:
-                            if isinstance(tc, dict):
-                                got_tool = True
-                                yield {"event": "tool", **tc}
+            fr = provider.finish_reason(chunk)
+            if fr == "length":
+                truncated = True
 
-                usage = obj.get("usage") if isinstance(obj, dict) else None
-                if not isinstance(usage, dict):
-                    # Ollama 原生用量字段
-                    if isinstance(obj, dict) and obj.get("eval_count"):
-                        usage = {
-                            "prompt_tokens": obj.get("prompt_eval_count") or 0,
-                            "completion_tokens": obj.get("eval_count") or 0,
-                        }
-                if isinstance(usage, dict):
-                    # ★★ 尽量把各家 usage 的细节都摊平：
-                    #   DeepSeek：prompt_cache_hit_tokens / prompt_cache_miss_tokens
-                    #   OpenAI  ：prompt_tokens_details.cached_tokens
-                    #   推理模型：completion_tokens_details.reasoning_tokens
-                    #   Ollama  ：只有 prompt_eval_count / eval_count（无缓存概念）
-                    pin = int(usage.get("prompt_tokens") or 0)
-                    pout = int(usage.get("completion_tokens") or 0)
-                    total = int(usage.get("total_tokens") or (pin + pout))
-
-                    hit = int(usage.get("prompt_cache_hit_tokens") or 0)
-                    miss = int(usage.get("prompt_cache_miss_tokens") or 0)
-                    pdet = usage.get("prompt_tokens_details")
-                    if not hit and isinstance(pdet, dict):
-                        hit = int(pdet.get("cached_tokens") or 0)
-                    if not miss and pin:
-                        miss = max(0, pin - hit)
-
-                    think = 0
-                    cdet = usage.get("completion_tokens_details")
-                    if isinstance(cdet, dict):
-                        think = int(cdet.get("reasoning_tokens") or 0)
-                    if not think:
-                        think = int(usage.get("reasoning_tokens") or 0)
-
-                    yield {
-                        "event": "usage",
-                        "in": pin,
-                        "out": pout,
-                        "total": total,
-                        # 缓存三项：命中 / 未命中 / 写入（写入目前没有服务商给出）
-                        "hit": hit,
-                        "miss": miss,
-                        "write": int(usage.get("cache_write_tokens") or 0),
-                        # 推理模型：思考 vs 回答
-                        "think": think,
-                        "response": max(0, pout - think),
-                    }
-        if got == 0 and not got_tool:
-            raise RuntimeError(
-                "模型没有返回任何内容。常见原因：模型名不对、该模型不支持 chat 补全，"
-                "或服务端未按流式返回（可先在设置里点「测试连通」确认）"
-            )
-    except urllib.error.HTTPError as exc:
-        detail = f"HTTP {exc.code}"
+            # usage 只在最后一个 chunk（choices 为 []）
+            if not getattr(chunk, "choices", None):
+                ue = provider.usage_event(getattr(chunk, "usage", None))
+                if ue:
+                    yield ue
+    except (CancelledError, RuntimeError):
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise provider.map_error(exc) from None
+    finally:
         try:
-            detail += f" {exc.read().decode('utf-8', 'replace')[:300]}"
+            stream.close()
         except Exception:  # noqa: BLE001
             pass
-        raise RuntimeError(redact(detail)) from None
+
+    if got == 0 and not got_tool:
+        raise RuntimeError(
+            "模型没有返回任何内容。常见原因：模型名不对、该模型不支持 chat 补全，"
+            "或 max_tokens 被思考吃光（推理模型可先关掉思考）。"
+        )
+    # ★ 被 max_tokens 截断：内容已部分产出，⛔ 不能抛错，但要告诉前端
+    if truncated:
+        yield {"event": "truncated", "text": "输出达到 max_tokens 上限，可能不完整"}

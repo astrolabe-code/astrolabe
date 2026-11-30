@@ -52,6 +52,8 @@ from ai_core.prompts import (  # noqa: E402 —— 提示词集中在 prompts.py
 )
 from ai_core.path_prompts import RECOMMEND_SYSTEM, SCORE_SYSTEM  # 学习路径
 from ai_core.path_score import score_evidence, LEVEL_LABEL  # 学习路径打分
+from openai import OpenAI, Timeout
+
 from ai_core import provider  # ★ SDK 传输层（2026-11-30）
 from ai_core.settings import (  # noqa: F401 —— 兼容旧调用（main.py 用 ai.public/save/redact）
     DEFAULT_ACTIVE,
@@ -68,8 +70,11 @@ from ai_core.settings import (  # noqa: F401 —— 兼容旧调用（main.py �
 
 
 # ============================================================================
-# HTTP（标准库，⛔ 不引 openai SDK：它体积大、且会把请求头写进日志）
+# 管理类 HTTP（模型列表）
 # ============================================================================
+# ⚠ 这里故意仍用标准库（2026-11-30 换 SDK 时保留）：
+#   `models.list()` 会做严格校验，各家兼容层的怪异返回会抛 ValidationError；
+#   手写的这版只取 `id`，宽容得多。⛔ 不要因为「统一用 SDK」把它换掉。
 def _call(url: str, payload: dict | None, key: str, timeout: float) -> dict:
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST" if data else "GET")
@@ -142,41 +147,40 @@ def probe(provider_id: str = "") -> dict:
         return {"ok": False, "provider": pid, "detail": "还没有填 API Key", "latency_ms": 0}
 
     t0 = time.time()
+    model = p.get("model") or preset.get("model") or ""
     try:
-        # ★ 统一用「一次 1-token 补全」验证（⛔ 不再给 local 走 GET /models 特判）
+        # ★ 走 SDK 发一次 1-token 补全（⛔ 不再手写 HTTP，也不再给 local 走 GET /models）
         #   原因：/models 只能说明 HTTP 通，不能说明这个模型真能补全。
-        _call(
-            f"{base}/chat/completions",
-            {
-                "model": p.get("model") or preset.get("model") or "",
-                "messages": [{"role": "user", "content": "hi"}],
-                "max_tokens": 1,
-                "stream": False,
-            },
-            key,
-            20,
+        #   ⚠ 这里用临时 client（不进程池）：探测的是「指定的 pid」，
+        #     而 client 池只缓存「当前 active」。
+        probe_client = OpenAI(
+            base_url=base,
+            api_key=key or "not-needed",
+            timeout=Timeout(connect=10, read=20, write=10, pool=10),
+            max_retries=0,  # 探测要立刻出结果，⛔ 不重试
         )
+        try:
+            probe_client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": "hi"}],
+                max_tokens=1,
+                stream=False,
+            )
+        finally:
+            try:
+                probe_client.close()
+            except Exception:  # noqa: BLE001
+                pass
         return {
             "ok": True,
             "provider": pid,
             "detail": "",
             "latency_ms": int((time.time() - t0) * 1000),
         }
-    except urllib.error.HTTPError as exc:
-        detail = f"HTTP {exc.code}"
-        try:
-            detail += f" {exc.read().decode('utf-8', 'replace')[:200]}"
-        except Exception:  # noqa: BLE001
-            pass
-        return {
-            "ok": False,
-            "provider": pid,
-            "detail": redact(detail),
-            "latency_ms": int((time.time() - t0) * 1000),
-        }
     except Exception as exc:  # noqa: BLE001
+        # SDK 异常统一翻译（含 401/404/429/5xx 的差异化文案）
+        msg = str(provider.map_error(exc))
         # ⚠ 本地连不上时把「怎么启动」说清楚，⛔ 不要只说 connection refused
-        msg = str(exc)
         if pid == "local":
             # ★ 地址不是本机 ⇒ 是局域网里另一台机器，提示要换（不是「先 ollama serve」）
             remote = ("localhost" not in base) and ("127.0.0.1" not in base)

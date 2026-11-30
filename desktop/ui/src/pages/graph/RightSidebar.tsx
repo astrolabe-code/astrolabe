@@ -464,7 +464,22 @@ export default function RightSidebar({
                         {quiz.busy ? (
                           <span style={{ fontSize: 12.5 }}>出题中…</span>
                         ) : quizText ? (
-                          <MarkdownText text={quizText} loose />
+                          <>
+                            <MarkdownText text={quizText} loose />
+                            {quiz.items.length > 0 &&
+                              quiz.items[quiz.items.length - 1].truncated &&
+                              !quiz.busy && (
+                                <div
+                                  style={{
+                                    fontSize: 11,
+                                    color: 'var(--text-faint, #94a3b8)',
+                                    marginTop: 4,
+                                  }}
+                                >
+                                  （达到长度上限，题目可能不完整）
+                                </div>
+                              )}
+                          </>
                         ) : (
                           <span style={{ fontSize: 12 }}>（未出题 —— 点右上角图标让 AI 针对这段代码提问）</span>
                         )}

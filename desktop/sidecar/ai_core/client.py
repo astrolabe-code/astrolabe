@@ -989,7 +989,7 @@ def stream_chat(
 
     pid = str(act.get("id") or "")
     try:
-        client = provider.get_client(pid)
+        client = provider.get_client(act)
     except RuntimeError:
         raise
     except Exception as exc:  # noqa: BLE001

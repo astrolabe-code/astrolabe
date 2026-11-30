@@ -35,7 +35,6 @@ from typing import Any
 import openai as _oai
 from openai import OpenAI, Timeout
 
-from ai_core.settings import get as provider_config, snapshot
 
 # ============================================================================
 # stdout 隔离：sidecar 的 stdout 是 JSON 协议，⛔ 不能让 SDK 往里打日志
@@ -46,73 +45,64 @@ for _name in ("openai", "httpx", "httpcore", "httpx2", "httpcore2"):
 # ============================================================================
 # Client 池：每家一个实例（连接复用在这里，⛔ 不要每次请求都 new）
 # ============================================================================
-_clients: dict[str, OpenAI] = {}
+_clients: dict[str, tuple[str, OpenAI]] = {}  # pid → (配置指纹, client)
 _pool_lock = threading.Lock()
-_stamp: str = ""
 
 
-def _fingerprint() -> str:
-    """配置指纹：变了就把池子整个清掉重建。
+def _fingerprint(act: dict) -> str:
+    """**单个 provider** 的配置指纹（⛔ 不再读全量配置、不再读磁盘）。
 
-    ⚠ 只取「会影响连接」的部分；key 不进指纹（只记长度），免得明文满天飞。
+    每次 `get_client(act)` 用调用方已经读好的那份配置算 —— 一轮请求只读一次 ai.json。
     """
-    try:
-        # ★ 用带 TTL 的快照：一轮问答里 active / provider_config / 这里
-        #   会各要一次配置，不缓存就是 3 次磁盘读
-        cfg = snapshot()
-    except Exception:  # noqa: BLE001 —— 配置读不出来时退化为「每次重建」
-        return ""
-    items = []
-    for pid, p in (cfg.get("providers") or {}).items():
-        items.append(
-            [
-                pid,
-                str(p.get("base_url") or ""),
-                str(p.get("model") or ""),
-                len(str(p.get("api_key") or "")),
-            ]
-        )
-    items.sort()
-    return json.dumps([cfg.get("active"), items], ensure_ascii=False, sort_keys=True)
+    return json.dumps(
+        [
+            str(act.get("id") or ""),
+            str(act.get("base_url") or ""),
+            str(act.get("model") or ""),
+            len(str(act.get("api_key") or "")),  # key 不进指纹，只记长度
+        ],
+        ensure_ascii=False,
+        sort_keys=True,
+    )
 
 
 def reset_clients() -> None:
-    """配置改动（settings.save）后调用：丢掉旧连接。"""
-    global _stamp
+    """丢掉所有连接（配置大改 / 切换 provider 后由调用方决定要不要调）。"""
     with _pool_lock:
-        for c in _clients.values():
+        for _fp, c in _clients.values():
             try:
                 c.close()
             except Exception:  # noqa: BLE001
                 pass
         _clients.clear()
-        _stamp = ""
 
 
-def get_client(pid: str | None = None) -> OpenAI:
-    """拿当前 provider（或指定 pid）的 SDK client。
+def get_client(act: dict) -> OpenAI:
+    """按**传入的配置**拿 SDK client（⛔ 不再自己读 active()）。
 
-    缓存策略：`_clients[pid]` + 配置指纹。指纹变了整体重建，
-    所以 `settings.save()` 之后即使忘了调 `reset_clients()` 也不会用旧配置。
+    ★ 为什么收 dict 而不是 pid（所有者 2026-11-30）：
+      「不引入新状态、不引入 TTL、不引入失效逻辑 —— 少一个状态就少一类 bug」。
+      调用方 `act = active()` 读一次，把这份快照传给这里，于是：
+      · 一轮请求只读一次 ai.json；
+      · 「这次请求用了什么配置」只有一个答案；
+      · 不存在「传进来的 pid 和内部 active() 是不是同一个」的隐患。
+
+    缓存：`_clients[pid] = (指纹, client)`，**每个 provider 各自判断**，
+    指纹变了只重建它自己（⛔ 不再整池重建）。
     """
-    global _stamp
-    # ★ 按**指定的** provider 取配置（不传 = 当前 active），⛔ 不是「pid 只当缓存键」
-    act = provider_config(pid or "")
-    key = str(act.get("id") or "")
-    fp = _fingerprint()
+    pid = str(act.get("id") or "")
+    fp = _fingerprint(act)
 
     with _pool_lock:
-        if fp != _stamp:
-            for c in _clients.values():
-                try:
-                    c.close()
-                except Exception:  # noqa: BLE001
-                    pass
-            _clients.clear()
-            _stamp = fp
-        hit = _clients.get(key)
+        hit = _clients.get(pid)
+        if hit is not None and hit[0] == fp:
+            return hit[1]
         if hit is not None:
-            return hit
+            try:
+                hit[1].close()
+            except Exception:  # noqa: BLE001
+                pass
+            _clients.pop(pid, None)
 
         base = str(act.get("base_url") or "").rstrip("/")
         if not base:
@@ -130,7 +120,7 @@ def get_client(pid: str | None = None) -> OpenAI:
             # 408/409/429/5xx/连接失败才重试；一旦开始 yield chunk 就不再重试
             max_retries=2,
         )
-        _clients[key] = client
+        _clients[pid] = (fp, client)
         return client
 
 

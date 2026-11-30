@@ -28,8 +28,6 @@ from __future__ import annotations
 import json
 import os
 import stat
-import threading
-import time
 
 import library
 
@@ -163,41 +161,9 @@ def load() -> dict:
     return base
 
 
-# ============================================================================
-# 配置快照（1 秒 TTL）
-# ============================================================================
-# ★ 为什么需要：一轮问答会反复要配置 —— stream_chat 的 active()、
-#   get_client() 的 provider_config()、_fingerprint() 的 load()，加起来每轮 3 次
-#   磁盘读；3 轮对话就是 9 次。ai.json 很小，但没必要重复读。
-# ★ save() 会主动让缓存失效，所以「改完配置立刻生效」不受影响。
-_cfg_at = 0.0
-_cfg_val: dict | None = None
-_cfg_lock = threading.Lock()
-
-
-def snapshot(max_age: float = 1.0) -> dict:
-    """带 TTL 的配置快照（只读，⛔ 不要直接改它）。"""
-    global _cfg_at, _cfg_val
-    now = time.time()
-    with _cfg_lock:
-        if _cfg_val is not None and (now - _cfg_at) < max_age:
-            return _cfg_val
-    cfg = load()
-    with _cfg_lock:
-        _cfg_at, _cfg_val = now, cfg
-    return cfg
-
-
-def _invalidate() -> None:
-    global _cfg_at, _cfg_val
-    with _cfg_lock:
-        _cfg_at, _cfg_val = 0.0, None
-
-
 def save(patch: dict) -> dict:
     """合并保存；**空 key 表示不改**（前端不会拿回明文，所以不能靠它回填）。"""
     cfg = load()
-    _invalidate()  # ★ 保存后立刻失效，下一次 get() 读到新值
     patch = patch if isinstance(patch, dict) else {}
 
     active = patch.get("active")
@@ -292,10 +258,11 @@ def public() -> dict:
 def get(pid: str = "") -> dict:
     """某个服务商的**生效配置**（不传 = 当前 active）。含明文 key，⛔ 只在服务端内部用。
 
-    ★ 之所以参数化：`provider.get_client(pid)` 要对**指定的** provider 生效，
-      ⛔ 不能让 pid 只当缓存键、配置却永远取自 active（换 provider 后行为会诡异）。
+    ★ 之所以参数化：调用方可以「只读一次配置」，然后把这份 dict 传下去
+      （`provider.get_client(act)`）—— 于是「这次请求用了什么配置」只有一个答案，
+      不存在「传进来的 pid 和内部又读一次 active() 是否一致」的隐患。
     """
-    cfg = snapshot()
+    cfg = load()
     key = str(pid or cfg.get("active") or "")
     p = (cfg.get("providers") or {}).get(key) or {}
     preset = PRESETS.get(key) or {}

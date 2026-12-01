@@ -231,7 +231,7 @@ export default function RightSidebar({
                 flex: 'none',
                 display: 'flex',
                 alignItems: 'stretch',
-                height: 33,
+                height: 35,                       // ★ VSCode EDITOR_TAB_HEIGHT.normal = 35
                 background: 'var(--bg, #eef3f9)',
                 borderBottom: '1px solid var(--card-border, rgba(30,64,105,.1))',
                 overflowX: 'auto',
@@ -250,16 +250,16 @@ export default function RightSidebar({
                       display: 'flex',
                       alignItems: 'center',
                       gap: 6,
-                      padding: '0 9px 0 11px',
+                      padding: '0 8px 0 10px',        // ★ VSCode: padding-left 10px
                       maxWidth: 190,
-                      fontSize: 11.5,
+                      fontSize: 13,                    // ★ VSCode 用 13px
                       cursor: 'pointer',
                       whiteSpace: 'nowrap',
                       color: on ? 'var(--text-main, #101d33)' : 'var(--text-sub, #57687f)',
+                      // ★ 活动 tab 与编辑区同色；非活动透出栏底色（VSCode 无竖分隔线）
                       background: on ? '#fff' : 'transparent',
-                      // ★ VS Code：活动 tab 用**顶部**强调线，不是底部
-                      borderTop: on ? '2px solid var(--accent, #0891b2)' : '2px solid transparent',
-                      borderRight: '1px solid var(--card-border, rgba(30,64,105,.1))',
+                      borderTop: on ? '1px solid var(--accent, #0891b2)' : '1px solid transparent',
+                      borderBottom: on ? '1px solid #fff' : '1px solid transparent',
                     }}
                     onMouseEnter={(e) => {
                       if (!on) e.currentTarget.style.background = 'rgba(255,255,255,.55)'
@@ -270,8 +270,8 @@ export default function RightSidebar({
                   >
                     <span
                       style={{
-                        width: 6, height: 6, borderRadius: 2, flex: 'none',
-                        background: dot, opacity: on ? 1 : 0.7,
+                        width: 8, height: 8, borderRadius: 2, flex: 'none',
+                        background: dot, opacity: on ? 1 : 0.55,
                       }}
                     />
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -287,7 +287,7 @@ export default function RightSidebar({
                         title="关闭"
                         style={{
                           border: 'none', background: 'transparent', cursor: 'pointer',
-                          color: 'inherit', fontSize: 14, lineHeight: 1,
+                          color: 'inherit', fontSize: 15, lineHeight: 1,
                           padding: '0 1px', marginLeft: 2,
                           opacity: on ? 0.45 : 0.2,
                         }}

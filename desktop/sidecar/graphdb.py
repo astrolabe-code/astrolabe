@@ -1,7 +1,7 @@
 """LadybugDB 图库：**只存代码结构**（Code 节点 + Rel 边）。
 
 ```cypher
-CREATE NODE TABLE Code(vid INT64, kind, name, qname, rel_path, line, lineEnd, signature, origin,
+CREATE NODE TABLE Code(vid INT64, kind, name, qname, rel_path, line, line_end, signature, origin,
                        PRIMARY KEY(vid))
 CREATE REL TABLE  Rel (FROM Code TO Code, kind, origin, line)
 ```
@@ -30,7 +30,7 @@ MAX_HOPS = 30
 _SCHEMA = [
     "CREATE NODE TABLE IF NOT EXISTS Code("
     "vid INT64, kind STRING, name STRING, qname STRING,"
-    "rel_path STRING, line INT64, lineEnd INT64, signature STRING, origin STRING,"
+    "rel_path STRING, line INT64, line_end INT64, signature STRING, origin STRING,"
     "lang STRING, concepts STRING, quiz STRING,"
     "PRIMARY KEY(vid))",
     "CREATE REL TABLE IF NOT EXISTS Rel("
@@ -43,9 +43,9 @@ _SCHEMA = [
 # ★ 所有「返回节点」的公开函数都返回**完整属性**（10 个），⛔ 不再按函数各自
 #   挑字段 —— 否则调用方不知道自己拿到的是不是完整节点，很容易漏属性。
 #   · NODE_FIELDS   = 对外 dict 的键（snake_case，前端 GraphNode 同款）
-#   · _node_return  = Cypher 里的属性名（驼峰 lineEnd）
+#   · _node_return  = Cypher 里的属性名（现在全链路 snake_case）
 #   · _rows_to_nodes = 唯一的 row → dict 转换
-# ⚠ 写库路径 _code_rows() 用 lineEnd 是**库协议**，不在此列，不要改。
+# ★ 库属性、写库 row、Python dict、前端全部统一为 line_end（⛔ 不再有驼峰边界）
 NODE_FIELDS = [
     "vid", "kind", "name", "qname", "rel_path",
     "line", "line_end", "signature", "origin", "lang",
@@ -57,13 +57,41 @@ def _node_return(alias: str = "c") -> str:
     a = alias or "c"
     return (
         f"{a}.vid, {a}.kind, {a}.name, {a}.qname, {a}.rel_path, "
-        f"{a}.line, {a}.lineEnd, {a}.signature, {a}.origin, {a}.lang"
+        f"{a}.line, {a}.line_end, {a}.signature, {a}.origin, {a}.lang"
     )
 
 
 def _rows_to_nodes(rows) -> list[dict]:
     """Cypher 结果行 → 完整节点 dict（唯一一处映射）。"""
     return [dict(zip(NODE_FIELDS, r)) for r in rows]
+
+
+def _migrate_line_end(conn) -> None:
+    """旧库迁移：`lineEnd` → `line_end`（新库本来就是 line_end）。
+
+    ★ 用 Python 逐条搬，⛔ 不假设 LadybugDB 支持
+      `MATCH ... SET c.line_end = c.lineEnd` 这种属性间赋值。
+    ★ 迁移失败要明确报错，⛔ 不静默 —— 否则所有节点的结束行都变 -1，
+      推荐 / 打分 / 知识点标注会静默退化成固定窗口（踩过这个坑）。
+    """
+    try:
+        conn.execute("MATCH (c:Code) RETURN c.lineEnd LIMIT 1").get_all()
+    except Exception:
+        return  # 没有旧列（新库），正常路径
+
+    try:
+        conn.execute("ALTER TABLE Code ADD IF NOT EXISTS line_end INT64 DEFAULT -1")
+        rows = conn.execute("MATCH (c:Code) RETURN c.vid, c.lineEnd").get_all()
+        for vid, le in rows:
+            conn.execute(
+                "MATCH (c:Code {vid:$v}) SET c.line_end=$e",
+                {"v": int(vid), "e": int(le or -1)},
+            )
+        print(f"[graphdb] migrated lineEnd -> line_end: {len(rows)} nodes", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(
+            f"旧库字段名迁移失败：{exc}。请删除 graph.lbug 重新解析项目。"
+        ) from None
 
 
 def available() -> bool:
@@ -103,6 +131,8 @@ def _open(data_dir: str):
                 conn.execute("ALTER TABLE Code ADD IF NOT EXISTS quiz STRING DEFAULT ''")
             except Exception:
                 pass
+            # ★ 旧库：lineEnd → line_end（必须在 ALTER 之后）
+            _migrate_line_end(conn)
         except Exception as e:
             raise RuntimeError(
                 f"打开图库失败：{e}\n"
@@ -130,7 +160,7 @@ def _code_rows(nodes: list[dict]) -> list[dict]:
             #   ⛔ 漏掉 rel_path 会让所有节点的路径变成空串（读过一次源码就踩到）
             "rel_path": str(n.get("rel_path") or n.get("file_path") or n.get("file") or ""),
             "line": int(n.get("line") or 0),
-            "lineEnd": int(n.get("line_end") or -1),
+            "line_end": int(n.get("line_end") or -1),
             "signature": str(n.get("signature") or ""),
             "origin": str(n.get("origin") or "parsed"),
             # ★ 语言：解析器给了就用，否则按扩展名推断
@@ -166,7 +196,7 @@ def sync_code(data_dir: str, nodes: list[dict], edges: list[dict]) -> dict:
     conn = _open(data_dir)
     manual_nodes = conn.execute(
         "MATCH (c:Code) WHERE c.origin = 'manual' "
-        "RETURN c.vid, c.kind, c.name, c.qname, c.rel_path, c.line, c.lineEnd, c.signature"
+        "RETURN c.vid, c.kind, c.name, c.qname, c.rel_path, c.line, c.line_end, c.signature"
     ).get_all()
     manual_edges = conn.execute(
         "MATCH (a:Code)-[r:Rel]->(b:Code) WHERE r.origin = 'manual' "
@@ -187,7 +217,7 @@ def sync_code(data_dir: str, nodes: list[dict], edges: list[dict]) -> dict:
                 "qname": str(qname or ""),
                 "rel_path": str(file or ""),
                 "line": int(line or 0),
-                "lineEnd": int(line_end) if line_end is not None else -1,
+                "line_end": int(line_end) if line_end is not None else -1,
                 "signature": str(signature or ""),
                 "origin": "manual",
                 "lang": source.lang_of(str(file or "")),
@@ -236,7 +266,7 @@ def sync_code(data_dir: str, nodes: list[dict], edges: list[dict]) -> dict:
             conn.execute(
                 "UNWIND $rows AS r CREATE (:Code {vid: r.vid, kind: r.kind, "
                 "name: r.name, qname: r.qname, rel_path: r.rel_path, line: r.line, "
-                "lineEnd: r.lineEnd, signature: r.signature, origin: r.origin, "
+                "line_end: r.line_end, signature: r.signature, origin: r.origin, "
                 "lang: r.lang})",
                 {"rows": rows[i : i + BATCH]},
             )
@@ -549,7 +579,7 @@ def _is_dup_pk(exc) -> bool:
 
 _CODE_CREATE = (
     "CREATE (:Code {vid:$vid, kind:$kind, name:$name, qname:$qname, "
-    "rel_path:$rel_path, line:$line, lineEnd:$lineEnd, signature:$signature, "
+    "rel_path:$rel_path, line:$line, line_end:$line_end, signature:$signature, "
     "origin:$origin, lang:$lang})"
 )
 
@@ -568,7 +598,7 @@ def _create_code(conn, row: dict, attempt: int = 0) -> bool:
     except Exception as exc:  # noqa: BLE001
         if not _is_dup_pk(exc) or attempt > 8:
             raise
-        canon = _canon(row["kind"], row["rel_path"], row["name"], row["line"], row["lineEnd"])
+        canon = _canon(row["kind"], row["rel_path"], row["name"], row["line"], row["line_end"])
         cur = _get_code(conn, int(row["vid"]))
         if cur is not None and (
             _canon(cur["kind"], cur["rel_path"], cur["name"], cur["line"], cur["line_end"]) == canon
@@ -616,7 +646,7 @@ def add_code(
         "qname": qname or name,
         "rel_path": file,
         "line": line,
-        "lineEnd": line_end,
+        "line_end": line_end,
         "signature": signature,
         "origin": "manual",
     }
@@ -645,7 +675,7 @@ def update_code(data_dir: str, vid: int, patch: dict) -> dict:
     if new_vid == vid:
         conn.execute(
             "MATCH (c:Code {vid:$v}) SET c.kind=$k, c.name=$n, c.qname=$q, c.rel_path=$f, "
-            "c.line=$l, c.lineEnd=$e, c.origin='manual'",
+            "c.line=$l, c.line_end=$e, c.origin='manual'",
             {"v": vid, "k": nk, "n": nn, "q": patch.get("qname") or cur["qname"], "f": nf, "l": nl, "e": ne},
         )
         return {"vid": vid, "old_vid": vid, "changed": True}
@@ -666,7 +696,7 @@ def update_code(data_dir: str, vid: int, patch: dict) -> dict:
         conn.execute("MATCH (c:Code {vid:$v}) DETACH DELETE c", {"v": vid})
         conn.execute(
             "CREATE (:Code {vid:$vid, kind:$k, name:$n, qname:$q, "
-            "rel_path:$f, line:$l, lineEnd:$e, signature:$s, origin:'manual'})",
+            "rel_path:$f, line:$l, line_end:$e, signature:$s, origin:'manual'})",
             {
                 "vid": new_vid,
                 "k": nk,

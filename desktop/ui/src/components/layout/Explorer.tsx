@@ -9,6 +9,7 @@ import type { Note, NoteKind } from '../../api/types'
 import type { FileTreeData, FileTreeNode } from '../../api/code'
 import { useNotes } from '../../query/notes'
 import { KIND_META, NOTE_KINDS } from '../../lib/kindMeta'
+import { useCollapsed } from '../../lib/useCollapsed'
 import FileTree from '../../pages/code/FileTree'
 import NodeList from '../../pages/project/NodeList'
 
@@ -40,7 +41,9 @@ function Section({
   children: React.ReactNode
   defaultOpen?: boolean
 }) {
-  const [open, setOpen] = useState(defaultOpen)
+  // ★ 折叠状态持久化（⛔ 不再每次打开都弹回默认）
+  const { collapsed, toggle } = useCollapsed(`explorer:${title}`, !defaultOpen)
+  const open = !collapsed
   return (
     <div
       style={{
@@ -60,7 +63,7 @@ function Section({
           cursor: 'pointer', userSelect: 'none',
           background: 'var(--surface, #fafbfc)',
         }}
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggle}
       >
         <span style={{
           fontSize: 8, color: 'var(--text-faint, #cbd5e1)',

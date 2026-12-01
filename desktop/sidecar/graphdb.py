@@ -37,6 +37,34 @@ _SCHEMA = [
     "FROM Code TO Code, kind STRING, origin STRING, line INT64, MANY_MANY)",
 ]
 
+# ============================================================================
+# 节点字段：**唯一真相源**
+# ============================================================================
+# ★ 所有「返回节点」的公开函数都返回**完整属性**（10 个），⛔ 不再按函数各自
+#   挑字段 —— 否则调用方不知道自己拿到的是不是完整节点，很容易漏属性。
+#   · NODE_FIELDS   = 对外 dict 的键（snake_case，前端 GraphNode 同款）
+#   · _node_return  = Cypher 里的属性名（驼峰 lineEnd）
+#   · _rows_to_nodes = 唯一的 row → dict 转换
+# ⚠ 写库路径 _code_rows() 用 lineEnd 是**库协议**，不在此列，不要改。
+NODE_FIELDS = [
+    "vid", "kind", "name", "qname", "rel_path",
+    "line", "line_end", "signature", "origin", "lang",
+]
+
+
+def _node_return(alias: str = "c") -> str:
+    """生成一条完整的 Cypher RETURN 片段（alias 随查询里的变量名变）。"""
+    a = alias or "c"
+    return (
+        f"{a}.vid, {a}.kind, {a}.name, {a}.qname, {a}.rel_path, "
+        f"{a}.line, {a}.lineEnd, {a}.signature, {a}.origin, {a}.lang"
+    )
+
+
+def _rows_to_nodes(rows) -> list[dict]:
+    """Cypher 结果行 → 完整节点 dict（唯一一处映射）。"""
+    return [dict(zip(NODE_FIELDS, r)) for r in rows]
+
 
 def available() -> bool:
     try:
@@ -278,18 +306,16 @@ def nodes(data_dir: str, limit: int = 500, offset: int = 0, kinds: list[str] | N
     total = conn.execute(f"MATCH (c:Code){where} RETURN count(c)", params).get_next()[0]
     # ★ 入口节点排最前（main / __main__），其余按文件、行号 —— 与旧版分页排序一致
     items = conn.execute(
-        f"MATCH (c:Code){where} RETURN c.vid, c.kind, c.name, c.qname, c.rel_path, c.line, "
-        f"c.lineEnd, c.signature, c.origin, c.lang "
+        f"MATCH (c:Code){where} RETURN {_node_return('c')} "
         f"ORDER BY CASE WHEN c.name = 'main' OR c.name = '__main__' THEN 0 ELSE 1 END, "
         f"c.rel_path, c.line SKIP {int(offset)} LIMIT {int(limit)}",
         params,
     ).get_all()
-    cols = ["vid", "kind", "name", "qname", "rel_path", "line", "line_end", "signature", "origin", "lang"]
     return {
         "total": int(total),
         "limit": int(limit),
         "offset": int(offset),
-        "items": [dict(zip(cols, r)) for r in items],
+        "items": _rows_to_nodes(items),
     }
 
 
@@ -306,8 +332,7 @@ def graph_full(data_dir: str) -> dict:
     """整张代码图（图谱页用）。★ 两点之间**聚合成一条展示边**，details 带全部原始边。"""
     conn = _open(data_dir)
     nodes = conn.execute(
-        "MATCH (c:Code) RETURN c.vid, c.kind, c.name, c.qname, c.rel_path, c.line, "
-        "c.lineEnd, c.signature, c.origin, c.lang"
+        f"MATCH (c:Code) RETURN {_node_return('c')}"
     ).get_all()
     edges = conn.execute(
         "MATCH (a:Code)-[r:Rel]->(b:Code) RETURN a.vid, b.vid, r.kind, r.origin, r.line "
@@ -339,31 +364,26 @@ def graph_full(data_dir: str) -> dict:
             }
         )
 
-    ncols = [
-        "vid", "kind", "name", "qname", "rel_path",
-        "line", "line_end", "signature", "origin", "lang",
-    ]
-    return {"nodes": [dict(zip(ncols, r)) for r in nodes], "edges": shown}
+    return {"nodes": _rows_to_nodes(nodes), "edges": shown}
 
 def neighbors(data_dir: str, vid: int, depth: int = 1) -> dict:
     conn = _open(data_dir)
     d = max(1, min(MAX_HOPS, int(depth)))
     out = conn.execute(
         f"MATCH (a:Code {{vid:$v}})-[:Rel*1..{d}]->(b:Code) "
-        "RETURN DISTINCT b.vid, b.kind, b.name, b.qname, b.rel_path, b.line, b.origin",
+        f"RETURN DISTINCT {_node_return('b')}",
         {"v": int(vid)},
     ).get_all()
     back = conn.execute(
         f"MATCH (b:Code)-[:Rel*1..{d}]->(a:Code {{vid:$v}}) "
-        "RETURN DISTINCT b.vid, b.kind, b.name, b.qname, b.rel_path, b.line, b.origin",
+        f"RETURN DISTINCT {_node_return('b')}",
         {"v": int(vid)},
     ).get_all()
-    # ★ `origin` 用来区分「解析器产出的」和「作者手工补的」
-    cols = ["vid", "kind", "name", "qname", "rel_path", "line", "origin"]
+    # ★ 完整节点（含 origin / line_end / lang），⛔ 不再只给 7 个字段
     return {
         "depth": d,
-        "downstream": [dict(zip(cols, r)) for r in out],
-        "upstream": [dict(zip(cols, r)) for r in back],
+        "downstream": _rows_to_nodes(out),
+        "upstream": _rows_to_nodes(back),
     }
 
 
@@ -387,11 +407,10 @@ def learning_candidates(
     #   多取一些，Python 侧过滤后再截断。
     rows = conn.execute(
         f"MATCH {pattern} "
-        "RETURN DISTINCT b.vid, b.kind, b.name, b.qname, b.rel_path, b.line, b.lineEnd, b.signature",
+        f"RETURN DISTINCT {_node_return('b')}",
         {"v": int(vid)},
     ).get_all()
-    cols = ["vid", "kind", "name", "qname", "rel_path", "line", "lineEnd", "signature"]
-    out = [dict(zip(cols, r)) for r in rows if int(r[0]) not in learned_set]
+    out = [n for n in _rows_to_nodes(rows) if int(n["vid"]) not in learned_set]
     return out[: max(1, min(24, int(limit)))]
 
 
@@ -455,10 +474,9 @@ def entry_candidates(data_dir: str, limit: int = 25) -> list[dict]:
     rows = conn.execute(
         "MATCH (n:Code) "
         "WHERE NOT (() -[:Rel]-> (n)) AND (n)-[:Rel]->() "
-        "RETURN n.vid, n.kind, n.name, n.qname, n.rel_path, n.line, n.lineEnd, n.signature",
+        f"RETURN {_node_return('n')}",
     ).get_all()
-    cols = ["vid", "kind", "name", "qname", "rel_path", "line", "lineEnd", "signature"]
-    out = [dict(zip(cols, r)) for r in rows]
+    out = _rows_to_nodes(rows)
     for n in out:
         nb = neighbors(data_dir, int(n["vid"]), depth=5)
         n["reach"] = len(nb.get("downstream", []))
@@ -566,18 +584,12 @@ def _clear_code(conn) -> None:
 
 def _get_code(conn, vid: int) -> dict | None:
     rows = conn.execute(
-        "MATCH (c:Code {vid:$v}) RETURN c.vid, c.kind, c.name, c.qname, c.rel_path, "
-        "c.line, c.lineEnd, c.signature, c.origin, c.lang",
+        f"MATCH (c:Code {{vid:$v}}) RETURN {_node_return('c')}",
         {"v": int(vid)},
     ).get_all()
     if not rows:
         return None
-    return dict(
-        zip(
-            ["vid", "kind", "name", "qname", "rel_path", "line", "line_end", "signature", "origin", "lang"],
-            rows[0],
-        )
-    )
+    return _rows_to_nodes(rows)[0]
 
 
 def add_code(
@@ -1046,13 +1058,12 @@ def search_code(data_dir: str, q: str, limit: int = 8) -> list[dict]:
         return []
     rows = conn.execute(
         "MATCH (c:Code) WHERE c.name CONTAINS $q OR c.qname CONTAINS $q OR c.rel_path CONTAINS $q "
-        "RETURN c.vid, c.kind, c.name, c.rel_path, c.line "
+        f"RETURN {_node_return('c')} "
         "ORDER BY (CASE WHEN c.name CONTAINS $q THEN 0 ELSE 1 END), size(c.name) "
         f"LIMIT {int(limit)}",
         {"q": key},
     ).get_all()
-    cols = ["vid", "kind", "name", "rel_path", "line"]
-    return [dict(zip(cols, r)) for r in rows]
+    return _rows_to_nodes(rows)
 
 
 def manual_ids(data_dir: str) -> dict:

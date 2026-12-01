@@ -4,7 +4,7 @@
  * 设计（见原型）：像 VS Code 的侧边栏 —— 一个面板里放多个分组，
  * ⛔ 不再用图标栏切换「代码/笔记」（用户：一眼就能看出来，没必要）。
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Note, NoteKind } from '../../api/types'
 import type { FileTreeData, FileTreeNode } from '../../api/code'
 import { useNotes } from '../../query/notes'
@@ -99,6 +99,8 @@ export default function Explorer({
   const [newImitation, setNewImitation] = useState<string | null>(null)
   /** ★ 已新建的仿写文件名（本会话内，未接存储） */
   const [imitNames, setImitNames] = useState<string[]>([])
+  /** ★ 仿写区右键菜单（像 VS Code 那样右键新建文件） */
+  const [imitMenu, setImitMenu] = useState<{ x: number; y: number } | null>(null)
 
   const byKind = useMemo(() => {
     const m = new Map<NoteKind, Note[]>()
@@ -111,6 +113,18 @@ export default function Explorer({
   }, [notesQ.data])
 
   const total = notesQ.data?.length ?? 0
+
+  // ★ 右键菜单：点外面 / 按 Esc 关掉
+  useEffect(() => {
+    if (!imitMenu) return
+    const close = () => setImitMenu(null)
+    window.addEventListener('click', close)
+    window.addEventListener('keydown', close)
+    return () => {
+      window.removeEventListener('click', close)
+      window.removeEventListener('keydown', close)
+    }
+  }, [imitMenu])
 
   return (
     <div style={{ height: '100%', width: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', background: 'var(--bg, #fff)' }}>
@@ -183,19 +197,17 @@ export default function Explorer({
 
         {/* ── 仿写（默认折叠）：像 VS Code 那样新建文件，名字自己起、后缀决定语言 ── */}
         <Section title="仿写" defaultOpen={false}>
-          <div style={{ padding: '6px 10px 10px' }}>
+          <div
+            style={{ padding: '6px 10px 10px', height: '100%', minHeight: 72 }}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setImitMenu({ x: e.clientX, y: e.clientY })
+            }}
+          >
             {newImitation === null ? (
-              <button
-                type="button"
-                onClick={() => setNewImitation('')}
-                style={{
-                  padding: '3px 10px', border: '1px solid var(--card-border, #d1d5db)',
-                  borderRadius: 5, background: 'var(--surface, #fafbfc)',
-                  color: 'var(--text-sub, #475569)', fontSize: 11, cursor: 'pointer',
-                }}
-              >
-                ＋ 新建文件
-              </button>
+              <div style={{ fontSize: 10.5, color: 'var(--text-faint, #cbd5e1)', lineHeight: 1.9 }}>
+                {imitNames.length ? '' : '右键新建文件'}
+              </div>
             ) : (
               <input
                 autoFocus
@@ -255,6 +267,35 @@ export default function Explorer({
             />
           </div>
         </Section>
+
+        {/* ★ 仿写区右键菜单（VS Code 风格：右键 → 新建文件） */}
+        {imitMenu && (
+          <div
+            style={{
+              position: 'fixed', left: imitMenu.x, top: imitMenu.y, zIndex: 1000,
+              background: '#fff', color: '#1f2937', border: '1px solid #d1d5db',
+              borderRadius: 6, boxShadow: '0 4px 16px rgba(0,0,0,.2)',
+              padding: '4px 0', minWidth: 160, fontSize: 12,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              onClick={() => {
+                setImitMenu(null)
+                setNewImitation('')
+              }}
+              style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = '#eff6ff'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'transparent'
+              }}
+            >
+              新建文件
+            </div>
+          </div>
+        )}
     </div>
   )
 }

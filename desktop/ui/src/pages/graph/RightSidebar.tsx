@@ -225,35 +225,58 @@ export default function RightSidebar({
       >
         {/* 上半：代码（唯一内容，⛔ 不需要 tab） */}
         <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
-            {/* ★★ 顶部 tab 栏（VS Code 风格）：源码 + 各仿写文件，可切换 / 关闭 */}
+            {/* ★★ 顶部 tab 栏（VS Code 风格）：源码 + 各仿写文件 */}
             <div
               style={{
-                flex: 'none', display: 'flex', alignItems: 'stretch',
-                borderBottom: '1px solid var(--divider, #eef2f7)',
-                overflowX: 'auto', overflowY: 'hidden',
-                background: 'var(--surface, #fafbfc)',
+                flex: 'none',
+                display: 'flex',
+                alignItems: 'stretch',
+                height: 33,
+                background: 'var(--bg, #eef3f9)',
+                borderBottom: '1px solid var(--card-border, rgba(30,64,105,.1))',
+                overflowX: 'auto',
+                overflowY: 'hidden',
               }}
             >
               {tabs.map((t) => {
                 const on = t.id === activeTab
+                const dot = LANG_DOT[(t.name.split('.').pop() || '').toLowerCase()] || '#94a3b8'
                 return (
                   <div
                     key={t.id}
                     onClick={() => onSelectTab(t.id)}
                     title={t.name}
                     style={{
-                      display: 'flex', alignItems: 'center', gap: 4,
-                      padding: '4px 8px', fontSize: 11,
-                      fontFamily: 'ui-monospace, monospace',
-                      cursor: 'pointer', whiteSpace: 'nowrap',
-                      maxWidth: 160,
-                      color: on ? 'var(--text, #1f2937)' : 'var(--text-muted, #94a3b8)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '0 9px 0 11px',
+                      maxWidth: 190,
+                      fontSize: 11.5,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      color: on ? 'var(--text-main, #101d33)' : 'var(--text-sub, #57687f)',
                       background: on ? '#fff' : 'transparent',
-                      borderRight: '1px solid var(--divider, #eef2f7)',
-                      borderBottom: on ? '2px solid var(--accent, #2563eb)' : '2px solid transparent',
+                      // ★ VS Code：活动 tab 用**顶部**强调线，不是底部
+                      borderTop: on ? '2px solid var(--accent, #0891b2)' : '2px solid transparent',
+                      borderRight: '1px solid var(--card-border, rgba(30,64,105,.1))',
+                    }}
+                    onMouseEnter={(e) => {
+                      if (!on) e.currentTarget.style.background = 'rgba(255,255,255,.55)'
+                    }}
+                    onMouseLeave={(e) => {
+                      if (!on) e.currentTarget.style.background = 'transparent'
                     }}
                   >
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.name}</span>
+                    <span
+                      style={{
+                        width: 6, height: 6, borderRadius: 2, flex: 'none',
+                        background: dot, opacity: on ? 1 : 0.7,
+                      }}
+                    />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {t.name}
+                    </span>
                     {t.closeable && (
                       <button
                         type="button"
@@ -264,8 +287,15 @@ export default function RightSidebar({
                         title="关闭"
                         style={{
                           border: 'none', background: 'transparent', cursor: 'pointer',
-                          color: 'inherit', fontSize: 13, lineHeight: 1,
-                          padding: '0 2px', opacity: on ? 0.6 : 0.35,
+                          color: 'inherit', fontSize: 14, lineHeight: 1,
+                          padding: '0 1px', marginLeft: 2,
+                          opacity: on ? 0.45 : 0.2,
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.opacity = '0.9'
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.opacity = on ? '0.45' : '0.2'
                         }}
                       >
                         ×
@@ -275,7 +305,8 @@ export default function RightSidebar({
                 )
               })}
             </div>
-          <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+
+            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
               {imitation ? (
                 <CodeViewer text={imitation.initial} lang={imitation.lang}
                   editable onChange={onImitationChange} />
@@ -706,4 +737,13 @@ function extractQuizSections(text: string): string {
     out.push(`**${marks[i].name}：** ${body}`)
   }
   return out.length ? out.join('\n\n') : text.trim()
+}
+
+/** ★ tab 上语言色点（按后缀；认不出用灰） */
+const LANG_DOT: Record<string, string> = {
+  py: '#3b82f6', ts: '#3178c6', tsx: '#3178c6', js: '#eab308', jsx: '#eab308',
+  go: '#00add8', rs: '#dea584', java: '#b07219', c: '#555555', h: '#555555',
+  cpp: '#f34b7d', cc: '#f34b7d', md: '#519aba', json: '#cbcb41',
+  yml: '#cb171e', yaml: '#cb171e', html: '#e34c26', css: '#563d7c',
+  sql: '#e38c00', sh: '#89e051',
 }

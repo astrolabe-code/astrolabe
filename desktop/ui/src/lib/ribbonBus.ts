@@ -19,6 +19,8 @@ export interface RibbonActions {
   currentNodeVid?: number
   /** ★ 全局「选中节点」入口（图谱页注册；侧栏节点列表点一行时调用） */
   selectNode?: (vid: number) => void
+    /** ★ 从侧栏「仿写」分组新建仿写 ⇒ 右栏代码区打开可编辑副本 */
+    openImitation?: (vid: number) => void
   /** ★ 白板打开时由 App 注册：收起左侧功能面板 */
   closePanel?: () => void
   createNote?: () => void

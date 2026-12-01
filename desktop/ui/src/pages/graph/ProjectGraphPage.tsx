@@ -356,6 +356,24 @@ export default function ProjectGraphPage() {
     return () => clearRibbon(['codeData'])
   }, [codeData])
 
+  /** ★ 仿写草稿（侧栏「仿写 → 新建仿写」触发；⛔ 先纯前端，未接后端存储） */
+  const [imitation, setImitation] = useState<{ text: string; lang: string } | null>(null)
+
+  // ★ 侧栏「仿写 → 新建仿写」⇒ 把当前节点源码复制成可编辑副本
+  useEffect(() => {
+    patchRibbon({
+      openImitation: (vid: number) => {
+        const n = g?.nodes?.find((x) => x.vid === vid)
+        const f = codeData.source
+        setImitation({
+          text: f?.text || `(没有源码：${n?.name || vid})`,
+          lang: f?.lang || n?.lang || 'text',
+        })
+      },
+    })
+    return () => clearRibbon(['openImitation'])
+  }, [g, codeData.source])
+
   // ★ 侧栏「节点」分组点一行 ⇒ 选中 + 聚焦（与画布点击等价）
   useEffect(() => {
     patchRibbon({
@@ -370,6 +388,8 @@ export default function ProjectGraphPage() {
   // ★ 把当前选中节点同步给 ribbonBus（侧栏节点列表高亮 / 思考面板新建白板用）
   useEffect(() => {
     patchRibbon({ currentNodeVid: selectedVid ?? undefined })
+    // ★ 切节点时丢掉旧仿写草稿（⛔ 不能把 A 节点的仿写显示在 B 节点下）
+    setImitation((prev) => (prev ? null : prev))
   }, [selectedVid])
 
   // ★★ 执行流：点某条链 → 高亮链上节点（传空数组清除）
@@ -866,6 +886,11 @@ export default function ProjectGraphPage() {
                 activeKey={highlightKey}
                 nameOf={(v) => nameMap.get(v) || String(v)}
                 onPickNode={(v) => { setSelectedVid(v); setFocusVid(v) }}
+                imitation={imitation}
+                onImitationChange={(text) =>
+                  setImitation((prev) => (prev ? { ...prev, text } : prev))
+                }
+                onCloseImitation={() => setImitation(null)}
               />
             )}
         </div>

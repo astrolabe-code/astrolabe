@@ -10,6 +10,7 @@ import type { FileTreeData, FileTreeNode } from '../../api/code'
 import { useNotes } from '../../query/notes'
 import { KIND_META, NOTE_KINDS } from '../../lib/kindMeta'
 import { useCollapsed } from '../../lib/useCollapsed'
+import { ribbonActions } from '../../lib/ribbonBus'
 import FileTree from '../../pages/code/FileTree'
 import NodeList from '../../pages/project/NodeList'
 
@@ -173,6 +174,28 @@ export default function Explorer({
               </div>
             )
           })}
+          </div>
+        </Section>
+
+        {/* ── 仿写（默认折叠：新建后在右栏代码区打开可编辑副本） ── */}
+        <Section title="仿写" defaultOpen={false}>
+          <div style={{ padding: '8px 10px', fontSize: 11, color: 'var(--text-faint, #94a3b8)', lineHeight: 1.8 }}>
+            选中节点后新建仿写，
+            <br />
+            在右栏代码区编辑。
+            <button
+              type="button"
+              disabled={!selectedVid}
+              onClick={() => selectedVid != null && ribbonActions().openImitation?.(selectedVid)}
+              style={{
+                display: 'block', marginTop: 6, padding: '3px 10px',
+                border: '1px solid var(--card-border, #d1d5db)', borderRadius: 5,
+                background: 'var(--surface, #fafbfc)', color: 'var(--text-sub, #475569)',
+                fontSize: 11, cursor: selectedVid ? 'pointer' : 'default',
+              }}
+            >
+              ＋ 新建仿写
+            </button>
           </div>
         </Section>
 

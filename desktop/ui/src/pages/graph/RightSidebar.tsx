@@ -31,6 +31,10 @@ interface Props {
   activeKey?: string | null
   nameOf: (vid: number) => string
   onPickNode?: (vid: number) => void
+  /** ★ 仿写草稿（null = 显示正常源码） */
+  imitation: { text: string; lang: string } | null
+  onImitationChange: (text: string) => void
+  onCloseImitation: () => void
 }
 
 const LOWER_LABEL: Record<LowerTab, string> = {
@@ -63,6 +67,9 @@ export default function RightSidebar({
   activeKey,
   nameOf,
   onPickNode,
+  imitation,
+  onImitationChange,
+  onCloseImitation,
 }: Props) {
   const [lower, setLower] = useState<LowerTab>('detail')
   const [lowerCollapsed, setLowerCollapsed] = useState(false)
@@ -211,8 +218,27 @@ export default function RightSidebar({
       >
         {/* 上半：代码（唯一内容，⛔ 不需要 tab） */}
         <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
+            {/* ★ 仿写模式提示条 */}
+            {imitation && (
+              <div style={{
+                flex: 'none', display: 'flex', alignItems: 'center', gap: 8,
+                padding: '5px 10px', borderBottom: '1px solid var(--divider, #eef2f7)',
+                background: 'var(--accent-soft, #eff6ff)',
+                fontSize: 11, color: 'var(--accent, #1d4ed8)',
+              }}>
+                <span>仿写中（可直接编辑）</span>
+                <button type="button" onClick={onCloseImitation}
+                  style={{ marginLeft: 'auto', border: 'none', background: 'transparent',
+                    color: 'inherit', fontSize: 11, cursor: 'pointer', padding: 0 }}>
+                  退出仿写
+                </button>
+              </div>
+            )}
           <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-            {loading ? (
+              {imitation ? (
+                <CodeViewer text={imitation.text} lang={imitation.lang}
+                  editable onChange={onImitationChange} />
+              ) : loading ? (
                 <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)' }}>正在读取…</div>
               ) : sourceError ? (
                 <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)' }}>{sourceError}</div>

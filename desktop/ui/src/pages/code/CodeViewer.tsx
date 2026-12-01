@@ -10,6 +10,9 @@ interface CodeViewerProps {
   lang: string
   /** 当前节点所在行（1 起）；会滚到中央并高亮 */
   focus?: number | null
+    /** ★ 仿写模式：可编辑，文本变化时回传 */
+    editable?: boolean
+    onChange?: (text: string) => void
 }
 
 /**
@@ -19,7 +22,7 @@ interface CodeViewerProps {
  * ⚠ 只改「选中行」时不重建，只发一个 StateEffect ⇒ 点图谱节点时不会闪
  * ⚠ 以后做仿写：去掉 cmSetup.baseExtensions() 里的 readOnly/editable 两行即可
  */
-export default function CodeViewer({ text, lang, focus }: CodeViewerProps) {
+export default function CodeViewer({ text, lang, focus, editable, onChange }: CodeViewerProps) {
   const host = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
 
@@ -32,7 +35,15 @@ export default function CodeViewer({ text, lang, focus }: CodeViewerProps) {
 
       const state = EditorState.create({
         doc: text,
-        extensions: [...baseExtensions(), ...(langExt ? [langExt] : [])],
+        extensions: [
+            ...baseExtensions({ readOnly: !editable }),
+            ...(langExt ? [langExt] : []),
+            ...(editable && onChange
+              ? [EditorView.updateListener.of((u) => {
+                  if (u.docChanged) onChange(u.state.doc.toString())
+                })]
+              : []),
+          ],
       })
       const view = new EditorView({ state, parent: host.current })
       viewRef.current = view
@@ -45,7 +56,7 @@ export default function CodeViewer({ text, lang, focus }: CodeViewerProps) {
       viewRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, lang])
+  }, [text, lang, editable])
 
   useEffect(() => {
     if (viewRef.current) focusLine(viewRef.current, focus ?? null)

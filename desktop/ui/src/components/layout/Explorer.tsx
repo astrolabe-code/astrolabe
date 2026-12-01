@@ -11,6 +11,7 @@ import { useNotes } from '../../query/notes'
 import { KIND_META, NOTE_KINDS } from '../../lib/kindMeta'
 import { useCollapsed } from '../../lib/useCollapsed'
 import { ribbonActions } from '../../lib/ribbonBus'
+import { FileCode2 } from 'lucide-react'
 import FileTree from '../../pages/code/FileTree'
 import NodeList from '../../pages/project/NodeList'
 
@@ -244,18 +245,27 @@ export default function Explorer({
               </div>
             )}
             {imitNames.map((n) => (
-              <div
+              <button
                 key={n}
-                style={{
-                  marginTop: 4, padding: '2px 6px', borderRadius: 4, fontSize: 11,
-                  fontFamily: 'ui-monospace, monospace', color: 'var(--text-sub, #475569)',
-                  cursor: 'pointer',
-                }}
-                onDoubleClick={() => selectedVid != null && ribbonActions().openImitation?.(selectedVid, n)}
-                title="双击重新打开"
+                type="button"
+                className="code-tree-row"
+                title={n}
+                style={{ paddingLeft: 8 }}
+                onClick={() => selectedVid != null && ribbonActions().openImitation?.(selectedVid, n)}
               >
-                {n}
-              </div>
+                <span style={{ flex: 'none', width: 12 }} />
+                <span
+                  style={{
+                    flex: 'none', display: 'inline-flex',
+                    color: LANG_DOT[(n.split('.').pop() || '').toLowerCase()] || 'var(--text-faint, #93a2b8)',
+                  }}
+                >
+                  <FileCode2 size={13} />
+                </span>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {n}
+                </span>
+              </button>
             ))}
           </div>
         </Section>
@@ -312,4 +322,13 @@ function countFiles(items: FileTreeNode[]): number {
     else n += 1
   }
   return n
+}
+
+/** ★ 文件图标颜色（按后缀，和右侧 tab 的色点同一口径） */
+const LANG_DOT: Record<string, string> = {
+  py: '#3b82f6', ts: '#3178c6', tsx: '#3178c6', js: '#eab308', jsx: '#eab308',
+  go: '#00add8', rs: '#dea584', java: '#b07219', c: '#555555', h: '#555555',
+  cpp: '#f34b7d', cc: '#f34b7d', md: '#519aba', json: '#cbcb41',
+  yml: '#cb171e', yaml: '#cb171e', html: '#e34c26', css: '#563d7c',
+  sql: '#e38c00', sh: '#89e051',
 }

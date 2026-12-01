@@ -27,6 +27,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -53,13 +54,20 @@ def _fingerprint(act: dict) -> str:
     """**单个 provider** 的配置指纹（⛔ 不再读全量配置、不再读磁盘）。
 
     每次 `get_client(act)` 用调用方已经读好的那份配置算 —— 一轮请求只读一次 ai.json。
+
+    ★★ api_key 用**哈希**进指纹，⛔ 不能用长度：
+      换成等长的新 key 时长度不变 ⇒ 指纹不变 ⇒ 继续用旧连接，
+      表现是「保存了新 key 但还是 401，重启才好」。
+      取前 12 位十六进制（48 bit）足够区分，且⛔ 不会把明文写进指纹/日志。
     """
+    key = str(act.get("api_key") or "")
+    key_sig = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12] if key else ""
     return json.dumps(
         [
             str(act.get("id") or ""),
             str(act.get("base_url") or ""),
             str(act.get("model") or ""),
-            len(str(act.get("api_key") or "")),  # key 不进指纹，只记长度
+            key_sig,
         ],
         ensure_ascii=False,
         sort_keys=True,

@@ -36,17 +36,21 @@ function Section({
   count,
   children,
   defaultOpen = true,
+  onContextMenu,
 }: {
   title: string
   count?: string
   children: React.ReactNode
   defaultOpen?: boolean
+  /** ★ 整块（含标题行）右键 —— 折叠状态下也能弹出菜单（VS Code 行为） */
+  onContextMenu?: (e: React.MouseEvent) => void
 }) {
   // ★ 折叠状态持久化（⛔ 不再每次打开都弹回默认）
   const { collapsed, toggle } = useCollapsed(`explorer:${title}`, !defaultOpen)
   const open = !collapsed
   return (
     <div
+      onContextMenu={onContextMenu}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -196,14 +200,15 @@ export default function Explorer({
         </Section>
 
         {/* ── 仿写（默认折叠）：像 VS Code 那样新建文件，名字自己起、后缀决定语言 ── */}
-        <Section title="仿写" defaultOpen={false}>
-          <div
-            style={{ padding: '6px 10px 10px', height: '100%', minHeight: 72 }}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              setImitMenu({ x: e.clientX, y: e.clientY })
-            }}
-          >
+        <Section
+          title="仿写"
+          defaultOpen={false}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setImitMenu({ x: e.clientX, y: e.clientY })
+          }}
+        >
+          <div style={{ padding: '6px 10px 10px', height: '100%', minHeight: 72 }}>
             {newImitation === null ? (
               <div style={{ fontSize: 10.5, color: 'var(--text-faint, #cbd5e1)', lineHeight: 1.9 }}>
                 {imitNames.length ? '' : '右键新建文件'}

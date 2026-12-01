@@ -299,21 +299,13 @@ def _node_end(root: str, node: dict, lines: list[str], start: int) -> int:
     if le > start:
         return min(le, len(lines))
 
-    rel = str(node.get("rel_path") or "")
-    vid = int(node.get("vid") or 0)
-    next_line: int | None = None
+    # ★ 只查**同文件**的兄弟节点（按 rel_path 过滤，⛔ 不拉全图）
+    #   next_line_in_file 返回 0-based 结束行，找不到就 -1 ⇒ 读到文件末尾
     try:
-        for n in graphdb.graph_full(root).get("nodes", []):
-            if int(n.get("vid") or 0) == vid:
-                continue
-            if str(n.get("rel_path") or "") != rel:
-                continue
-            begin = int(n.get("line") or 0) - 1
-            if begin > start and (next_line is None or begin < next_line):
-                next_line = begin
+        nxt = graphdb.next_line_in_file(root, str(node.get("rel_path") or ""), start + 1)
     except Exception:  # noqa: BLE001 —— 推断不出来就读到文件末尾
-        pass
-    return min(next_line or len(lines), len(lines))
+        nxt = -1
+    return min(nxt if nxt > start else len(lines), len(lines))
 
 
 def node_snippet(root: str, node: dict, limit: int = 120, offset: int = 0) -> str:

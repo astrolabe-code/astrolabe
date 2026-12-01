@@ -324,6 +324,30 @@ def has_code(data_dir: str) -> bool:
     return int(conn.execute("MATCH (c:Code) RETURN count(c)").get_next()[0]) > 0
 
 
+def next_line_in_file(data_dir: str, rel_path: str, after_line: int) -> int:
+    """同文件里、当前行之后的**最近一个**节点起始行（0-based，不含边界）。
+
+    ★ 手工节点没有 line_end 时用这个推断节点结束位置：
+      按 rel_path 直接过滤（⛔ 不拉全图），`min(c.line)` 只回一个数字。
+    ★ 没有更靠后的节点 ⇒ 返回 -1，调用方读到文件末尾。
+
+    ⚠ 依赖解析时 rel_path 都填对了 —— 已核实：
+      treesitter/queryparser/asm 三套解析器与 file 节点全都传 `rel_path=path`。
+    """
+    rel = str(rel_path or "").strip()
+    if not rel:
+        return -1
+    conn = _open(data_dir)
+    rows = conn.execute(
+        "MATCH (c:Code) WHERE c.rel_path = $rel AND c.line > $after "
+        "RETURN min(c.line)",
+        {"rel": rel, "after": int(after_line)},
+    ).get_all()
+    if not rows or rows[0][0] is None:
+        return -1
+    return int(rows[0][0]) - 1  # Cypher 的 line 是 1-based，统一成 0-based
+
+
 _TYPE_PRIORITY = {"call": 0, "calls": 0, "extends": 1, "implements": 1,
                   "include": 2, "includes": 2, "imports": 2, "contains": 3}
 

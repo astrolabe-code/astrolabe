@@ -356,23 +356,35 @@ export default function ProjectGraphPage() {
     return () => clearRibbon(['codeData'])
   }, [codeData])
 
-  /** ★ 仿写草稿（侧栏「仿写 → 新建仿写」触发；⛔ 先纯前端，未接后端存储） */
-  const [imitation, setImitation] = useState<{ text: string; lang: string } | null>(null)
+  /**
+   * ★★ 仿写草稿：**空白文件**，让用户用任意语言重新实现（⛔ 不复制源码 ——
+   *   照着改是抄，起不到巩固作用，所有者 2026-12-01 明确要求）。
+   *
+   * `initial` 只给 CodeViewer 当初始文本（切换语言时用它重建，避免丢内容）；
+   * `text` 是用户当前输入，⛔ 不回传给编辑器（否则每按一键就重建 → 光标跳走）。
+   */
+  const [imitation, setImitation] = useState<{
+    initial: string
+    text: string
+    lang: string
+    nodeName: string
+  } | null>(null)
 
-  // ★ 侧栏「仿写 → 新建仿写」⇒ 把当前节点源码复制成可编辑副本
+  // ★ 侧栏「仿写 → 新建仿写」⇒ 开一个空白文件
   useEffect(() => {
     patchRibbon({
       openImitation: (vid: number) => {
         const n = g?.nodes?.find((x) => x.vid === vid)
-        const f = codeData.source
         setImitation({
-          text: f?.text || `(没有源码：${n?.name || vid})`,
-          lang: f?.lang || n?.lang || 'text',
+          initial: '',
+          text: '',
+          lang: n?.lang || 'python',
+          nodeName: n?.name || String(vid),
         })
       },
     })
     return () => clearRibbon(['openImitation'])
-  }, [g, codeData.source])
+  }, [g])
 
   // ★ 侧栏「节点」分组点一行 ⇒ 选中 + 聚焦（与画布点击等价）
   useEffect(() => {
@@ -889,6 +901,10 @@ export default function ProjectGraphPage() {
                 imitation={imitation}
                 onImitationChange={(text) =>
                   setImitation((prev) => (prev ? { ...prev, text } : prev))
+                }
+                onImitationLang={(lang) =>
+                  // ★ 换语言要重建编辑器 ⇒ 用「当前已输入的内容」作新的初始值
+                  setImitation((prev) => (prev ? { ...prev, lang, initial: prev.text } : prev))
                 }
                 onCloseImitation={() => setImitation(null)}
               />

@@ -181,6 +181,23 @@ const loaders: Record<string, LangLoader> = {
   css: async () => (await import('@codemirror/lang-css')).css(),
 }
 
+/**
+ * ★ 可选语言（仿写时让用户挑实现语言）
+ *   ⚠ 与上面 loaders 的键一一对应；`text` 表示纯文本
+ */
+export const SUPPORTED_LANGS = [
+  'python', 'javascript', 'typescript', 'java', 'c', 'cpp', 'go', 'rust',
+  'sql', 'json', 'markdown', 'yaml', 'html', 'css',
+] as const
+
+/** 语言显示名（下拉用） */
+export const LANG_LABEL: Record<string, string> = {
+  python: 'Python', javascript: 'JavaScript', typescript: 'TypeScript',
+  java: 'Java', c: 'C', cpp: 'C++', go: 'Go', rust: 'Rust',
+  sql: 'SQL', json: 'JSON', markdown: 'Markdown', yaml: 'YAML',
+  html: 'HTML', css: 'CSS', text: '纯文本',
+}
+
 export async function loadLanguage(lang: string): Promise<Extension | null> {
   const loader = loaders[lang]
   if (!loader) return null

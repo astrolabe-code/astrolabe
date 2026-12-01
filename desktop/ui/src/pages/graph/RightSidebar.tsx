@@ -12,6 +12,7 @@ import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
 import SplitPane from '../../components/SplitPane'
 import CodeViewer from '../code/CodeViewer'
+import { LANG_LABEL, SUPPORTED_LANGS } from '../code/cmSetup'
 import QaPanel from '../code/QaPanel'
 import MarkdownText from '../../components/ui/MarkdownText'
 import CommunityPanel from './CommunityPanel'
@@ -31,9 +32,10 @@ interface Props {
   activeKey?: string | null
   nameOf: (vid: number) => string
   onPickNode?: (vid: number) => void
-  /** ★ 仿写草稿（null = 显示正常源码） */
-  imitation: { text: string; lang: string } | null
+  /** ★ 仿写草稿（null = 显示正常源码）；空白文件，用户自选语言重写 */
+  imitation: { initial: string; text: string; lang: string; nodeName: string } | null
   onImitationChange: (text: string) => void
+  onImitationLang: (lang: string) => void
   onCloseImitation: () => void
 }
 
@@ -69,6 +71,7 @@ export default function RightSidebar({
   onPickNode,
   imitation,
   onImitationChange,
+  onImitationLang,
   onCloseImitation,
 }: Props) {
   const [lower, setLower] = useState<LowerTab>('detail')
@@ -218,7 +221,7 @@ export default function RightSidebar({
       >
         {/* 上半：代码（唯一内容，⛔ 不需要 tab） */}
         <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
-            {/* ★ 仿写模式提示条 */}
+            {/* ★ 仿写模式提示条：空白文件 + 任选语言重写 */}
             {imitation && (
               <div style={{
                 flex: 'none', display: 'flex', alignItems: 'center', gap: 8,
@@ -226,7 +229,23 @@ export default function RightSidebar({
                 background: 'var(--accent-soft, #eff6ff)',
                 fontSize: 11, color: 'var(--accent, #1d4ed8)',
               }}>
-                <span>仿写中（可直接编辑）</span>
+                <span style={{ flex: 'none' }}>仿写：{imitation.nodeName}</span>
+                <select
+                  value={imitation.lang}
+                  onChange={(e) => onImitationLang(e.target.value)}
+                  style={{
+                    fontSize: 11, padding: '1px 4px', borderRadius: 4,
+                    border: '1px solid var(--card-border, #c7d2fe)',
+                    background: '#fff', color: 'inherit',
+                  }}
+                >
+                  {SUPPORTED_LANGS.map((l) => (
+                    <option key={l} value={l}>
+                      {LANG_LABEL[l] || l}
+                    </option>
+                  ))}
+                  <option value="text">{LANG_LABEL.text}</option>
+                </select>
                 <button type="button" onClick={onCloseImitation}
                   style={{ marginLeft: 'auto', border: 'none', background: 'transparent',
                     color: 'inherit', fontSize: 11, cursor: 'pointer', padding: 0 }}>
@@ -236,7 +255,7 @@ export default function RightSidebar({
             )}
           <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
               {imitation ? (
-                <CodeViewer text={imitation.text} lang={imitation.lang}
+                <CodeViewer text={imitation.initial} lang={imitation.lang}
                   editable onChange={onImitationChange} />
               ) : loading ? (
                 <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)' }}>正在读取…</div>

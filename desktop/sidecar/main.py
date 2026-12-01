@@ -1225,7 +1225,7 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
                         txt = str(source.read(p["root"], rel).get("text") or "")
                         lines = txt.splitlines()
                         start = max(0, int(c.get("line") or 1) - 1)
-                        end = int(c.get("lineEnd") or 0)
+                        end = int(c.get("line_end") or 0)
                         if end <= start:
                             end = start + 60
                         end = min(end, start + 60, len(lines))
@@ -1283,7 +1283,7 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
                                 txt = str(source.read(p["root"], rel).get("text") or "")
                                 lines = txt.splitlines()
                                 start = max(0, int(n.get("line") or 1) - 1)
-                                end = int(n.get("lineEnd") or 0)
+                                end = int(n.get("line_end") or 0)
                                 if end <= start:
                                     end = start + 80
                                 end = min(end, start + 80, len(lines))
@@ -1344,7 +1344,7 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             txt = str(source.read(p["root"], rel).get("text") or "")
             ls = txt.splitlines()
             st = max(0, int(hit.get("line") or 1) - 1)
-            en = int(hit.get("lineEnd") or 0)
+            en = int(hit.get("line_end") or 0)
             if en <= st: en = st + 80
             en = min(en, st + 80, len(ls))
             if en > st: snippet = "\n".join(ls[st:en])

@@ -182,7 +182,7 @@ READ_TOOLS = [
             "name": "read_file",
             "description": (
                 "按节点的 rel_path 与行号范围，读那个**文件**里对应的那段代码。\n"
-                "★ 默认一次给**完整的函数 / 类**（node.line → node.lineEnd），"
+                "★ 默认一次给**完整的函数 / 类**（节点的起止行），"
                 "比按固定窗口读更精确。\n"
                 "图谱里只有行号和路径，没有源码正文。只返回这段切片，"
                 "**不返回上下游**（那用 cypher 查 Rel）。\n"
@@ -291,8 +291,8 @@ READ_TOOLS = [
 def _node_end(root: str, node: dict, lines: list[str], start: int) -> int:
     """节点结束行（0-based，**不含**）。
 
-    ★ 主路径用图谱给的 lineEnd —— 这样一次就是完整的函数 / 类。
-    ★ 只有手工节点（lineEnd = -1）才推断：取同文件里 line 更大的最近节点，
+    ★ 主路径用节点自带的 line_end —— 这样一次就是完整的函数 / 类。
+    ★ 只有手工节点（line_end = -1）才推断：取同文件里 line 更大的最近节点，
       ⛔ 不再用「start + 40」那种会静默截断的保底值。
     """
     le = int(node.get("line_end") or 0)
@@ -317,7 +317,7 @@ def _node_end(root: str, node: dict, lines: list[str], start: int) -> int:
 
 
 def node_snippet(root: str, node: dict, limit: int = 120, offset: int = 0) -> str:
-    """读节点自身的源码片段（line → lineEnd），支持 offset 续读。
+    """读节点自身的源码片段（line → line_end），支持 offset 续读。
 
     ★ 截断**一定显式标注**，并告诉模型该传什么 offset —— 模型永远不会
       「以为自己读完了整个函数」却只看了前 40 行。

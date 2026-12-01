@@ -394,7 +394,7 @@ def build_recommend_messages(learned: list[dict], candidates: list[dict]) -> lis
     学习路径：从候选里挑下一个该学的节点。
 
     @param learned    [{name, qname, summary}] —— 已学节点 + 用户小结摘要
-    @param candidates [{vid, name, qname, rel_path, line, lineEnd, snippet}]
+    @param candidates [{vid, name, qname, rel_path, line, line_end, snippet}]
     """
     parts: list[str] = []
 
@@ -414,7 +414,7 @@ def build_recommend_messages(learned: list[dict], candidates: list[dict]) -> lis
             f"\n--- 候选 {i + 1} ---\n"
             f"vid: {c.get('vid')}\n"
             f"name: {c.get('name') or ''}  (qname: {c.get('qname') or ''})\n"
-            f"file: {c.get('rel_path') or ''}:{c.get('line') or 0}-{c.get('lineEnd') or 0}\n"
+            f"file: {c.get('rel_path') or ''}:{c.get('line') or 0}-{c.get('line_end') or 0}\n"
             f"源码:\n{c.get('snippet') or '(读不到源码)'}"
         )
     parts.append("\n【任务】按 system 要求，从上面的候选里选一个，输出 JSON。")

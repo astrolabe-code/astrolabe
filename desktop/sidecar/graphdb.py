@@ -395,7 +395,7 @@ def learning_candidates(
 
     @param direction 'down'（探索：当前调用的）| 'up'（攻坚：调用当前的）
     @param learned   已学 vid 列表（排除，防绕圈）
-    @return [{vid, kind, name, qname, rel_path, line, lineEnd, signature}]
+    @return [{vid, kind, name, qname, rel_path, line, line_end, signature, origin, lang}]
     """
     conn = _open(data_dir)
     learned_set = {int(v) for v in learned if int(v)}

@@ -147,8 +147,11 @@ export interface LearningCandidate {
   qname: string
   rel_path: string
   line: number
-  lineEnd: number
+  /** ★ 后端 suggest_next() 返回的是 line_end（Python 侧统一 snake_case） */
+  line_end: number
   signature?: string
+  origin?: string
+  lang?: string
   reach?: number
 }
 

@@ -22,7 +22,7 @@ from ai_core.tools import READ_TOOLS, _make_tool_executor, node_snippet
 
 
 def _snippet_of(project, node: dict) -> tuple[str, str]:
-    """出题预读：和 read_file 用**同一份**实现（line→lineEnd + 截断标注）。
+    """出题预读：和 read_file 用**同一份**实现（line→line_end + 截断标注）。
 
     给的是初始窗口（120 行）；若节点更长，正文会带「截断 + offset」提示，
     模型可以继续用 read_file 工具续读后半段。

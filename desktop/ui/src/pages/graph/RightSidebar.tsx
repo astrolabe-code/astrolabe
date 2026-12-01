@@ -31,10 +31,14 @@ interface Props {
   activeKey?: string | null
   nameOf: (vid: number) => string
   onPickNode?: (vid: number) => void
-  /** ★ 仿写草稿（null = 显示正常源码）；空白文件，语言由文件名后缀决定 */
-  imitation: { name: string; initial: string; text: string; lang: string; nodeName: string } | null
+  /** ★ 当前激活的仿写（null = 源码 tab）；空白文件，语言由文件名后缀决定 */
+  imitation: { id: string; name: string; initial: string; text: string; lang: string; nodeName: string } | null
   onImitationChange: (text: string) => void
-  onCloseImitation: () => void
+  /** ★ 顶部 tab 栏（源码 + 各仿写文件） */
+  tabs: { id: string; name: string; closeable: boolean }[]
+  activeTab: string
+  onSelectTab: (id: string) => void
+  onCloseTab: (id: string) => void
 }
 
 const LOWER_LABEL: Record<LowerTab, string> = {
@@ -69,7 +73,10 @@ export default function RightSidebar({
   onPickNode,
   imitation,
   onImitationChange,
-  onCloseImitation,
+  tabs,
+  activeTab,
+  onSelectTab,
+  onCloseTab,
 }: Props) {
   const [lower, setLower] = useState<LowerTab>('detail')
   const [lowerCollapsed, setLowerCollapsed] = useState(false)
@@ -218,25 +225,56 @@ export default function RightSidebar({
       >
         {/* 上半：代码（唯一内容，⛔ 不需要 tab） */}
         <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
-            {/* ★ 仿写模式提示条：空白文件 + 任选语言重写 */}
-            {imitation && (
-              <div style={{
-                flex: 'none', display: 'flex', alignItems: 'center', gap: 8,
-                padding: '5px 10px', borderBottom: '1px solid var(--divider, #eef2f7)',
-                background: 'var(--accent-soft, #eff6ff)',
-                fontSize: 11, color: 'var(--accent, #1d4ed8)',
-              }}>
-                <span style={{ flex: 'none', fontFamily: 'ui-monospace, monospace' }}>
-                  {imitation.name}
-                </span>
-                <span style={{ opacity: 0.7 }}>· {imitation.nodeName}</span>
-                <button type="button" onClick={onCloseImitation}
-                  style={{ marginLeft: 'auto', border: 'none', background: 'transparent',
-                    color: 'inherit', fontSize: 11, cursor: 'pointer', padding: 0 }}>
-                  退出仿写
-                </button>
-              </div>
-            )}
+            {/* ★★ 顶部 tab 栏（VS Code 风格）：源码 + 各仿写文件，可切换 / 关闭 */}
+            <div
+              style={{
+                flex: 'none', display: 'flex', alignItems: 'stretch',
+                borderBottom: '1px solid var(--divider, #eef2f7)',
+                overflowX: 'auto', overflowY: 'hidden',
+                background: 'var(--surface, #fafbfc)',
+              }}
+            >
+              {tabs.map((t) => {
+                const on = t.id === activeTab
+                return (
+                  <div
+                    key={t.id}
+                    onClick={() => onSelectTab(t.id)}
+                    title={t.name}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 4,
+                      padding: '4px 8px', fontSize: 11,
+                      fontFamily: 'ui-monospace, monospace',
+                      cursor: 'pointer', whiteSpace: 'nowrap',
+                      maxWidth: 160,
+                      color: on ? 'var(--text, #1f2937)' : 'var(--text-muted, #94a3b8)',
+                      background: on ? '#fff' : 'transparent',
+                      borderRight: '1px solid var(--divider, #eef2f7)',
+                      borderBottom: on ? '2px solid var(--accent, #2563eb)' : '2px solid transparent',
+                    }}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.name}</span>
+                    {t.closeable && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onCloseTab(t.id)
+                        }}
+                        title="关闭"
+                        style={{
+                          border: 'none', background: 'transparent', cursor: 'pointer',
+                          color: 'inherit', fontSize: 13, lineHeight: 1,
+                          padding: '0 2px', opacity: on ? 0.6 : 0.35,
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
           <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
               {imitation ? (
                 <CodeViewer text={imitation.initial} lang={imitation.lang}

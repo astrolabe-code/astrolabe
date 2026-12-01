@@ -358,36 +358,73 @@ export default function ProjectGraphPage() {
   }, [codeData])
 
   /**
-   * ★★ 仿写草稿：**空白文件**，让用户用任意语言重新实现（⛔ 不复制源码 ——
+   * ★★ 仿写：**空白文件**，让用户用任意语言重新实现（⛔ 不复制源码 ——
    *   照着改是抄，起不到巩固作用，所有者 2026-12-01 明确要求）。
    *
-   * `initial` 只给 CodeViewer 当初始文本（切换语言时用它重建，避免丢内容）；
-   * `text` 是用户当前输入，⛔ 不回传给编辑器（否则每按一键就重建 → 光标跳走）。
+   * 顶栏是 tab 栏（VS Code 风格）：源码一个 tab + 每个仿写一个 tab，可切换 / 关闭。
+   *
+   * `initial` 只给 CodeViewer 当初始文本；`text` 是当前输入，
+   * ⛔ 不回传给编辑器（否则每按一键就重建 → 光标跳走）。
    */
-  const [imitation, setImitation] = useState<{
+  type Imit = {
+    id: string
     name: string
     initial: string
     text: string
     lang: string
     nodeName: string
-  } | null>(null)
+  }
+  const [imits, setImits] = useState<Imit[]>([])
+  const [activeTab, setActiveTab] = useState<string>('source')
+  const imitsRef = useRef<Imit[]>([])
+  useEffect(() => {
+    imitsRef.current = imits
+  }, [imits])
 
-  // ★ 侧栏「仿写 → 新建文件」⇒ 开一个空白文件（语言由后缀决定，⛔ 不预先固定）
+  // ★ 侧栏「仿写 → 新建文件」⇒ 开空白文件；同名已开过就切过去
   useEffect(() => {
     patchRibbon({
       openImitation: (vid: number, filename: string) => {
+        const exist = imitsRef.current.find((x) => x.name === filename)
+        if (exist) {
+          setActiveTab(exist.id)
+          return
+        }
         const n = g?.nodes?.find((x) => x.vid === vid)
-        setImitation({
-          name: filename,
-          initial: '',
-          text: '',
-          lang: langFromPath(filename) || 'text',
-          nodeName: n?.name || String(vid),
-        })
+        const id = `imit-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+        setImits((prev) => [
+          ...prev,
+          {
+            id,
+            name: filename,
+            initial: '',
+            text: '',
+            lang: langFromPath(filename) || 'text',
+            nodeName: n?.name || String(vid),
+          },
+        ])
+        setActiveTab(id)
       },
     })
     return () => clearRibbon(['openImitation'])
   }, [g])
+
+  /** 当前激活的仿写（null = 源码 tab） */
+  const activeImit = activeTab === 'source' ? null : imits.find((x) => x.id === activeTab) || null
+
+  /** 源码 tab 的名字：当前节点所在文件名 */
+  const sourceTabName = selected?.rel_path
+    ? selected.rel_path.split('/').pop() || '源码'
+    : '源码'
+
+  /** tab 列表（源码不可关闭） */
+  const tabs = useMemo(
+    () => [
+      { id: 'source', name: sourceTabName, closeable: false },
+      ...imits.map((x) => ({ id: x.id, name: x.name, closeable: true })),
+    ],
+    [imits, sourceTabName],
+  )
 
   // ★ 侧栏「节点」分组点一行 ⇒ 选中 + 聚焦（与画布点击等价）
   useEffect(() => {
@@ -403,8 +440,6 @@ export default function ProjectGraphPage() {
   // ★ 把当前选中节点同步给 ribbonBus（侧栏节点列表高亮 / 思考面板新建白板用）
   useEffect(() => {
     patchRibbon({ currentNodeVid: selectedVid ?? undefined })
-    // ★ 切节点时丢掉旧仿写草稿（⛔ 不能把 A 节点的仿写显示在 B 节点下）
-    setImitation((prev) => (prev ? null : prev))
   }, [selectedVid])
 
   // ★★ 执行流：点某条链 → 高亮链上节点（传空数组清除）
@@ -901,11 +936,19 @@ export default function ProjectGraphPage() {
                 activeKey={highlightKey}
                 nameOf={(v) => nameMap.get(v) || String(v)}
                 onPickNode={(v) => { setSelectedVid(v); setFocusVid(v) }}
-                imitation={imitation}
+                imitation={activeImit}
                 onImitationChange={(text) =>
-                  setImitation((prev) => (prev ? { ...prev, text } : prev))
+                  setImits((prev) =>
+                    prev.map((x) => (x.id === activeTab ? { ...x, text } : x)),
+                  )
                 }
-                onCloseImitation={() => setImitation(null)}
+                tabs={tabs}
+                activeTab={activeTab}
+                onSelectTab={setActiveTab}
+                onCloseTab={(id) => {
+                  setImits((prev) => prev.filter((x) => x.id !== id))
+                  setActiveTab((cur) => (cur === id ? 'source' : cur))
+                }}
               />
             )}
         </div>

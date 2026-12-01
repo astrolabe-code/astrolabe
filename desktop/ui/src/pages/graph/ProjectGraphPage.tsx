@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import type { GraphNode } from '../../lib/mergeGraph'
 import { errorMessage } from '../../api/errors'
+import { langFromPath } from '../../api/code'
 import CuratePanel from './CuratePanel'
 import { useFullGraph } from '../../query/graph'
 import { useProject } from '../../query/projects'
@@ -364,21 +365,23 @@ export default function ProjectGraphPage() {
    * `text` 是用户当前输入，⛔ 不回传给编辑器（否则每按一键就重建 → 光标跳走）。
    */
   const [imitation, setImitation] = useState<{
+    name: string
     initial: string
     text: string
     lang: string
     nodeName: string
   } | null>(null)
 
-  // ★ 侧栏「仿写 → 新建仿写」⇒ 开一个空白文件
+  // ★ 侧栏「仿写 → 新建文件」⇒ 开一个空白文件（语言由后缀决定，⛔ 不预先固定）
   useEffect(() => {
     patchRibbon({
-      openImitation: (vid: number) => {
+      openImitation: (vid: number, filename: string) => {
         const n = g?.nodes?.find((x) => x.vid === vid)
         setImitation({
+          name: filename,
           initial: '',
           text: '',
-          lang: n?.lang || 'python',
+          lang: langFromPath(filename) || 'text',
           nodeName: n?.name || String(vid),
         })
       },
@@ -901,10 +904,6 @@ export default function ProjectGraphPage() {
                 imitation={imitation}
                 onImitationChange={(text) =>
                   setImitation((prev) => (prev ? { ...prev, text } : prev))
-                }
-                onImitationLang={(lang) =>
-                  // ★ 换语言要重建编辑器 ⇒ 用「当前已输入的内容」作新的初始值
-                  setImitation((prev) => (prev ? { ...prev, lang, initial: prev.text } : prev))
                 }
                 onCloseImitation={() => setImitation(null)}
               />

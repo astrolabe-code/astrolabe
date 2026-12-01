@@ -12,7 +12,6 @@ import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
 import SplitPane from '../../components/SplitPane'
 import CodeViewer from '../code/CodeViewer'
-import { LANG_LABEL, SUPPORTED_LANGS } from '../code/cmSetup'
 import QaPanel from '../code/QaPanel'
 import MarkdownText from '../../components/ui/MarkdownText'
 import CommunityPanel from './CommunityPanel'
@@ -32,10 +31,9 @@ interface Props {
   activeKey?: string | null
   nameOf: (vid: number) => string
   onPickNode?: (vid: number) => void
-  /** ★ 仿写草稿（null = 显示正常源码）；空白文件，用户自选语言重写 */
-  imitation: { initial: string; text: string; lang: string; nodeName: string } | null
+  /** ★ 仿写草稿（null = 显示正常源码）；空白文件，语言由文件名后缀决定 */
+  imitation: { name: string; initial: string; text: string; lang: string; nodeName: string } | null
   onImitationChange: (text: string) => void
-  onImitationLang: (lang: string) => void
   onCloseImitation: () => void
 }
 
@@ -71,7 +69,6 @@ export default function RightSidebar({
   onPickNode,
   imitation,
   onImitationChange,
-  onImitationLang,
   onCloseImitation,
 }: Props) {
   const [lower, setLower] = useState<LowerTab>('detail')
@@ -229,23 +226,10 @@ export default function RightSidebar({
                 background: 'var(--accent-soft, #eff6ff)',
                 fontSize: 11, color: 'var(--accent, #1d4ed8)',
               }}>
-                <span style={{ flex: 'none' }}>仿写：{imitation.nodeName}</span>
-                <select
-                  value={imitation.lang}
-                  onChange={(e) => onImitationLang(e.target.value)}
-                  style={{
-                    fontSize: 11, padding: '1px 4px', borderRadius: 4,
-                    border: '1px solid var(--card-border, #c7d2fe)',
-                    background: '#fff', color: 'inherit',
-                  }}
-                >
-                  {SUPPORTED_LANGS.map((l) => (
-                    <option key={l} value={l}>
-                      {LANG_LABEL[l] || l}
-                    </option>
-                  ))}
-                  <option value="text">{LANG_LABEL.text}</option>
-                </select>
+                <span style={{ flex: 'none', fontFamily: 'ui-monospace, monospace' }}>
+                  {imitation.name}
+                </span>
+                <span style={{ opacity: 0.7 }}>· {imitation.nodeName}</span>
                 <button type="button" onClick={onCloseImitation}
                   style={{ marginLeft: 'auto', border: 'none', background: 'transparent',
                     color: 'inherit', fontSize: 11, cursor: 'pointer', padding: 0 }}>

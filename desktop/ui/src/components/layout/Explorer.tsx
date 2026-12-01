@@ -95,6 +95,10 @@ export default function Explorer({
 }: ExplorerProps) {
   const notesQ = useNotes(projectRef, { limit: 2000 })
   const [openKind, setOpenKind] = useState<NoteKind | null>(null)
+  /** ★ 仿写：正在输入的文件名（null = 没在新建） */
+  const [newImitation, setNewImitation] = useState<string | null>(null)
+  /** ★ 已新建的仿写文件名（本会话内，未接存储） */
+  const [imitNames, setImitNames] = useState<string[]>([])
 
   const byKind = useMemo(() => {
     const m = new Map<NoteKind, Note[]>()
@@ -177,25 +181,65 @@ export default function Explorer({
           </div>
         </Section>
 
-        {/* ── 仿写（默认折叠：新建后在右栏代码区打开可编辑副本） ── */}
+        {/* ── 仿写（默认折叠）：像 VS Code 那样新建文件，名字自己起、后缀决定语言 ── */}
         <Section title="仿写" defaultOpen={false}>
-          <div style={{ padding: '8px 10px', fontSize: 11, color: 'var(--text-faint, #94a3b8)', lineHeight: 1.8 }}>
-            选中节点后新建仿写，
-            <br />
-            在右栏代码区编辑。
-            <button
-              type="button"
-              disabled={!selectedVid}
-              onClick={() => selectedVid != null && ribbonActions().openImitation?.(selectedVid)}
-              style={{
-                display: 'block', marginTop: 6, padding: '3px 10px',
-                border: '1px solid var(--card-border, #d1d5db)', borderRadius: 5,
-                background: 'var(--surface, #fafbfc)', color: 'var(--text-sub, #475569)',
-                fontSize: 11, cursor: selectedVid ? 'pointer' : 'default',
-              }}
-            >
-              ＋ 新建仿写
-            </button>
+          <div style={{ padding: '6px 10px 10px' }}>
+            {newImitation === null ? (
+              <button
+                type="button"
+                onClick={() => setNewImitation('')}
+                style={{
+                  padding: '3px 10px', border: '1px solid var(--card-border, #d1d5db)',
+                  borderRadius: 5, background: 'var(--surface, #fafbfc)',
+                  color: 'var(--text-sub, #475569)', fontSize: 11, cursor: 'pointer',
+                }}
+              >
+                ＋ 新建文件
+              </button>
+            ) : (
+              <input
+                autoFocus
+                value={newImitation}
+                onChange={(e) => setNewImitation(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setNewImitation(null)
+                  if (e.key !== 'Enter') return
+                  const name = newImitation.trim()
+                  if (!name) return
+                  const vid = selectedVid
+                  if (vid == null) return
+                  ribbonActions().openImitation?.(vid, name)
+                  setNewImitation(null)
+                  setImitNames((prev) => (prev.includes(name) ? prev : [...prev, name]))
+                }}
+                onBlur={() => setNewImitation(null)}
+                placeholder="文件名，如 main.go"
+                style={{
+                  width: '100%', boxSizing: 'border-box', padding: '3px 6px',
+                  border: '1px solid var(--accent, #93c5fd)', borderRadius: 5,
+                  fontSize: 11, outline: 'none',
+                }}
+              />
+            )}
+            {selectedVid == null && (
+              <div style={{ marginTop: 6, fontSize: 10.5, color: 'var(--text-faint, #cbd5e1)' }}>
+                先在图谱里选一个节点
+              </div>
+            )}
+            {imitNames.map((n) => (
+              <div
+                key={n}
+                style={{
+                  marginTop: 4, padding: '2px 6px', borderRadius: 4, fontSize: 11,
+                  fontFamily: 'ui-monospace, monospace', color: 'var(--text-sub, #475569)',
+                  cursor: 'pointer',
+                }}
+                onDoubleClick={() => selectedVid != null && ribbonActions().openImitation?.(selectedVid, n)}
+                title="双击重新打开"
+              >
+                {n}
+              </div>
+            ))}
           </div>
         </Section>
 

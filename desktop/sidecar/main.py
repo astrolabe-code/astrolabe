@@ -46,6 +46,7 @@ import links
 import board
 import graphdb
 import ai_core.client as ai
+from ai_core.provider import reset_clients as _reset_ai_clients
 import contextpack
 import qa
 from ai_core.events import _ask_events
@@ -1080,7 +1081,11 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             return ok(ai.public())
         if method == "POST":
             try:
-                return ok(ai.save(body))
+                result = ai.save(body)
+                # ★ 配置已落盘 ⇒ 旧连接立即失效（⛔ 不要等到下次请求才换）
+                #   指纹本身也会检测到变化，这里只是让旧连接立刻释放。
+                _reset_ai_clients()
+                return ok(result)
             except Exception as exc:  # noqa: BLE001
                 return bad(f"保存失败：{ai.redact(exc)}", 500)
         return bad("不支持的方法", 405)

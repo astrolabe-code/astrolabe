@@ -1274,22 +1274,22 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             name, snippet = "", "(读不到源码)"
             if vid:
                 try:
-                    rows = graphdb.nodes(ROOT, limit=2000).get("nodes", [])
-                    for n in rows:
-                        if int(n.get("vid") or 0) == vid:
-                            name = str(n.get("name") or n.get("qname") or "")
-                            rel = str(n.get("rel_path") or "")
-                            if rel:
-                                txt = str(source.read(p["root"], rel).get("text") or "")
-                                lines = txt.splitlines()
-                                start = max(0, int(n.get("line") or 1) - 1)
-                                end = int(n.get("line_end") or 0)
-                                if end <= start:
-                                    end = start + 80
-                                end = min(end, start + 80, len(lines))
-                                if end > start:
-                                    snippet = "\n".join(lines[start:end])
-                            break
+                    # ★ 按 vid 精确取（⛔ 不拉 2000 个再遍历；
+                    #   原代码 .get("nodes") 的键也不存在，导致这里恒空）
+                    hit = graphdb.get_code(ROOT, vid)
+                    if hit:
+                        name = str(hit.get("name") or hit.get("qname") or "")
+                        rel = str(hit.get("rel_path") or "")
+                        if rel:
+                            txt = str(source.read(p["root"], rel).get("text") or "")
+                            lines = txt.splitlines()
+                            start = max(0, int(hit.get("line") or 1) - 1)
+                            end = int(hit.get("line_end") or 0)
+                            if end <= start:
+                                end = start + 80
+                            end = min(end, start + 80, len(lines))
+                            if end > start:
+                                snippet = "\n".join(lines[start:end])
                 except Exception:
                     pass
             messages = ai.build_score_messages(body_text, snippet, name)
@@ -1332,11 +1332,10 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         return bad("不支持的方法", 405)
       try:
         _graph_ready(p)
-        # ★ 读源码（复用 source.read，60 行）
+        # ★ 按 vid 精确取节点 + 读源码（⛔ 不拉全量再遍历）
         snippet = "(读不到源码)"
         name = ""
-        rows = graphdb.nodes(ROOT, limit=2000).get("items", [])
-        hit = next((n for n in rows if int(n.get("vid") or 0) == vid), None)
+        hit = graphdb.get_code(ROOT, vid)
         if hit:
           name = str(hit.get("name") or hit.get("qname") or "")
           rel = str(hit.get("rel_path") or "")

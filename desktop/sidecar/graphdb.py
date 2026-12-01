@@ -66,34 +66,6 @@ def _rows_to_nodes(rows) -> list[dict]:
     return [dict(zip(NODE_FIELDS, r)) for r in rows]
 
 
-def _migrate_line_end(conn) -> None:
-    """旧库迁移：`lineEnd` → `line_end`（新库本来就是 line_end）。
-
-    ★ 用 Python 逐条搬，⛔ 不假设 LadybugDB 支持
-      `MATCH ... SET c.line_end = c.lineEnd` 这种属性间赋值。
-    ★ 迁移失败要明确报错，⛔ 不静默 —— 否则所有节点的结束行都变 -1，
-      推荐 / 打分 / 知识点标注会静默退化成固定窗口（踩过这个坑）。
-    """
-    try:
-        conn.execute("MATCH (c:Code) RETURN c.lineEnd LIMIT 1").get_all()
-    except Exception:
-        return  # 没有旧列（新库），正常路径
-
-    try:
-        conn.execute("ALTER TABLE Code ADD IF NOT EXISTS line_end INT64 DEFAULT -1")
-        rows = conn.execute("MATCH (c:Code) RETURN c.vid, c.lineEnd").get_all()
-        for vid, le in rows:
-            conn.execute(
-                "MATCH (c:Code {vid:$v}) SET c.line_end=$e",
-                {"v": int(vid), "e": int(le or -1)},
-            )
-        print(f"[graphdb] migrated lineEnd -> line_end: {len(rows)} nodes", flush=True)
-    except Exception as exc:  # noqa: BLE001
-        raise RuntimeError(
-            f"旧库字段名迁移失败：{exc}。请删除 graph.lbug 重新解析项目。"
-        ) from None
-
-
 def available() -> bool:
     try:
         import ladybug  # noqa: F401
@@ -131,8 +103,6 @@ def _open(data_dir: str):
                 conn.execute("ALTER TABLE Code ADD IF NOT EXISTS quiz STRING DEFAULT ''")
             except Exception:
                 pass
-            # ★ 旧库：lineEnd → line_end（必须在 ALTER 之后）
-            _migrate_line_end(conn)
         except Exception as e:
             raise RuntimeError(
                 f"打开图库失败：{e}\n"

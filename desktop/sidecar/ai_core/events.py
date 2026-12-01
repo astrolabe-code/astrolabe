@@ -64,9 +64,6 @@ def _ask_events(project, vid: int, question: str, system: str = "ask"):
     # ★★ 建取消令牌，并把 token 作为第一个事件告诉前端
     #   （所有者 2026-11-19：「openwebui应该都可以的吧？这是标准配置吧？」）
     token, cancel_evt = ai.new_cancel_token()
-    # ★ 日志：用 DevTools / 控制台能看到「这次回答的 token 是多少」，
-    #   点停止后对照 /ai/cancel/ 的返回，确认取消的是同一次请求。
-    print(f"[AI-CANCEL] start token={token} vid={vid}", flush=True)
     try:
         yield {"event": "started", "token": token}
         # ★ 允许模型顺着图谱再读几个节点（⛔ 只读，停止时立刻断 LLM 连接）
@@ -81,7 +78,6 @@ def _ask_events(project, vid: int, question: str, system: str = "ask"):
         )
     except ai.CancelledError:
         # 用户主动停止：不往前端抛错误，悄悄结束
-        print(f"[AI-CANCEL] stopped by user token={token}", flush=True)
         yield {"event": "cancelled"}
     finally:
         ai.unregister_token(token)

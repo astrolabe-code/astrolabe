@@ -1148,7 +1148,6 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         if not token:
             return bad("缺少 token")
         hit = ai.cancel_token(token)
-        print(f"[AI-CANCEL] cancel request token={token} hit={hit}", flush=True)
         return ok({"cancelled": hit})
 
     # ★★ 起标题：正文够，不读图（省一截 token）

@@ -245,11 +245,13 @@ def bad(msg: str, code: int = 400) -> tuple[int, dict]:
 _AI_WORKER = worker_host.Worker("ai")
 # ★ 解析耗时不可控（大项目几十秒）⇒ 超时放宽到 15 分钟
 _PARSER_WORKER = worker_host.Worker("parser", timeout=900)
+# ★ 图算法（Louvain）：纯计算，慢但不会几分钟 ⇒ 2 分钟够
+_RECO_WORKER = worker_host.Worker("recommend", timeout=120)
 
 
 def _shutdown_workers() -> None:
     """★ 退出时收掉所有 worker —— ⛔ 别在用户机器上留孤儿进程。"""
-    for w in (_AI_WORKER, _PARSER_WORKER):
+    for w in (_AI_WORKER, _PARSER_WORKER, _RECO_WORKER):
         try:
             w.close()
         except Exception:  # noqa: BLE001
@@ -1074,7 +1076,15 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             return bad("不支持的方法", 405)
         try:
             _graph_ready(p)
-            return ok(graphdb.communities_of(ROOT))
+            # ★★ 图算法在独立进程：core 只负责把图取出来（它才握有 graph.lbug）
+            #   Louvain（纯 Python）几千节点要跑到秒级，留在 core 会卡住保存请求
+            snap = graphdb.graph_snapshot(ROOT)
+            return ok(
+                _RECO_WORKER.request(
+                    "communities",
+                    {"nodes": snap["nodes"], "edges": snap["edges"]},
+                )
+            )
         except Exception as exc:  # noqa: BLE001
             return bad(f"聚类失败：{exc}", 500)
 

@@ -896,50 +896,29 @@ def flows_of(
     return {"items": items, "total": len(items)}
 
 
-def _louvain(adj: dict[int, set[int]], max_iter: int = 20) -> dict[int, int]:
-    """Louvain 的**移动阶段**：返回 `{节点: 社区 id}`。
+def graph_snapshot(data_dir: str) -> dict:
+    """把整张图取出来（节点 + 无向边），**给纯计算进程用**。
 
-    ⚠ 单独抽出来是为了能脱离图库单测（推理只依赖邻接表）。
-    ★ 节点按 vid 排序遍历 ⇒ 同一份图每次结果一致，分组不会乱跳。
-
-    ⚠⚠ 计算增益前必须**先把节点从原社区摘出去**（`total[ci] -= deg`），
-       否则「自己」的度数会算进目标社区的 Σtot，导致三角形被拆散
-       （实测：两个三角形 + 一条弱连接，错误版本分成 4 组）。
+    ★ 为什么要单独一个函数：
+      Louvain 已搬到 `recommend` worker（见 `graph_algo.py`）——
+      它不碰数据库，图必须由这里取好再经 IPC 传过去。
+    ★ 返回的边只保留 `a != b`（自环对聚类没意义，还白白多传数据）。
     """
-    nodes = sorted(adj)
-    deg = {n: len(adj[n]) for n in nodes}
-    m2 = sum(deg.values()) or 1  # 2m
-    comm = {n: n for n in nodes}
-    total = {n: deg[n] for n in nodes}
-
-    for _ in range(max_iter):
-        moved = False
-        for n in nodes:
-            ci = comm[n]
-            degn = deg[n]
-            if not adj[n]:
-                continue
-            total[ci] = total.get(ci, 0) - degn  # ★ 先摘出来
-
-            cnt: dict[int, int] = {}
-            for m in adj[n]:
-                cnt[comm[m]] = cnt.get(comm[m], 0) + 1
-
-            best, best_gain = ci, 0.0
-            for c, k in cnt.items():
-                gain = k - total.get(c, 0) * degn / m2
-                if gain > best_gain:
-                    best, best_gain = c, gain
-
-            if best != ci:
-                comm[n] = best
-                total[best] = total.get(best, 0) + degn
-                moved = True
-            else:
-                total[ci] = total.get(ci, 0) + degn  # 放回去
-        if not moved:
-            break
-    return comm
+    conn = _open(data_dir)
+    nodes = [
+        {"vid": int(v), "rel_path": str(f or ""), "name": str(n or "")}
+        for v, f, n in conn.execute(
+            "MATCH (c:Code) RETURN c.vid, c.rel_path, c.name"
+        ).get_all()
+    ]
+    edges: list[list[int]] = []
+    for a, b in conn.execute(
+        "MATCH (a:Code)-[r:Rel]->(b:Code) RETURN a.vid, b.vid"
+    ).get_all():
+        ai_, bi_ = int(a), int(b)
+        if ai_ != bi_:
+            edges.append([ai_, bi_])
+    return {"nodes": nodes, "edges": edges}
 
 
 def communities_of(
@@ -949,74 +928,24 @@ def communities_of(
     max_nodes: int = 300,
     max_iter: int = 20,
 ) -> dict:
-    """把节点聚成「一伙的」（Louvain 的移动阶段，纯 Python、无第三方依赖）。
+    """社区聚类（**保留这个入口只为本机/测试方便**）。
 
-    ★ 借鉴 GitNexus 的 `Community`（它用 Leiden 算 label / keywords / cohesion），
-      但**不落库**：每次现算，结果只用于「建议先读哪几块」。
-    ★ 不引入 igraph / leidenalg —— 绿色版不该为一个聚类多背几十 MB。
-    ★ 只用 `vid` 排序遍历，保证同一份图每次算出同样的分组（不抖）。
-
-    返回 `{"items": [{id, label, keywords, size, cohesion, nodes}], "total"}`；
-    `cohesion` = 社区内部的**无向密度**（内部边数 / 可能边数），0~1。
+    ⚠ 生产路径走 `recommend` worker：core 取 `graph_snapshot()` 传给 worker，
+      避免把 Louvain 的秒级计算留在主进程里。
+      这里直接调同一份算法，保证两边结果一致（⛔ 不维护第二份实现）。
     """
-    from collections import Counter
+    import graph_algo
 
-    conn = _open(data_dir)
-    rows = conn.execute("MATCH (a:Code)-[r:Rel]->(b:Code) RETURN a.vid, b.vid").get_all()
+    snap = graph_snapshot(data_dir)
+    return graph_algo.communities(
+        snap["nodes"],
+        snap["edges"],
+        min_size=min_size,
+        max_items=max_items,
+        max_nodes=max_nodes,
+        max_iter=max_iter,
+    )
 
-    adj: dict[int, set[int]] = {}
-    for a, b in rows:
-        a, b = int(a), int(b)
-        if a == b:
-            continue
-        adj.setdefault(a, set()).add(b)
-        adj.setdefault(b, set()).add(a)
-    if not adj:
-        return {"items": [], "total": 0}
-
-    meta = {
-        int(v): (str(f or ""), str(nm or ""))
-        for v, f, nm in conn.execute(
-            "MATCH (c:Code) RETURN c.vid, c.rel_path, c.name"
-        ).get_all()
-    }
-
-    nodes = sorted(adj)
-    deg = {n: len(adj[n]) for n in nodes}
-    comm = _louvain(adj, max_iter)
-
-    groups: dict[int, list[int]] = {}
-    for n in nodes:
-        groups.setdefault(comm[n], []).append(n)
-
-    def key_of(f: str) -> str:
-        parts = str(f).replace("\\", "/").split("/")
-        return parts[0] if len(parts) > 1 else parts[0].rsplit(".", 1)[0]
-
-    items: list[dict] = []
-    for members in groups.values():
-        n = len(members)
-        if n < min_size:
-            continue
-        ms = set(members)
-        inner = sum(len(adj[v] & ms) for v in members) // 2
-        possible = n * (n - 1) / 2 or 1
-        words = Counter(key_of(meta.get(v, ("", ""))[0]) for v in members)
-        top = [w for w, _ in words.most_common(3) if w]
-        label = top[0] if top else meta.get(max(members, key=lambda v: deg[v]), ("", ""))[1]
-        items.append(
-            {
-                "id": f"comm:{min(members)}",
-                "label": label or "未命名",
-                "keywords": top,
-                "size": n,
-                "cohesion": round(inner / possible, 4),
-                "nodes": members[:max_nodes],
-            }
-        )
-
-    items.sort(key=lambda x: -x["size"])
-    return {"items": items[:max_items], "total": len(items)}
 
 
 def edges_of(data_dir: str, vid: int) -> dict:

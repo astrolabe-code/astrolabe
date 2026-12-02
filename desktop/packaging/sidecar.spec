@@ -80,6 +80,8 @@ HIDDEN = [
     "worker_host",
     "ai_worker",
     "parser_worker",
+    "recommend_worker",
+    "graph_algo",
     "indexer",
     "autotitle",
     "parser_bridge",

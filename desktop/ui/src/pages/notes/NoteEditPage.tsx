@@ -260,8 +260,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   const ghostTimer = useRef(0)
   /** 上次请求用的「光标向上文字」—— 同一段不重复问（光标来回动不烧 token） */
   const lastAskedRef = useRef('')
-  /** 当前有请求在跑：不叠加 */
-  const ghostBusyRef = useRef(false)
+  /** ★ 上一个补全请求的取消器（新请求来了就 abort 掉） */
+  const ghostAbortRef = useRef<AbortController | null>(null)
   /** 当前笔记类型 —— 补全的「心理状态」要跟着标签走 */
   const kindRef = useRef(kind)
   kindRef.current = kind
@@ -276,39 +276,58 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     //   上一段说过什么，决定了下一句该往哪写；只看当前段会重复已写过的内容。
     const before = ctx.context.trim()
     if (before.length < 2) return
+    // ★ 记下发起那一刻的全文：回来时如果变了 ⇒ 结果是过期的，丢弃
+    const askedDoc = ctx.doc
     // ★「同一段文字 + 同一类型」才不重复问：
     //   切换标签后心理状态变了，应该重新要一次（⛔ 不能只比文字）
     const askKey = `${kindRef.current}|${before}`
-    if (askKey === lastAskedRef.current || ghostBusyRef.current) return
+    // ⚠ 同一段文字不重复问；不再用「有请求在跑」挡着 ——
+    //   旧请求会被 abort，新请求应该立刻发（否则补全永远慢半拍）
+    if (askKey === lastAskedRef.current) return
     lastAskedRef.current = askKey
-    ghostBusyRef.current = true
     api.clearGhost()
+    // ★★ 取消上一次还没回来的请求（VS Code 同款：新请求优先，旧的作废）
+    //   ⛔ 等旧请求跑完才发新的，会表现为「补全永远慢半拍」
+    ghostAbortRef.current?.abort()
+    const ac = new AbortController()
+    ghostAbortRef.current = ac
     try {
-      const r = await personalApi.aiComplete(projectRef, {
-        vid: nodeId,
-        before,
-        kind: kindRef.current,
-      })
+      const r = await personalApi.aiComplete(
+        projectRef,
+        {
+          vid: nodeId,
+          before,
+          kind: kindRef.current,
+        },
+        ac.signal,
+      )
+      // ★★ 过期结果丢弃：这期间用户又打了字 / 光标挪走了 ⇒ 不显示
+      //   （VS Code 也是这么做的；否则会出现「补全内容和光标位置对不上」）
+      const now = api.getContext()
+      if (!now.atEnd || now.doc !== askedDoc) return
       if (r.text) api.setGhost(r.text)
-    } catch {
+    } catch (e) {
       // ⚠ 静默：补全失败不能打断用户写字
+      //   主动取消（abort）不是错误，直接忽略
+      if ((e as Error)?.name === 'AbortError') return
     } finally {
-      ghostBusyRef.current = false
+      // 取消器留给下一次 abort 用；这里不用清
     }
   }
 
   const scheduleGhost = () => {
-    // ★★ 嵌入右栏时**不自动补全**（所有者 2026-12-02：「自动补全在干扰保存和输入文字」）
-    //   原因：sidecar 单线程处理请求，一次补全（LLM 几秒）会把保存请求堵在后面，
-    //   表现就是「保存卡住」；而且窄栏里浅色 ghost 很干扰阅读。
-    //   ⛔ 独立写作页仍保留（那里空间大、保存由用户主动点）。
-    if (isEmbedded) return
     window.clearTimeout(ghostTimer.current)
     ghostTimer.current = window.setTimeout(() => void runGhost(), 800)
   }
 
-  // 卸载时清掉未触发的定时器（换笔记/关页不留尾巴）
-  useEffect(() => () => window.clearTimeout(ghostTimer.current), [])
+  // 卸载时清掉未触发的定时器 + 取消在飞的请求（换笔记/关页不留尾巴）
+  useEffect(
+    () => () => {
+      window.clearTimeout(ghostTimer.current)
+      ghostAbortRef.current?.abort()
+    },
+    [],
+  )
 
   const scheduleCount = (md: string) => {
     if (countTimer.current) window.clearTimeout(countTimer.current)
@@ -831,6 +850,10 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             apiRef={editorApi}
             onRejectUpload={() => setHint('暂不支持上传图片（站内不存放图片文件）。')}
             onChange={(md: string) => {
+              // ★★ 和 VS Code 一样：**一按键就把旧补全清掉**。
+              //   ⛔ 否则那段浅色字会一直挂在光标处，直到 800ms 后新结果回来
+              //   —— 这正是「补全干扰输入」的直接原因。
+              editorApi.current?.clearGhost()
               scheduleCount(md)
               scheduleGhost()
               // ★ 嵌入右栏时没有保存按钮 ⇒ 边写边存
@@ -839,7 +862,11 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
                 scheduleAutoSave()
               }
             }}
-            onCaretMove={scheduleGhost}
+            onCaretMove={() => {
+              // ★ 光标挪了 ⇒ 旧补全的位置就不对了，先清再说
+              editorApi.current?.clearGhost()
+              scheduleGhost()
+            }}
           />
           </>
         )}

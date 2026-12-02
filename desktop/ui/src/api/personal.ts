@@ -291,10 +291,19 @@ export const personalApi = {
   },
 
   /** ★★ 行内补全：给「正在写的半句」续写十几到三十字（非流式） */
-  aiComplete: (ref: string, body: { vid: number; before: string; doc?: string; kind?: string }) =>
+  /**
+   * ★ 行内补全。`signal` 用来**取消上一次还没回来的请求** ——
+   *   用户继续打字时旧补全已经没意义，⛔ 不该占着通道也不该显示。
+   */
+  aiComplete: (
+    ref: string,
+    body: { vid: number; before: string; doc?: string; kind?: string },
+    signal?: AbortSignal,
+  ) =>
     post<{ text: string }>(
       `/api/projects/${encodeURIComponent(ref)}/ai/complete/`,
       body,
+      signal,
     ),
 
   /** ★★ 根据正文起标题（AI 不可用时前端沿用「正文前几字」） */

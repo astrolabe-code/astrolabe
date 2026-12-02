@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Anchor, BookOpenText, ListTree, Lock, LockOpen, Pencil, Sparkles, Trash2, X } from 'lucide-react'
 import type { NoteKind } from '../../api/types'
@@ -97,6 +97,11 @@ export interface NoteEditEmbeddedProps {
   toolsSlotId?: string
   /** ★ 2026-11-11 合一：容器打开时指定初始视图（read=阅读视图 / edit=编辑） */
   initialMode?: 'edit' | 'read'
+  /**
+   * ★★ 容器关闭 tab 前调用：把正文落盘（⛔ 不弹确认框、⛔ 不改标题）。
+   *   和仿写的「关 tab 前 flushSave」是同一件事。
+   */
+  registerClose?: (fn: () => Promise<void>) => void
 }
 
 export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
@@ -462,6 +467,75 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     }
   }
 
+  /**
+   * ★★ 自动保存（嵌入右栏时使用，对应「没有保存按钮」）。
+   *
+   * ## 为什么用 savedRef 而不是 state
+   * `MilkdownEditor` 的 `initial={body}` 一旦变化就会**重建编辑器**（光标丢失）。
+   * 所以这里只记「已落盘的内容」，⛔ 绝不 setBody。
+   */
+  const savedRef = useRef('')
+  useEffect(() => {
+    // 首次加载 / 切换笔记时同步基线
+    savedRef.current = body
+  }, [body])
+
+  const autoTimer = useRef<number | undefined>(undefined)
+
+  const doAutoSave = useCallback(
+    async (md: string) => {
+      if (!editing || !noteQ.data?.note) return
+      if (md === savedRef.current) return // 没改就不写
+      try {
+        await update.mutateAsync({
+          kind,
+          // ★ 标题用上方输入框的值；空串交给后端 auto_title 兜底
+          title: title.trim(),
+          body: md,
+          is_public: isPublic,
+          origin: String(noteQ.data.note.origin || 'human') as
+            | 'human'
+            | 'ai-draft'
+            | 'ai-edited',
+        })
+        savedRef.current = md
+        setErr('')
+      } catch (e) {
+        setErr(errorMessage(e))
+        // ⚠ 抛出去 —— 关闭 tab 时容器要知道「没存成」，别静默关掉
+        throw e
+      }
+    },
+    [editing, kind, title, isPublic, update, noteQ.data],
+  )
+
+  /** 编辑器内容变化 ⇒ 800ms 后写盘（和仿写同一套节奏） */
+  const scheduleAutoSave = useCallback(
+    (md: string) => {
+      if (!isEmbedded) return
+      window.clearTimeout(autoTimer.current)
+      autoTimer.current = window.setTimeout(() => {
+        void doAutoSave(md).catch(() => undefined)
+      }, 800)
+    },
+    [isEmbedded, doAutoSave],
+  )
+
+  /** ★ 关闭 tab 前落盘（把还没触发的防抖立刻执行） */
+  const flushOnClose = async () => {
+    if (!isEmbedded || !editing || !noteQ.data?.note) return
+    window.clearTimeout(autoTimer.current)
+    await doAutoSave(editorApi.current?.getMarkdown() ?? body)
+  }
+
+  // ★ 把 flush 交给容器（右栏 tab 关闭时调）
+  const flushRef = useRef(flushOnClose)
+  flushRef.current = flushOnClose
+  const registerClose = embedded?.registerClose
+  useEffect(() => {
+    registerClose?.(() => flushRef.current())
+  }, [registerClose])
+
   const remove = async () => {
     if (!note) return
     const ok = window.confirm(
@@ -637,6 +711,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         />
         {/* 信息行：与阅读页 note-meta 同款（类型徽标 + 私有 + 作者/时间） */}
         <div className="note-meta">
+          {!isEmbedded && (
           <span
             style={{
               fontSize: 10.5,
@@ -655,6 +730,42 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             <KindIcon size={11} />
             {KIND_META[kind].label}
           </span>
+          )}
+          {/* ★ 嵌入右栏时底栏被隐藏 ⇒ 类型改在这里切换（点一下轮换） */}
+          {isEmbedded && (
+            <button
+              type="button"
+              title="点击切换类型"
+              onClick={() => {
+                const i = NOTE_KINDS.indexOf(kind)
+                setKind(NOTE_KINDS[(i + 1) % NOTE_KINDS.length])
+                scheduleGhost()
+              }}
+              style={{
+                fontSize: 10.5,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 3,
+                whiteSpace: 'nowrap',
+                padding: '1px 7px',
+                borderRadius: 999,
+                lineHeight: '16px',
+                fontFamily: 'var(--font-ui)',
+                color: 'var(--text-faint)',
+                border: '1px dashed var(--card-border)',
+                background: 'transparent',
+                cursor: 'pointer',
+              }}
+            >
+              切换类型
+            </button>
+          )}
+          {/* ★ 嵌入时底栏不渲染 ⇒ 错误提示放这里，⛔ 不能静默 */}
+          {isEmbedded && err && (
+            <span style={{ fontSize: 11, color: 'var(--err)', lineHeight: 1.5 }}>
+              {err}
+            </span>
+          )}
           {!isPublic && (
             <span
               className="tag"
@@ -693,6 +804,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             onChange={(md: string) => {
               scheduleCount(md)
               scheduleGhost()
+              // ★ 嵌入右栏时没有保存按钮 ⇒ 边写边存
+              scheduleAutoSave(md)
             }}
             onCaretMove={scheduleGhost}
           />
@@ -703,80 +816,83 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         {/* ④⑤ 底部常驻操作栏 —— ★★ 元信息（类型 / 公开）从正文上方**沉到这里** ⚠
             · · CSDN 也是这么放的：上面写字，下面设置，底栏常驻 ⚠
             · · `position: sticky` ⇒ 正文再长也不用滚到底找按钮 ✅ */}
-        <div className="note-edit-bar">
-          {/* 类型：默认灵光一闪，⛔ 不点也不影响（`D117` 零决策）⚠ */}
-          {NOTE_KINDS.map((k) => {
-            const m = KIND_META[k]
-            const active = kind === k
-            return (
-              <button
-                key={k}
-                type="button"
-                title={kindMeta(k).hint}
-                onClick={() => {
-                  setKind(k)
-                  // ★ 心理状态变了 ⇒ 让补全重新问一次
-                  scheduleGhost()
-                }}
-                style={{
-                  padding: '1px 8px',
-                  borderRadius: 999,
-                  fontSize: 11,
-                  lineHeight: '17px',
-                  fontFamily: 'var(--font-ui)',
-                  whiteSpace: 'nowrap',
-                  cursor: 'pointer',
-                  border: `1px solid ${active ? m.color : 'var(--card-border)'}`,
-                  background: active ? `${m.color}1f` : 'transparent',
-                  color: active ? m.color : 'var(--text-faint)',
-                }}
-              >
-                {m.label}
-              </button>
-            )
-          })}
+        {/* ★★ 底栏只在**独立页面**出现（嵌入右栏时用自动保存，不需要保存/取消按钮） */}
+        {!isEmbedded && (<>
+          <div className="note-edit-bar">
+            {/* 类型：默认灵光一闪，⛔ 不点也不影响（`D117` 零决策）⚠ */}
+            {NOTE_KINDS.map((k) => {
+              const m = KIND_META[k]
+              const active = kind === k
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  title={kindMeta(k).hint}
+                  onClick={() => {
+                    setKind(k)
+                    // ★ 心理状态变了 ⇒ 让补全重新问一次
+                    scheduleGhost()
+                  }}
+                  style={{
+                    padding: '1px 8px',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    lineHeight: '17px',
+                    fontFamily: 'var(--font-ui)',
+                    whiteSpace: 'nowrap',
+                    cursor: 'pointer',
+                    border: `1px solid ${active ? m.color : 'var(--card-border)'}`,
+                    background: active ? `${m.color}1f` : 'transparent',
+                    color: active ? m.color : 'var(--text-faint)',
+                  }}
+                >
+                  {m.label}
+                </button>
+              )
+            })}
 
-          {/* ★ 公开 / 私有：个人版只有你一个人 ⇒ 没有"别人能不能看"这回事，整块不渲染 ⚠ */}
+            {/* ★ 公开 / 私有：个人版只有你一个人 ⇒ 没有"别人能不能看"这回事，整块不渲染 ⚠ */}
           
 
-          {/* ★ 字数：固定宽度 + tabular-nums ⇒ 数字变化时**不推动布局** ⚠ */}
-          <span
-            className="faint"
-            style={{
-              fontSize: 11.5,
-              marginLeft: 'auto',
-              width: 62,
-              textAlign: 'right',
-              fontVariantNumeric: 'tabular-nums',
-            }}
-          >
-            共 {chars} 字
-          </span>
-
-          {err && (
-            <span style={{ color: 'var(--err)', fontSize: 11.5, lineHeight: 1.4 }}>{err}</span>
-          )}
-
-          {editing && note && (
-            <button
-              type="button"
-              className="link-btn"
-              disabled={busy}
-              onClick={remove}
-              title="删除这篇笔记（可从回收站恢复）"
-              style={{ color: 'var(--text-faint)' }}
+            {/* ★ 字数：固定宽度 + tabular-nums ⇒ 数字变化时**不推动布局** ⚠ */}
+            <span
+              className="faint"
+              style={{
+                fontSize: 11.5,
+                marginLeft: 'auto',
+                width: 62,
+                textAlign: 'right',
+                fontVariantNumeric: 'tabular-nums',
+              }}
             >
-              <Trash2 size={12} /> 删除
-            </button>
-          )}
+              共 {chars} 字
+            </span>
 
-          <Button onClick={back} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} onClick={requestSave}>
-            {editing ? '保存' : '写下'}
-          </Button>
-        </div>
+            {err && (
+              <span style={{ color: 'var(--err)', fontSize: 11.5, lineHeight: 1.4 }}>{err}</span>
+            )}
+
+            {editing && note && (
+              <button
+                type="button"
+                className="link-btn"
+                disabled={busy}
+                onClick={remove}
+                title="删除这篇笔记（可从回收站恢复）"
+                style={{ color: 'var(--text-faint)' }}
+              >
+                <Trash2 size={12} /> 删除
+              </button>
+            )}
+
+            <Button onClick={back} disabled={busy}>
+              取消
+            </Button>
+            <Button variant="primary" loading={busy} onClick={requestSave}>
+              {editing ? '保存' : '写下'}
+            </Button>
+          </div>
+        </>)}
         </>)}
         {mode === 'read' && (
           <>

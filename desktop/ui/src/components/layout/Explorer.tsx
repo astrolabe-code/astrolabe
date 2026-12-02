@@ -126,6 +126,8 @@ export default function Explorer({
     x: number
     y: number
     kind: NoteKind
+    /** ★ 右键点的是某一篇具体笔记（有它就显示「自动取名 / 删除」） */
+    note?: { ref: string; title: string }
   } | null>(null)
 
   const byKind = useMemo(() => {
@@ -235,6 +237,16 @@ export default function Explorer({
                         }}
                         title={n.title}
                         onClick={() => onOpenNote?.(n)}
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setNoteMenu({
+                            x: e.clientX,
+                            y: e.clientY,
+                            kind: n.kind,
+                            note: { ref: n.ref, title: n.title || '' },
+                          })
+                        }}
                         onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = 'var(--hover, #f8fafc)' }}
                         onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = 'transparent' }}
                       >
@@ -495,10 +507,20 @@ export default function Explorer({
                 //   再打开编辑页写内容。⛔ 不再「先跳页、保存时才建」。
                 void (async () => {
                   try {
+                    // ★ 新建时标题 = 「类型 + 序号」（小结1 / 小结2…），
+                    //   ⛔ 不再弹窗让用户确认名字；AI 起名挪到右键菜单。
+                    //   序号取「同类型现有标题里的最大数字 + 1」，
+                    //   ⛔ 不用 count+1（删过中间几篇会撞名）。
+                    const re = new RegExp(`^${label}(\\d+)$`)
+                    const maxNo = (notesQ.data ?? []).reduce((mx, it) => {
+                      const hit = String(it.title || '').match(re)
+                      return hit ? Math.max(mx, Number(hit[1])) : mx
+                    }, 0)
+                    const autoName = `${label}${maxNo + 1}`
                     const r = await personalApi.createNote(projectRef, {
                       node_id: vid,
                       kind: k,
-                      title: label,
+                      title: autoName,
                       body: '',
                     } as never)
                     const ref = String(
@@ -508,7 +530,7 @@ export default function Explorer({
                     // ★ 在右栏 tab 里打开（和仿写一致，⛔ 不跳独立页面）
                     const open = ribbonActions().openNote
                     if (open) {
-                      open({ ref, nodeId: vid, title: label })
+                      open({ ref, nodeId: vid, title: autoName })
                     } else {
                       nav(
                         `/p/${encodeURIComponent(projectRef)}/notes/${encodeURIComponent(ref)}/edit` +
@@ -528,8 +550,73 @@ export default function Explorer({
                 e.currentTarget.style.background = 'transparent'
               }}
             >
-              新建{KIND_META[noteMenu.kind]?.label || noteMenu.kind}
+              {noteMenu.note ? '自动取名' : `新建${KIND_META[noteMenu.kind]?.label || noteMenu.kind}`}
             </div>
+            {noteMenu.note && (
+              <div
+                onClick={() => {
+                  const t = noteMenu.note!
+                  setNoteMenu(null)
+                  void (async () => {
+                    try {
+                      // ★ 列表接口不带正文 ⇒ 先读一次，再让 AI 起名
+                      const d = await personalApi.note(t.ref)
+                      const body = String((d as { body?: string })?.body || '')
+                      if (!body.trim()) {
+                        setImitErr('正文为空，没法起名')
+                        return
+                      }
+                      const r = await personalApi.aiTitle(projectRef, {
+                        body,
+                        kind: noteMenu.kind,
+                      })
+                      const title = String(r?.title || '').trim()
+                      if (!title) return
+                      await personalApi.updateNote(t.ref, { title })
+                      await refreshImits() // 复用「刷新列表」（内部也会刷 notes）
+                      notesQ.refetch()
+                    } catch (e) {
+                      setImitErr(String((e as Error)?.message || e))
+                    }
+                  })()
+                }}
+                style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = '#eff6ff'
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'transparent'
+                }}
+              >
+                自动取名
+              </div>
+            )}
+            {noteMenu.note && (
+              <div
+                onClick={() => {
+                  const t = noteMenu.note!
+                  setNoteMenu(null)
+                  if (!window.confirm(`删除「${t.title || '（无标题）'}」？可从回收站恢复。`)) return
+                  void (async () => {
+                    try {
+                      await personalApi.deleteNote(t.ref)
+                      notesQ.refetch()
+                    } catch (e) {
+                      setImitErr(String((e as Error)?.message || e))
+                    }
+                  })()
+                }}
+                style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap', color: '#dc2626' }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = '#fef2f2'
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'transparent'
+                }}
+              >
+                删除
+              </div>
+            )}
           </div>
         )}
     </div>

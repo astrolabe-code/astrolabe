@@ -13,6 +13,7 @@ import Modal from '../../components/ui/Modal'
 import AnchorPicker from './AnchorPicker'
 import AskPanel from './AskPanel'
 import MilkdownEditor, { type MilkdownEditorApi } from './MilkdownEditor'
+import { useAutoSave } from '../../lib/useAutoSave'
 import MilkdownLazy from './MilkdownLazy'
 import { closeTab, replaceTab, setTabTitle } from '../../lib/tabBus'
 import { ribbonActions } from '../../lib/ribbonBus'
@@ -480,8 +481,6 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     savedRef.current = body
   }, [body])
 
-  const autoTimer = useRef<number | undefined>(undefined)
-
   const doAutoSave = useCallback(
     async (md: string) => {
       if (!editing || !noteQ.data?.note) return
@@ -509,22 +508,18 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     [editing, kind, title, isPublic, update, noteQ.data],
   )
 
-  /** 编辑器内容变化 ⇒ 800ms 后写盘（和仿写同一套节奏） */
-  const scheduleAutoSave = useCallback(
-    (md: string) => {
-      if (!isEmbedded) return
-      window.clearTimeout(autoTimer.current)
-      autoTimer.current = window.setTimeout(() => {
-        void doAutoSave(md).catch(() => undefined)
-      }, 800)
-    },
-    [isEmbedded, doAutoSave],
-  )
+  /**
+   * ★★ 保存调度交给 useAutoSave（和仿写**同一份实现**）。
+   *   `save()` 从编辑器读最新正文 —— ⛔ 不读 state（Milkdown 不回写）。
+   */
+  const { schedule: scheduleAutoSave } = useAutoSave(async () => {
+    if (!isEmbedded || !editing || !noteQ.data?.note) return
+    await doAutoSave(editorApi.current?.getMarkdown() ?? body)
+  })
 
-  /** ★ 关闭 tab 前落盘（把还没触发的防抖立刻执行） */
+  /** ★ 关闭 tab 前落盘（立刻写，不等防抖） */
   const flushOnClose = async () => {
     if (!isEmbedded || !editing || !noteQ.data?.note) return
-    window.clearTimeout(autoTimer.current)
     await doAutoSave(editorApi.current?.getMarkdown() ?? body)
   }
 
@@ -805,7 +800,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
               scheduleCount(md)
               scheduleGhost()
               // ★ 嵌入右栏时没有保存按钮 ⇒ 边写边存
-              scheduleAutoSave(md)
+              if (isEmbedded) scheduleAutoSave()
             }}
             onCaretMove={scheduleGhost}
           />

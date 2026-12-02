@@ -16,6 +16,7 @@ import type { GraphNode } from '../../lib/mergeGraph'
 import { errorMessage } from '../../api/errors'
 import { langFromPath } from '../../api/code'
 import { personalApi } from '../../api/personal'
+import { useAutoSave } from '../../lib/useAutoSave'
 import CuratePanel from './CuratePanel'
 import { useFullGraph } from '../../query/graph'
 import { useProject } from '../../query/projects'
@@ -487,39 +488,27 @@ export default function ProjectGraphPage() {
    * ★★ 立即保存（Ctrl+S / 切 tab 前调）。
    *   ⛔ 静默失败是最糟的：用户以为存了，其实没存 —— 必须把错误显示出来。
    */
-  const flushSave = useCallback(
-    async (id: string) => {
-      const cur = imitsRef.current.find((x) => x.id === id)
-      if (!cur) return
-      if (cur.text === cur.initial) return   // 没改就不写
-      const text = cur.text
-      try {
-        await personalApi.saveImitation(projectRef, cur.no, text)
-        setImits((prev) =>
-          prev.map((x) => (x.id === id ? { ...x, initial: text } : x)),
-        )
-        setSaveErr('')
-      } catch (e) {
-        setSaveErr(`保存失败：${String((e as Error)?.message || e)}`)
-      }
-    },
-    [projectRef],
-  )
-
   /**
-   * ★ 防抖保存：停止输入 800ms 后写盘。
-   *   ⛔ 不要每按一键就 POST（一次保存 = 一次磁盘写 + 一次 SQLite 更新）。
+   * ★★ 仿写的保存动作（调度交给 useAutoSave，和笔记共用同一套）。
+   *   只写「当前激活那个」—— 右栏同时只挂一个编辑器。
    */
-  const saveTimer = useRef<number | undefined>(undefined)
-  const saveImit = useCallback(
-    (id: string) => {
-      window.clearTimeout(saveTimer.current)
-      saveTimer.current = window.setTimeout(() => {
-        void flushSave(id)
-      }, 800)
-    },
-    [flushSave],
-  )
+  const doSaveImit = useCallback(async () => {
+    const cur = imitsRef.current.find((x) => x.id === activeTab)
+    if (!cur) return
+    if (cur.text === cur.initial) return // 没改就不写
+    const text = cur.text
+    try {
+      await personalApi.saveImitation(projectRef, cur.no, text)
+      setImits((prev) =>
+        prev.map((x) => (x.id === cur.id ? { ...x, initial: text } : x)),
+      )
+      setSaveErr('')
+    } catch (e) {
+      setSaveErr(`保存失败：${String((e as Error)?.message || e)}`)
+    }
+  }, [projectRef, activeTab])
+
+  const { schedule: scheduleImitSave, flush: flushImitSave } = useAutoSave(doSaveImit)
 
   // ★ Ctrl+S 立即保存（习惯性按 Ctrl+S 的人不该被晾着）
   useEffect(() => {
@@ -527,23 +516,21 @@ export default function ProjectGraphPage() {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return
       if (activeTab === 'source') return
       e.preventDefault()
-      window.clearTimeout(saveTimer.current)
-      void flushSave(activeTab)
+      void flushImitSave().catch(() => undefined)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeTab, flushSave])
+  }, [activeTab, flushImitSave])
 
   // ★ 切 tab 前把没写的存掉（否则切走再切回来才能看到内容，容易丢）
   const lastTabRef = useRef<string>(activeTab)
   useEffect(() => {
     const prev = lastTabRef.current
     if (prev !== activeTab && prev !== 'source') {
-      window.clearTimeout(saveTimer.current)
-      void flushSave(prev)
+      void flushImitSave().catch(() => undefined)
     }
     lastTabRef.current = activeTab
-  }, [activeTab, flushSave])
+  }, [activeTab, flushImitSave])
 
   /** 当前激活的仿写（null = 源码 tab） */
   const activeImit = activeTab === 'source' ? null : imits.find((x) => x.id === activeTab) || null
@@ -1098,7 +1085,7 @@ export default function ProjectGraphPage() {
                   setImits((prev) =>
                     prev.map((x) => (x.id === activeTab ? { ...x, text } : x)),
                   )
-                  saveImit(activeTab)
+                  scheduleImitSave()
                 }}
                 tabs={tabs}
                 activeTab={activeTab}
@@ -1127,9 +1114,10 @@ export default function ProjectGraphPage() {
                     close()
                     return
                   }
-                  // ★ 关掉前先把没写的存掉
-                  window.clearTimeout(saveTimer.current)
-                  void flushSave(id)
+                  // ★ 和笔记一致：先关、保存丢后台（⛔ 不 await，不然点 × 会卡）
+                  if (id === activeTab) {
+                    void flushImitSave().catch(() => undefined)
+                  }
                   setImits((prev) => prev.filter((x) => x.id !== id))
                   setActiveTab((cur) => (cur === id ? 'source' : cur))
                 }}

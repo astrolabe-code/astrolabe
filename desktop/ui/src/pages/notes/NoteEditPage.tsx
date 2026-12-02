@@ -268,17 +268,14 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
 
   const runGhost = async () => {
     const api = editorApi.current
-    // ⚠ 临时诊断：把「为什么没补全」显示在提示行，排查完会删
-    if (!api) return setHint('补全·编辑器未就绪')
-    if (!projectRef) return setHint('补全·缺少项目')
-    if (!nodeId) return setHint('补全·缺少节点（nodeId=0）')
+    // ⚠ 条件不满足一律**静默**返回：补全不该往界面写字（会打断用户看正文）
+    if (!api || !projectRef || !nodeId) return
     const ctx = api.getContext()
-    if (!ctx.ready) return setHint('补全·插件未挂载（ghostView 为空）')
-    if (!ctx.atEnd) return setHint('补全·光标不在段末')
+    if (!ctx.ready || !ctx.atEnd) return
     // ★★ 以「光标向上的文字」为基础（不只是当前段落）——
     //   上一段说过什么，决定了下一句该往哪写；只看当前段会重复已写过的内容。
     const before = ctx.context.trim()
-    if (before.length < 2) return setHint('补全·上文太短')
+    if (before.length < 2) return
     // ★「同一段文字 + 同一类型」才不重复问：
     //   切换标签后心理状态变了，应该重新要一次（⛔ 不能只比文字）
     const askKey = `${kindRef.current}|${before}`
@@ -292,20 +289,20 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         before,
         kind: kindRef.current,
       })
-      if (r.text) {
-        api.setGhost(r.text)
-        setHint('')
-      } else {
-        setHint('补全·模型返回空')
-      }
-    } catch (e) {
-      setHint('补全失败：' + (e instanceof Error ? e.message : String(e)))
+      if (r.text) api.setGhost(r.text)
+    } catch {
+      // ⚠ 静默：补全失败不能打断用户写字
     } finally {
       ghostBusyRef.current = false
     }
   }
 
   const scheduleGhost = () => {
+    // ★★ 嵌入右栏时**不自动补全**（所有者 2026-12-02：「自动补全在干扰保存和输入文字」）
+    //   原因：sidecar 单线程处理请求，一次补全（LLM 几秒）会把保存请求堵在后面，
+    //   表现就是「保存卡住」；而且窄栏里浅色 ghost 很干扰阅读。
+    //   ⛔ 独立写作页仍保留（那里空间大、保存由用户主动点）。
+    if (isEmbedded) return
     window.clearTimeout(ghostTimer.current)
     ghostTimer.current = window.setTimeout(() => void runGhost(), 800)
   }

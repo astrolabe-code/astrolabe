@@ -1329,9 +1329,14 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         p = _project(m.group(1))
         if not p:
             return bad("项目不存在", 404)
-        # ⚠ p 是 sqlite3.Row（store.find_project 的结果），列名是 `dir`；
-        #   `data` 是 projectstore 那份 dict 的键 —— 两者别混（踩过 IndexError）
-        data_dir = str(p["dir"])
+        # ★★ 数据目录必须取 projectstore 的 `data`（绝对路径）。
+        #   ⛔ 不能用 p["dir"]：那是 library.project_dir_name() 生成的**目录名**
+        #      （如「我的项目」），拼上 imitations/ 会落到进程工作目录，
+        #      磁盘上自然看不到 —— 踩过。
+        entry = projectstore.get(m.group(1))
+        if not entry:
+            return bad("项目不存在", 404)
+        data_dir = str(entry["data"])
         pid = int(p["id"])
         no = int(body.get("no") or 0)
 

@@ -36,7 +36,14 @@ interface Props {
   imitation: { id: string; name: string; initial: string; text: string; lang: string; nodeName: string } | null
   onImitationChange: (text: string) => void
   /** ★ 顶部 tab 栏（源码 + 各仿写文件） */
-  tabs: { id: string; name: string; closeable: boolean; dirty: boolean }[]
+  tabs: {
+    id: string
+    name: string
+    closeable: boolean
+    dirty: boolean
+    /** ★ 关闭时做什么由 tab 自己带（仿写落盘 / 笔记落盘 / 源码收起） */
+    onClose: () => void
+  }[]
   activeTab: string
   onSelectTab: (id: string) => void
   onCloseTab: (id: string) => void

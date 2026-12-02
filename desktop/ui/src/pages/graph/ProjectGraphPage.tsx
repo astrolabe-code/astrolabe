@@ -550,28 +550,69 @@ export default function ProjectGraphPage() {
     : '源码'
 
   /** tab 列表（源码不可关闭） */
+  /**
+   * ★★ tab 只有**一种**结构：名字 / 脏标记 / 关闭动作。
+   *   仿写、笔记、源码的差别只在 `onClose` 里做什么（flush 谁、删谁），
+   *   ⛔ 不再在 onCloseTab 里 if/else 分三种类型各写一遍。
+   */
+  const closeSourceTab = useCallback(() => {
+    setSourceOpen(false)
+    setActiveTab(imits[0]?.id || noteTabs[0]?.id || '')
+  }, [imits, noteTabs])
+
+  const closeImitTab = useCallback(
+    (id: string) => {
+      // ★ 先关、保存丢后台（⛔ 不 await，否则点 × 会卡）
+      if (id === activeTab) void flushImitSave().catch(() => undefined)
+      setImits((prev) => prev.filter((x) => x.id !== id))
+      setActiveTab((cur) => (cur === id ? 'source' : cur))
+    },
+    [activeTab, flushImitSave],
+  )
+
+  const closeNoteTab = useCallback(
+    (id: string) => {
+      // ★ 同上：先关，落盘丢后台
+      if (id === activeTab && noteFlushRef.current) {
+        void Promise.resolve(noteFlushRef.current()).catch(() => undefined)
+      }
+      setNoteTabs((prev) => prev.filter((x) => x.id !== id))
+      setActiveTab((cur) => (cur === id ? 'source' : cur))
+    },
+    [activeTab],
+  )
+
   const tabs = useMemo(
     () => [
-      // ★ 源码 tab 也可关（⛔ 只读不代表关不掉；关掉后右栏显示空状态）
       ...(sourceOpen
-        ? [{ id: 'source', name: sourceTabName, closeable: true, dirty: false }]
+        ? [
+            {
+              id: 'source',
+              name: sourceTabName,
+              closeable: true,
+              dirty: false,
+              onClose: closeSourceTab,
+            },
+          ]
         : []),
       ...imits.map((x) => ({
         id: x.id,
         name: x.name,
         closeable: true,
-        // ★ 有未保存修改 ⇒ tab 上显示「●」（和 VS Code 的脏标记一致）
+        // ★ 正文和已落盘内容不一致 ⇒ 脏
         dirty: x.text !== x.initial,
+        onClose: () => closeImitTab(x.id),
       })),
       ...noteTabs.map((x) => ({
         id: x.id,
         name: x.title,
         closeable: true,
-        // ★ 和仿写一样：有未保存修改就显示「●」
+        // ★ 笔记自己上报（它才知道编辑器里有没有变化）
         dirty: x.dirty,
+        onClose: () => closeNoteTab(x.id),
       })),
     ],
-    [imits, noteTabs, sourceOpen, sourceTabName],
+    [sourceOpen, sourceTabName, imits, noteTabs, closeSourceTab, closeImitTab, closeNoteTab],
   )
 
   // ★ 侧栏「节点」分组点一行 ⇒ 选中 + 聚焦（与画布点击等价）
@@ -1100,35 +1141,8 @@ export default function ProjectGraphPage() {
                 activeTab={activeTab}
                 onSelectTab={setActiveTab}
                 onCloseTab={(id) => {
-                  if (id === 'source') {
-                    setSourceOpen(false)
-                    // 关掉后切到其他还开着的 tab；一个都没有就留空
-                    const next = imits[0]?.id || noteTabs[0]?.id || ''
-                    setActiveTab(next)
-                    return
-                  }
-                  if (id.startsWith('note-')) {
-                    const close = () => {
-                      setNoteTabs((prev) => prev.filter((x) => x.id !== id))
-                      setActiveTab((cur) => (cur === id ? 'source' : cur))
-                    }
-                    // ★★ 和仿写完全一致：**先关、保存丢后台**（⛔ 不要 await）
-                    //   原来 await 会让点 × 卡一两秒，用户以为界面卡死了。
-                    //   非激活的 tab 没有挂载编辑器，⛔ 不要误存激活那个。
-                    if (id === activeTab && noteFlushRef.current) {
-                      void Promise.resolve(noteFlushRef.current()).catch(
-                        () => undefined,
-                      )
-                    }
-                    close()
-                    return
-                  }
-                  // ★ 和笔记一致：先关、保存丢后台（⛔ 不 await，不然点 × 会卡）
-                  if (id === activeTab) {
-                    void flushImitSave().catch(() => undefined)
-                  }
-                  setImits((prev) => prev.filter((x) => x.id !== id))
-                  setActiveTab((cur) => (cur === id ? 'source' : cur))
+                  // ★ 一份实现：找到那个 tab，让它自己关自己
+                  tabs.find((t) => t.id === id)?.onClose()
                 }}
                 saveError={saveErr}
                 activeNote={activeNote}

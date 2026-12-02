@@ -10,12 +10,30 @@ import os
 import re
 
 import ai_core.client as ai
-import source
-import notefile
-import board
-import graphdb
-import store
 from ai_core import context
+
+
+# ★ 数据模块一律从 context 取（由 core 注入 db_client 的代理）——
+#   ⛔ 不要直接 import store / graphdb：那会在 core 里重新打开数据库，
+#      把拆 db 进程的隔离又接回去。
+def _st():
+    return context.db("store")
+
+
+def _gdb():
+    return context.db("graphdb")
+
+
+def _bd():
+    return context.db("board")
+
+
+def _nf():
+    return context.db("notefile")
+
+
+def _src():
+    return context.db("source")
 from ai_core.log import _log
 
 _CYPHER_DENY = (
@@ -302,7 +320,7 @@ def _node_end(root: str, node: dict, lines: list[str], start: int) -> int:
     # ★ 只查**同文件**的兄弟节点（按 rel_path 过滤，⛔ 不拉全图）
     #   next_line_in_file 返回 0-based 结束行，找不到就 -1 ⇒ 读到文件末尾
     try:
-        nxt = graphdb.next_line_in_file(root, str(node.get("rel_path") or ""), start + 1)
+        nxt = _gdb().next_line_in_file(root, str(node.get("rel_path") or ""), start + 1)
     except Exception:  # noqa: BLE001 —— 推断不出来就读到文件末尾
         nxt = -1
     return min(nxt if nxt > start else len(lines), len(lines))
@@ -320,7 +338,7 @@ def node_snippet(root: str, node: dict, limit: int = 120, offset: int = 0) -> st
     if not rel or int(node.get("line") or 0) <= 0:
         return ""
     try:
-        text = str(source.read(root, rel).get("text") or "")
+        text = str(_src().read(root, rel).get("text") or "")
     except Exception:  # noqa: BLE001
         return "（源码读取失败：文件打不开或编码不支持）"
     if not text.strip():
@@ -355,7 +373,7 @@ def _make_tool_executor(project):
 
     def by_uid(uid: str) -> dict | None:
         try:
-            return graphdb.get_code(context.root(), int(uid))
+            return _gdb().get_code(context.root(), int(uid))
         except Exception:  # noqa: BLE001
             return None
 
@@ -369,7 +387,7 @@ def _make_tool_executor(project):
         if not name:
             return None, "需要 name 或 uid"
         try:
-            rows = graphdb.search_code(context.root(), name, 10) or []
+            rows = _gdb().search_code(context.root(), name, 10) or []
         except Exception:  # noqa: BLE001
             rows = []
         if not rows:
@@ -393,7 +411,7 @@ def _make_tool_executor(project):
 
     def note_body(rel_path: str, limit: int = 800) -> str:
         try:
-            _meta, txt = notefile.read_file(os.path.join(context.root(), str(rel_path or "")))
+            _meta, txt = _nf().read_file(os.path.join(context.root(), str(rel_path or "")))
             return " ".join(str(txt or "").split())[:limit]
         except Exception:  # noqa: BLE001
             return "（读不到正文）"
@@ -406,7 +424,7 @@ def _make_tool_executor(project):
             if why:
                 return why
             try:
-                rows = graphdb._open(context.root()).execute(query).get_all()
+                rows = _gdb().raw_query(context.root(), query)
             except Exception as exc:  # noqa: BLE001
                 return f"查询失败：{exc}"
             if not rows:
@@ -423,21 +441,15 @@ def _make_tool_executor(project):
                 return "缺少参数 q"
             limit = min(20, max(1, int(args.get("limit") or 5)))
             try:
-                hits = store.fts_search(context.conn(), q, limit * 2)
+                hits = _st().fts_search(context.conn(), q, limit * 2)
             except Exception as exc:  # noqa: BLE001
                 return f"搜索失败：{exc}"
             if not hits:
                 return f"笔记里没有提到「{q}」"
             try:
                 refs = [str(h.get("ref") or "") for h in hits]
-                marks = ",".join("?" * len(refs))
-                keep = {
-                    str(r[0])
-                    for r in context.conn().execute(
-                        f"SELECT ref FROM note WHERE project_id = ? AND ref IN ({marks})",
-                        (project["id"], *refs),
-                    ).fetchall()
-                }
+                # ★ 裸 SQL 收进 store（core 不再执行 SQL）
+                keep = set(_st().notes_in_project(context.conn(), project["id"], refs))
                 hits = [h for h in hits if str(h.get("ref") or "") in keep]
             except Exception:  # noqa: BLE001
                 pass
@@ -455,7 +467,7 @@ def _make_tool_executor(project):
                 return err
             vid = int(node.get("vid") or 0)
             try:
-                boards = [b for b in board.list_boards(context.root()) if int(b.get("vid") or 0) == vid]
+                boards = [b for b in _bd().list_boards(context.root()) if int(b.get("vid") or 0) == vid]
             except Exception as exc:  # noqa: BLE001
                 return f"读白板失败：{exc}"
             if not boards:
@@ -463,13 +475,13 @@ def _make_tool_executor(project):
             # 笔记 id → 标题（白板的 board[] 存的是笔记 id）
             titles: dict[int, str] = {}
             try:
-                for r in store.notes_of(context.conn(), project["id"]):
+                for r in _st().notes_of(context.conn(), project["id"]):
                     titles[int(r.get("id") or 0)] = str(r.get("title") or "（无标题）")
             except Exception:  # noqa: BLE001
                 pass
             out = []
             for b in boards[:5]:
-                data = board.load(context.root(), str(b.get("id") or "")) or {}
+                data = _bd().load(context.root(), str(b.get("id") or "")) or {}
                 ids = [int(x) for x in (data.get("board") or []) if str(x).isdigit()]
                 names = [titles.get(i) or f"笔记 {i}" for i in ids[:20]]
                 out.append(
@@ -484,7 +496,7 @@ def _make_tool_executor(project):
             if not node:
                 return err
             try:
-                rows = store.notes_of(context.conn(), project["id"], int(node.get("vid") or 0))
+                rows = _st().notes_of(context.conn(), project["id"], int(node.get("vid") or 0))
             except Exception as exc:  # noqa: BLE001
                 return f"读笔记失败：{exc}"
             if not rows:

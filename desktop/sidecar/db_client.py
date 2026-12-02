@@ -141,14 +141,65 @@ def _wrap_local(f: Callable):
     return call
 
 
-def _ipc_callable(module: str, fn: str):
-    """（第 3 步实现）把一次调用转发给 db_worker。"""
+#: 与 db_worker 约定的连接哨兵（core 侧没有真连接）
+CONN = "$db:conn"
 
-    def call(*args, **kwargs):  # pragma: no cover —— 第 3 步才启用
-        raise NotImplementedError(
-            "db_client: ipc 模式还没接通（第 3 步）；"
-            "请用 ASTROLABE_DB_MODE=local 或等待后续提交"
-        )
+_worker = None
+
+
+def _db_worker():
+    """懒启动 db worker（第一次调用时才 spawn，避免启动就多一个进程）"""
+    global _worker
+    if _worker is None:
+        import worker_host
+
+        _worker = worker_host.Worker("db", timeout=180)
+    return _worker
+
+
+def shutdown() -> None:
+    """收掉 worker（main 退出时调）"""
+    global _worker
+    if _worker is not None:
+        try:
+            _worker.close()
+        finally:
+            _worker = None
+
+
+def _encode(value):
+    """把参数编成能过 JSON 的形状。
+
+    ★ `sqlite3.Connection`（哨兵）→ 固定字符串，由 db 进程换回真连接。
+    ★ Row / tuple 一般不会出现在**参数**里，但为了稳妥也一并处理。
+    """
+    if isinstance(value, str) and value == CONN:
+        return CONN
+    if isinstance(value, (list, tuple)):
+        return [_encode(v) for v in value]
+    if isinstance(value, set):
+        return [_encode(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _encode(v) for k, v in value.items()}
+    if isinstance(value, sqlite3.Row):
+        return {k: _encode(value[k]) for k in value.keys()}
+    return value
+
+
+def _ipc_callable(module: str, fn: str):
+    """把一次调用转发给 db_worker。"""
+
+    def call(*args, **kwargs):
+        payload = {
+            "target": f"{module}.{fn}",
+            "args": [_encode(a) for a in args],
+            "kwargs": {str(k): _encode(v) for k, v in kwargs.items()},
+        }
+        res = _db_worker().request("call", payload)
+        value = res.get("value")
+        # ★ 反向也要归一化：worker 回来的是 JSON，但 set/tuple 已经被
+        #   db_worker._jsonable 转过，这里补一层兜底不亏
+        return _normalize(value)
 
     call.__name__ = f"{module}.{fn}"
     return call

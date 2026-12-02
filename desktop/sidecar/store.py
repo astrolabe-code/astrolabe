@@ -343,6 +343,42 @@ def next_no(conn: sqlite3.Connection) -> int:
 #   拆 db 进程时，core 侧要能**只通过接口**拿到所有数据，
 #   任何散在 main.py 里的 `CONN.execute` 都会变成跨进程调用的破口。
 
+def notes_in_project(
+    conn: sqlite3.Connection, pid: int, refs: list[str]
+) -> list[str]:
+    """给定的笔记 ref 里，**哪些属于这个项目**。
+
+    ★ 全文检索是跨项目的（FTS 表不按项目分区），命中后要按 project_id 过滤 ——
+      这段逻辑原来写在 `ai_core/tools.py` 里当裸 SQL，
+      拆 db 进程后 core 不能再执行 SQL，所以收进来。
+    """
+    items = [str(r) for r in (refs or []) if str(r).strip()]
+    if not items:
+        return []
+    marks = ",".join("?" * len(items))
+    rows = conn.execute(
+        f"SELECT ref FROM note WHERE project_id = ? AND ref IN ({marks})",
+        (int(pid), *items),
+    ).fetchall()
+    return [str(r["ref"]) for r in rows]
+
+
+def disconnect(conn: sqlite3.Connection | None) -> bool:
+    """关闭连接（同一入口，便于以后换成别家的连接）。
+
+    ★ 为什么单独一个函数：`_activate()` 切换项目时要收掉旧连接，
+      而 core 在 ipc 模式下**没有**真连接（拿的是哨兵）——
+      「收连接」这个动作必须能通过代理转发给 db 进程。
+    """
+    if conn is None:
+        return False
+    try:
+        conn.close()
+        return True
+    except Exception:  # noqa: BLE001 —— 已关过就算了
+        return False
+
+
 def peek_root(data_dir: str) -> str | None:
     """**只读**看一眼 `index.db` 里记录的源码目录（⛔ 不建表、不写任何东西）。
 

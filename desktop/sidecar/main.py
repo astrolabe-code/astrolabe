@@ -53,6 +53,7 @@ from db_client import (
     store,
 )
 import ai_core.client as ai
+
 from ai_core.provider import reset_clients as _reset_ai_clients
 import contextpack
 import qa
@@ -61,6 +62,13 @@ from ai_core.events import _ask_events
 from ai_core.concepts_prompt import build_concepts_messages, clean_concepts
 from ai_core.log import _log
 from ai_core import context as _ai_context
+
+# ★★ AI 内核（tools.py）的数据访问一律从 context 取 ——
+#   注入的是 db_client 的代理，所以 ipc 模式下它会转发给 db worker，
+#   ⛔ 不会在 core 里重新打开数据库。
+_ai_context.bind_db(
+    store=store, graphdb=graphdb, board=board, notefile=notefile, source=source
+)
 
 VERSION = "0.3.0"
 
@@ -200,8 +208,9 @@ def _activate(entry: dict) -> None:
     if CONN is not None and ROOT == data and os.path.exists(db):
         return
     if CONN is not None:
+        # ★ 走代理：ipc 模式下 CONN 是哨兵（字符串），⛔ 没有 .close()
         try:
-            CONN.close()
+            store.disconnect(CONN)
         except Exception:  # noqa: BLE001
             pass
     ROOT = data
@@ -254,6 +263,13 @@ def _shutdown_workers() -> None:
             w.close()
         except Exception:  # noqa: BLE001
             pass
+    # ★ db worker 由 db_client 持有
+    try:
+        import db_client
+
+        db_client.shutdown()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 atexit.register(_shutdown_workers)

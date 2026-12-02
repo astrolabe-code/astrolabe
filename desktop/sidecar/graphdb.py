@@ -324,6 +324,17 @@ def has_code(data_dir: str) -> bool:
     return int(conn.execute("MATCH (c:Code) RETURN count(c)").get_next()[0]) > 0
 
 
+def raw_query(data_dir: str, query: str) -> list[list]:
+    """执行一条原始 Cypher（AI 的 query 工具用），返回**行=值列表**。
+
+    ★ 为什么要有这个入口：原来 AI 工具直接 `graphdb._open(root).execute(q)`，
+      拆 db 进程后 core 拿不到连接，只能把「执行查询」本身作为一个操作发过去。
+    ⚠ 只读用途；调用方（AI 工具）负责保证查询不写库。
+    """
+    conn = _open(data_dir)
+    return [list(r) for r in conn.execute(str(query)).get_all()]
+
+
 def next_line_in_file(data_dir: str, rel_path: str, after_line: int) -> int:
     """同文件里、当前行之后的**最近一个**节点起始行（0-based，不含边界）。
 

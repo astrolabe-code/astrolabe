@@ -57,8 +57,36 @@ def _jsonable(value):
     raise TypeError(f"db_worker: 无法通过 IPC 传递 {type(value).__name__}")
 
 
+#: 连接哨兵（core 侧没有真连接，只能传这个字符串）
+CONN_SENTINEL = "$db:conn"
+
+#: 本进程持有的 SQLite 连接（**只有这一个**：串行处理请求，不需要锁）
+_CONN = None
+
+
+def _decode(value):
+    """把 core 传来的哨兵换成**本进程的真实连接**。
+
+    ★ core 在 ipc 模式下拿到的 `CONN` 就是这个字符串 ——
+      它不能序列化一个 `sqlite3.Connection`，也没必要：
+      数据库的主人本来就是本进程。
+    """
+    global _CONN
+    if value == CONN_SENTINEL:
+        if _CONN is None:
+            raise RuntimeError("db_worker: 还没连接数据库（core 没调 connect）")
+        return _CONN
+    if isinstance(value, list):
+        return [_decode(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _decode(v) for k, v in value.items()}
+    return value
+
+
 def op_call(args: dict) -> dict:
     """按 `模块.函数` 分派一次数据调用。"""
+    global _CONN
+
     target = str(args.get("target") or "").strip()
     if "." not in target:
         raise ValueError(f"target 必须是「模块.函数」：{target!r}")
@@ -71,10 +99,34 @@ def op_call(args: dict) -> dict:
     if not callable(fn):
         raise AttributeError(f"{mod_name} 没有函数 {fn_name}")
 
-    a = args.get("args") or []
-    kw = args.get("kwargs") or {}
+    a = _decode(args.get("args") or [])
+    kw = _decode(args.get("kwargs") or {})
     if not isinstance(a, list) or not isinstance(kw, dict):
         raise ValueError("args 必须是数组、kwargs 必须是对象")
+
+    # ★★ 连接生命周期由**本进程**负责：
+    #   connect 返回哨兵（⛔ 不把真连接传出去），disconnect 真正关闭。
+    if target == "store.connect":
+        if _CONN is not None:
+            try:
+                _CONN.close()
+            except Exception:  # noqa: BLE001
+                pass
+        _CONN = mod.connect(*a, **kw)
+        return {"value": CONN_SENTINEL}
+
+    if target == "store.disconnect":
+        if _CONN is not None:
+            try:
+                _CONN.close()
+            except Exception:  # noqa: BLE001
+                pass
+            _CONN = None
+        return {"value": True}
+
+    if _CONN is None:
+        raise RuntimeError(f"db_worker: 还没连接数据库就调用 {target}")
+
     return {"value": _jsonable(fn(*a, **kw))}
 
 

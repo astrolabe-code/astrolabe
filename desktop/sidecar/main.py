@@ -37,16 +37,21 @@ import urllib.parse
 
 import autotitle
 import filefilter
-import indexer
 import library
 import projectstore
-import notefile
-import store
-import source
-import links
-import board
-import imitation
-import graphdb
+# ★★ 数据访问全部走代理（拆 db 进程第 2 步）：
+#   local 模式 = 直调本模块（行为与直接 import 完全一致）；
+#   ipc 模式 = 转发给 db_worker，core 不再持有任何数据库句柄。
+from db_client import (
+    board,
+    graphdb,
+    imitation,
+    indexer,
+    links,
+    notefile,
+    source,
+    store,
+)
 import ai_core.client as ai
 from ai_core.provider import reset_clients as _reset_ai_clients
 import contextpack

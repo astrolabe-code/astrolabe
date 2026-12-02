@@ -78,6 +78,8 @@ HIDDEN = [
     "notefile",
     "imitation",
     "worker_host",
+    "db_client",
+    "db_worker",
     "ai_worker",
     "parser_worker",
     "recommend_worker",

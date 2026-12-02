@@ -360,67 +360,91 @@ export default function ProjectGraphPage() {
   }, [codeData])
 
   /**
-   * ★★ 仿写：**空白文件**，让用户用任意语言重新实现（⛔ 不复制源码 ——
-   *   照着改是抄，起不到巩固作用，所有者 2026-12-01 明确要求）。
+   * ★★★ **右栏 = 一个 tab 数组**（源码 / 仿写 / 笔记混在一起）。
    *
-   * 顶栏是 tab 栏（VS Code 风格）：源码一个 tab + 每个仿写一个 tab，可切换 / 关闭。
-   *
-   * `initial` 只给 CodeViewer 当初始文本；`text` 是当前输入，
-   * ⛔ 不回传给编辑器（否则每按一键就重建 → 光标跳走）。
+   * 所有者（2026-12-02）：「仿写 tab 与笔记 tab 功能上没区别，为什么又整出两份代码？」
+   * ⇒ 三种内容只在**字段**上不同，操作是同一套：
+   *   打开 = 往数组里加一项，关闭 = 从数组里删一项，脏标记 = 各自字段算。
    */
-  type Imit = {
-    id: string
-    /** ★ 后端编号（保存/删除都靠它，永不复用） */
-    no: number
-    name: string
-    initial: string
-    text: string
-    lang: string
-    nodeName: string
-  }
-  const [imits, setImits] = useState<Imit[]>([])
-  /**
-   * ★ 笔记 tab：和仿写在同一个 tab 栏里（VS Code 里 md 文件和代码文件并排）。
-   *   `ref` 为空表示「刚建还没保存」（实际不会出现 —— 建完就有 ref）。
-   */
-  const [noteTabs, setNoteTabs] = useState<
-    {
-      id: string
-      ref: string
-      nodeId: number
-      title: string
-      /** ★ 有未保存修改（tab 上的小黑点） */
-      dirty: boolean
-    }[]
-  >([])
+  type PaneTab =
+    | { kind: 'source'; id: 'source' }
+    | {
+        kind: 'imitation'
+        id: string
+        /** ★ 后端编号（保存/删除都靠它，永不复用） */
+        no: number
+        name: string
+        lang: string
+        nodeName: string
+        /** 已落盘内容（用来判断脏） */
+        initial: string
+        /** 当前编辑内容（⛔ 不回传给编辑器） */
+        text: string
+      }
+    | {
+        kind: 'note'
+        id: string
+        ref: string
+        nodeId: number
+        title: string
+        /** 有未保存修改（NoteEditPage 上报） */
+        dirty: boolean
+      }
+
+  type ImitTab = Extract<PaneTab, { kind: 'imitation' }>
+  type NoteTab = Extract<PaneTab, { kind: 'note' }>
+
+  const [paneTabs, setPaneTabs] = useState<PaneTab[]>([{ kind: 'source', id: 'source' }])
   const [activeTab, setActiveTab] = useState<string>('source')
+
+  /** ★ 同步镜像：ribbon 回调 / 关闭动作里要**立刻**读到最新值（state 还没提交） */
+  const paneTabsRef = useRef<PaneTab[]>(paneTabs)
+  paneTabsRef.current = paneTabs
+
   /** ★ 当前激活笔记的「关闭前落盘」函数（由 NoteEditPage 注册） */
   const noteFlushRef = useRef<(() => Promise<void>) | null>(null)
-  /** ★ 源码 tab 是否打开（和其它 tab 一样可关闭；切节点时自动重新打开） */
-  const [sourceOpen, setSourceOpen] = useState(true)
-  const imitsRef = useRef<Imit[]>([])
-  useEffect(() => {
-    imitsRef.current = imits
-  }, [imits])
+
+  // ── 派生（渲染用，⛔ 不是第二份真相）──
+  const imits = useMemo(
+    () => paneTabs.filter((t): t is ImitTab => t.kind === 'imitation'),
+    [paneTabs],
+  )
+  const noteTabs = useMemo(
+    () => paneTabs.filter((t): t is NoteTab => t.kind === 'note'),
+    [paneTabs],
+  )
+  const sourceOpen = paneTabs.some((t) => t.kind === 'source')
+
+  /** 只改仿写那一条 */
+  const patchImit = useCallback((id: string, patch: Partial<ImitTab>) => {
+    setPaneTabs((prev) =>
+      prev.map((t) =>
+        t.kind === 'imitation' && t.id === id ? { ...t, ...patch } : t,
+      ),
+    )
+  }, [])
 
   // ★ 侧栏「仿写」点一个文件（或新建后）⇒ 右栏打开它
   useEffect(() => {
     patchRibbon({
       openImitation: (meta) => {
-        const exist = imitsRef.current.find((x) => x.no === meta.no)
+        const exist = paneTabsRef.current.find(
+          (x) => x.kind === 'imitation' && x.no === meta.no,
+        )
         if (exist) {
           setActiveTab(exist.id)
           return
         }
         const n = g?.nodes?.find((x) => x.vid === meta.node_vid)
         const id = `imit-${meta.no}`
-        setImits((prev) => [
+        setPaneTabs((prev) => [
           ...prev,
           {
+            kind: 'imitation',
             id,
             no: meta.no,
             name: meta.name,
-            initial: '',      // 先空，读到内容后再灌
+            initial: '', // 先空，读到内容后再灌
             text: '',
             lang: meta.lang || langFromPath(meta.name) || 'text',
             nodeName: n?.name || String(meta.node_vid),
@@ -431,33 +455,34 @@ export default function ProjectGraphPage() {
         void (async () => {
           try {
             const r = await personalApi.readImitation(projectRef, meta.no)
-            setImits((prev) =>
-              prev.map((x) =>
-                x.id === id ? { ...x, initial: r.text || '', text: r.text || '' } : x,
-              ),
-            )
+            patchImit(id, { initial: r.text || '', text: r.text || '' })
           } catch {
-            setImits((prev) =>
-              prev.map((x) => (x.id === id ? { ...x, initial: '', text: '' } : x)),
-            )
+            patchImit(id, { initial: '', text: '' })
           }
         })()
       },
     })
     return () => clearRibbon(['openImitation'])
-  }, [g, projectRef])
+  }, [g, projectRef, patchImit])
 
   // ★ 侧栏重命名 / 删除仿写 ⇒ 右栏 tab 跟着变（否则 tab 上还挂着旧名字）
   useEffect(() => {
     patchRibbon({
       imitationRenamed: (no: number, name: string, lang: string) => {
-        setImits((prev) =>
-          prev.map((x) => (x.no === no ? { ...x, name, lang } : x)),
+        setPaneTabs((prev) =>
+          prev.map((t) =>
+            t.kind === 'imitation' && t.no === no ? { ...t, name, lang } : t,
+          ),
         )
       },
       imitationDeleted: (no: number) => {
-        setImits((prev) => prev.filter((x) => x.no !== no))
-        setActiveTab((cur) => (cur === `imit-${no}` ? 'source' : cur))
+        // ★ 侧栏删的文件不需要再落盘 ⇒ 只摘掉 tab（⛔ 不走 closeTab 的 flush）
+        const id = `imit-${no}`
+        const rest = paneTabsRef.current.filter((x) => x.id !== id)
+        setPaneTabs(rest)
+        setActiveTab((cur) =>
+          cur === id ? rest.find((x) => x.kind === 'source')?.id || rest[0]?.id || '' : cur,
+        )
       },
     })
     return () => clearRibbon(['imitationRenamed', 'imitationDeleted'])
@@ -469,12 +494,13 @@ export default function ProjectGraphPage() {
       openNote: (spec) => {
         if (!spec.ref) return
         const id = `note-${spec.ref}`
-        setNoteTabs((prev) =>
+        setPaneTabs((prev) =>
           prev.some((x) => x.id === id)
             ? prev
             : [
                 ...prev,
                 {
+                  kind: 'note',
                   id,
                   ref: spec.ref!,
                   nodeId: spec.nodeId,
@@ -493,28 +519,24 @@ export default function ProjectGraphPage() {
   const [saveErr, setSaveErr] = useState('')
 
   /**
-   * ★★ 立即保存（Ctrl+S / 切 tab 前调）。
-   *   ⛔ 静默失败是最糟的：用户以为存了，其实没存 —— 必须把错误显示出来。
-   */
-  /**
    * ★★ 仿写的保存动作（调度交给 useAutoSave，和笔记共用同一套）。
    *   只写「当前激活那个」—— 右栏同时只挂一个编辑器。
    */
   const doSaveImit = useCallback(async () => {
-    const cur = imitsRef.current.find((x) => x.id === activeTab)
+    const cur = paneTabsRef.current.find(
+      (x): x is ImitTab => x.kind === 'imitation' && x.id === activeTab,
+    )
     if (!cur) return
     if (cur.text === cur.initial) return // 没改就不写
     const text = cur.text
     try {
       await personalApi.saveImitation(projectRef, cur.no, text)
-      setImits((prev) =>
-        prev.map((x) => (x.id === cur.id ? { ...x, initial: text } : x)),
-      )
+      patchImit(cur.id, { initial: text })
       setSaveErr('')
     } catch (e) {
       setSaveErr(`保存失败：${String((e as Error)?.message || e)}`)
     }
-  }, [projectRef, activeTab])
+  }, [projectRef, activeTab, patchImit])
 
   const { schedule: scheduleImitSave, flush: flushImitSave } = useAutoSave(doSaveImit)
 
@@ -540,80 +562,67 @@ export default function ProjectGraphPage() {
     lastTabRef.current = activeTab
   }, [activeTab, flushImitSave])
 
-  /** 当前激活的仿写（null = 源码 tab） */
-  const activeImit = activeTab === 'source' ? null : imits.find((x) => x.id === activeTab) || null
-  const activeNote = noteTabs.find((x) => x.id === activeTab) || null
+  /** 当前激活的仿写 / 笔记（给右栏渲染用） */
+  const activeImit = useMemo(() => {
+    const t = paneTabs.find((x) => x.id === activeTab)
+    return t?.kind === 'imitation' ? t : null
+  }, [paneTabs, activeTab])
+  const activeNote = useMemo(() => {
+    const t = paneTabs.find((x) => x.id === activeTab)
+    return t?.kind === 'note' ? t : null
+  }, [paneTabs, activeTab])
 
   /** 源码 tab 的名字：当前节点所在文件名 */
   const sourceTabName = selected?.rel_path
     ? selected.rel_path.split('/').pop() || '源码'
     : '源码'
 
-  /** tab 列表（源码不可关闭） */
   /**
-   * ★★ tab 只有**一种**结构：名字 / 脏标记 / 关闭动作。
-   *   仿写、笔记、源码的差别只在 `onClose` 里做什么（flush 谁、删谁），
-   *   ⛔ 不再在 onCloseTab 里 if/else 分三种类型各写一遍。
+   * ★★ **关闭一个 tab —— 全项目只有这一份实现**。
+   *
+   * 顺序：先让内容落盘（只对激活那个，因为右栏同时只挂一个编辑器）
+   *       → 从数组摘掉 → 若关的是当前 tab，回落到还剩的（优先源码）。
+   *
+   * ⚠ 落盘一律**丢后台**（不 await）—— 否则点 × 会卡一两秒。
    */
-  const closeSourceTab = useCallback(() => {
-    setSourceOpen(false)
-    setActiveTab(imits[0]?.id || noteTabs[0]?.id || '')
-  }, [imits, noteTabs])
-
-  const closeImitTab = useCallback(
+  const closeTab = useCallback(
     (id: string) => {
-      // ★ 先关、保存丢后台（⛔ 不 await，否则点 × 会卡）
-      if (id === activeTab) void flushImitSave().catch(() => undefined)
-      setImits((prev) => prev.filter((x) => x.id !== id))
-      setActiveTab((cur) => (cur === id ? 'source' : cur))
+      const t = paneTabsRef.current.find((x) => x.id === id)
+      if (id === activeTab) {
+        if (t?.kind === 'imitation') {
+          void flushImitSave().catch(() => undefined)
+        } else if (t?.kind === 'note' && noteFlushRef.current) {
+          void Promise.resolve(noteFlushRef.current()).catch(() => undefined)
+        }
+      }
+      const rest = paneTabsRef.current.filter((x) => x.id !== id)
+      setPaneTabs(rest)
+      setActiveTab((cur) =>
+        cur === id ? rest.find((x) => x.kind === 'source')?.id || rest[0]?.id || '' : cur,
+      )
     },
     [activeTab, flushImitSave],
   )
 
-  const closeNoteTab = useCallback(
-    (id: string) => {
-      // ★ 同上：先关，落盘丢后台
-      if (id === activeTab && noteFlushRef.current) {
-        void Promise.resolve(noteFlushRef.current()).catch(() => undefined)
-      }
-      setNoteTabs((prev) => prev.filter((x) => x.id !== id))
-      setActiveTab((cur) => (cur === id ? 'source' : cur))
-    },
-    [activeTab],
+  /** tab 栏数据：名字 / 脏标记 / 关闭动作，一套算完 */
+  const tabs = useMemo(
+    () =>
+      paneTabs.map((t) => ({
+        id: t.id,
+        name:
+          t.kind === 'source' ? sourceTabName : t.kind === 'imitation' ? t.name : t.title,
+        closeable: true,
+        dirty:
+          t.kind === 'imitation'
+            ? t.text !== t.initial
+            : t.kind === 'note'
+              ? t.dirty
+              : false,
+        onClose: () => closeTab(t.id),
+      })),
+    [paneTabs, sourceTabName, closeTab],
   )
 
-  const tabs = useMemo(
-    () => [
-      ...(sourceOpen
-        ? [
-            {
-              id: 'source',
-              name: sourceTabName,
-              closeable: true,
-              dirty: false,
-              onClose: closeSourceTab,
-            },
-          ]
-        : []),
-      ...imits.map((x) => ({
-        id: x.id,
-        name: x.name,
-        closeable: true,
-        // ★ 正文和已落盘内容不一致 ⇒ 脏
-        dirty: x.text !== x.initial,
-        onClose: () => closeImitTab(x.id),
-      })),
-      ...noteTabs.map((x) => ({
-        id: x.id,
-        name: x.title,
-        closeable: true,
-        // ★ 笔记自己上报（它才知道编辑器里有没有变化）
-        dirty: x.dirty,
-        onClose: () => closeNoteTab(x.id),
-      })),
-    ],
-    [sourceOpen, sourceTabName, imits, noteTabs, closeSourceTab, closeImitTab, closeNoteTab],
-  )
 
   // ★ 侧栏「节点」分组点一行 ⇒ 选中 + 聚焦（与画布点击等价）
   useEffect(() => {
@@ -631,7 +640,11 @@ export default function ProjectGraphPage() {
     patchRibbon({ currentNodeVid: selectedVid ?? undefined })
     // ★ 选了别的节点 ⇒ 源码 tab 重新打开并聚焦（关掉后点节点还能看到代码）
     if (selectedVid != null) {
-      setSourceOpen(true)
+      setPaneTabs((prev) =>
+        prev.some((t) => t.kind === 'source')
+          ? prev
+          : [{ kind: 'source', id: 'source' } as PaneTab, ...prev],
+      )
       setActiveTab('source')
     }
   }, [selectedVid])
@@ -1132,9 +1145,7 @@ export default function ProjectGraphPage() {
                 onPickNode={(v) => { setSelectedVid(v); setFocusVid(v) }}
                 imitation={activeImit}
                 onImitationChange={(text) => {
-                  setImits((prev) =>
-                    prev.map((x) => (x.id === activeTab ? { ...x, text } : x)),
-                  )
+                  patchImit(activeTab, { text })
                   scheduleImitSave()
                 }}
                 tabs={tabs}
@@ -1150,11 +1161,11 @@ export default function ProjectGraphPage() {
                   noteFlushRef.current = fn
                 }}
                 onNoteState={(id, st) =>
-                  setNoteTabs((prev) =>
-                    prev.map((x) =>
-                      x.id === id
-                        ? { ...x, dirty: st.dirty, title: st.title || x.title }
-                        : x,
+                  setPaneTabs((prev) =>
+                    prev.map((t) =>
+                      t.kind === 'note' && t.id === id
+                        ? { ...t, dirty: st.dirty, title: st.title || t.title }
+                        : t,
                     ),
                   )
                 }

@@ -109,6 +109,17 @@ def write(path: str, text: str) -> int:
     return len(data)
 
 
+def rename(old_path: str, new_path: str) -> bool:
+    """改名（编号不变，只换后半段）。
+
+    ★ 用 `os.replace` 而不是「读出来再写新文件」：
+      改名要保住原文件的编码/换行，绕一圈解码反而可能改坏内容。
+    """
+    os.makedirs(os.path.dirname(new_path), exist_ok=True)
+    os.replace(old_path, new_path)
+    return True
+
+
 def delete(path: str) -> bool:
     """删文件（不存在也算成功 —— 索引和目录不一致时不该报错）"""
     try:

@@ -26,6 +26,10 @@ export interface RibbonActions {
       lang: string
       node_vid: number
     }) => void
+    /** ★ 侧栏重命名了仿写 ⇒ 右栏 tab 同步改名 */
+    imitationRenamed?: (no: number, name: string, lang: string) => void
+    /** ★ 侧栏删除了仿写 ⇒ 右栏关掉对应 tab */
+    imitationDeleted?: (no: number) => void
   /** ★ 白板打开时由 App 注册：收起左侧功能面板 */
   closePanel?: () => void
   createNote?: () => void

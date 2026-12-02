@@ -1381,6 +1381,40 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             _log("imitation: created", rel, "vid=", vid)
             return ok(store.find_imitation(CONN, pid, new_no))
 
+        # ── 重命名：POST {no, name}（编号不变，只换后半段）
+        if method == "POST" and no and body.get("name"):
+            row = store.find_imitation(CONN, pid, no)
+            if not row:
+                return bad("仿写不存在", 404)
+            new_name = imitation.safe_file_name(str(body.get("name") or ""))
+            if new_name == row["name"]:
+                return ok(row)
+            # ⚠ 同一节点内不允许重名（其他节点可以有同名文件 —— 编号不同）
+            siblings = store.imitations_of(CONN, pid, int(row["node_vid"]))
+            if any(
+                x["no"] != no and str(x["name"]).lower() == new_name.lower()
+                for x in siblings
+            ):
+                return bad(f"已存在同名文件：{new_name}")
+            old_rel = str(row["rel_path"])
+            new_rel = imitation.rel_path(no, new_name)
+            try:
+                imitation.rename(
+                    os.path.join(data_dir, old_rel.replace("/", os.sep)),
+                    os.path.join(data_dir, new_rel.replace("/", os.sep)),
+                )
+            except OSError as exc:
+                return bad(f"改名失败：{exc}", 500)
+            store.update_imitation(
+                CONN, pid, no,
+                name=new_name,
+                rel_path=new_rel,
+                lang=imitation.lang_of(new_name),
+                updated_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
+            )
+            _log("imitation: renamed", old_rel, "->", new_rel)
+            return ok(store.find_imitation(CONN, pid, no))
+
         # ── 保存：POST {no, text}
         if method == "POST":
             row = store.find_imitation(CONN, pid, no)

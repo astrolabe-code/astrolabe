@@ -428,6 +428,22 @@ export default function ProjectGraphPage() {
     return () => clearRibbon(['openImitation'])
   }, [g, projectRef])
 
+  // ★ 侧栏重命名 / 删除仿写 ⇒ 右栏 tab 跟着变（否则 tab 上还挂着旧名字）
+  useEffect(() => {
+    patchRibbon({
+      imitationRenamed: (no: number, name: string, lang: string) => {
+        setImits((prev) =>
+          prev.map((x) => (x.no === no ? { ...x, name, lang } : x)),
+        )
+      },
+      imitationDeleted: (no: number) => {
+        setImits((prev) => prev.filter((x) => x.no !== no))
+        setActiveTab((cur) => (cur === `imit-${no}` ? 'source' : cur))
+      },
+    })
+    return () => clearRibbon(['imitationRenamed', 'imitationDeleted'])
+  }, [])
+
   /**
    * ★ 防抖保存：停止输入 800ms 后写盘。
    *   ⛔ 不要每按一键就 POST（一次保存 = 一次磁盘写 + 一次 SQLite 更新）。

@@ -381,6 +381,12 @@ export const personalApi = {
       del<{ no: number; deleted: boolean }>(
         `/api/projects/${encodeURIComponent(ref)}/imitations/?no=${no}`,
       ),
+    /** ★ 重命名：编号不变，只换后半段（同节点内不允许重名） */
+    renameImitation: (ref: string, no: number, name: string) =>
+      post<ImitationMeta>(
+        `/api/projects/${encodeURIComponent(ref)}/imitations/`,
+        { no, name },
+      ),
 
 
   /** ★★ 问答历史（JSON，挂在节点上；见 sidecar/qa.py） */

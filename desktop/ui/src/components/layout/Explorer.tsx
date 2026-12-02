@@ -106,8 +106,18 @@ export default function Explorer({
   /** ★ 当前节点的仿写文件（后端返回；编号由后端分配） */
   const [imits, setImits] = useState<ImitationMeta[]>([])
   const [imitErr, setImitErr] = useState('')
-  /** ★ 仿写区右键菜单（像 VS Code 那样右键新建文件） */
-  const [imitMenu, setImitMenu] = useState<{ x: number; y: number } | null>(null)
+  /**
+   * ★ 仿写区右键菜单。
+   *   · 空白处右键 ⇒ 只有「新建文件」
+   *   · 文件行右键 ⇒ 「重命名 / 删除」
+   */
+  const [imitMenu, setImitMenu] = useState<{
+    x: number
+    y: number
+    target?: ImitationMeta
+  } | null>(null)
+  /** ★ 正在重命名的文件（行内输入） */
+  const [renaming, setRenaming] = useState<{ no: number; value: string } | null>(null)
 
   const byKind = useMemo(() => {
     const m = new Map<NoteKind, Note[]>()
@@ -280,29 +290,71 @@ export default function Explorer({
                 先在图谱里选一个节点
               </div>
             )}
-            {imits.map((it) => (
-              <button
-                key={it.no}
-                type="button"
-                className="code-tree-row"
-                title={`${it.name}${it.lang ? `  (${it.lang})` : ''}`}
-                style={{ paddingLeft: 8 }}
-                onClick={() => ribbonActions().openImitation?.(it)}
-              >
-                <span style={{ flex: 'none', width: 12 }} />
-                <span
+            {imits.map((it) =>
+              renaming && renaming.no === it.no ? (
+                <input
+                  key={it.no}
+                  autoFocus
+                  value={renaming.value}
+                  onChange={(e) => setRenaming({ no: it.no, value: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setRenaming(null)
+                      return
+                    }
+                    if (e.key !== 'Enter') return
+                    const name = renaming.value.trim()
+                    setRenaming(null)
+                    if (!name || name === it.name) return
+                    void (async () => {
+                      try {
+                        const meta = await personalApi.renameImitation(projectRef, it.no, name)
+                        setImits((prev) => prev.map((x) => (x.no === it.no ? meta : x)))
+                        ribbonActions().imitationRenamed?.(meta.no, meta.name, meta.lang)
+                        setImitErr('')
+                      } catch (e) {
+                        setImitErr(String((e as Error)?.message || e))
+                      }
+                    })()
+                  }}
+                  onBlur={() => setRenaming(null)}
                   style={{
-                    flex: 'none', display: 'inline-flex',
-                    color: LANG_DOT[(it.name.split('.').pop() || '').toLowerCase()] || 'var(--text-faint, #93a2b8)',
+                    width: 'calc(100% - 16px)', boxSizing: 'border-box', margin: '2px 8px',
+                    padding: '2px 6px',
+                    border: '1px solid var(--accent, #93c5fd)', borderRadius: 5,
+                    fontSize: 11.5, outline: 'none',
+                  }}
+                />
+              ) : (
+                <button
+                  key={it.no}
+                  type="button"
+                  className="code-tree-row"
+                  title={`${it.name}${it.lang ? `  (${it.lang})` : ''}`}
+                  style={{ paddingLeft: 8 }}
+                  onClick={() => ribbonActions().openImitation?.(it)}
+                  onContextMenu={(e) => {
+                    // ⛔ 不要冒泡到 Section —— 否则会同时弹出「新建文件」菜单
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setImitMenu({ x: e.clientX, y: e.clientY, target: it })
                   }}
                 >
-                  <FileCode2 size={13} />
-                </span>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {it.name}
-                </span>
-              </button>
-            ))}
+                  <span style={{ flex: 'none', width: 12 }} />
+                  <span
+                    style={{
+                      flex: 'none', display: 'inline-flex',
+                      color: LANG_DOT[(it.name.split('.').pop() || '').toLowerCase()] || 'var(--text-faint, #93a2b8)',
+                    }}
+                  >
+                    <FileCode2 size={13} />
+                  </span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {it.name}
+                  </span>
+                </button>
+              ),
+            )}
             {imitErr && (
               <div style={{ padding: '4px 12px', fontSize: 10.5, color: 'var(--err, #dc2626)' }}>
                 {imitErr}
@@ -335,21 +387,68 @@ export default function Explorer({
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div
-              onClick={() => {
-                setImitMenu(null)
-                setNewImitation('')
-              }}
-              style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = '#eff6ff'
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = 'transparent'
-              }}
-            >
-              新建文件
-            </div>
+            {!imitMenu.target && (
+              <div
+                onClick={() => {
+                  setImitMenu(null)
+                  setNewImitation('')
+                }}
+                style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = '#eff6ff'
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'transparent'
+                }}
+              >
+                新建文件
+              </div>
+            )}
+            {imitMenu.target && (
+              <>
+                <div
+                  onClick={() => {
+                    const t = imitMenu.target!
+                    setImitMenu(null)
+                    setRenaming({ no: t.no, value: t.name })
+                  }}
+                  style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#eff6ff'
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent'
+                  }}
+                >
+                  重命名
+                </div>
+                <div
+                  onClick={() => {
+                    const t = imitMenu.target!
+                    setImitMenu(null)
+                    void (async () => {
+                      try {
+                        await personalApi.deleteImitation(projectRef, t.no)
+                        setImits((prev) => prev.filter((x) => x.no !== t.no))
+                        ribbonActions().imitationDeleted?.(t.no)
+                        setImitErr('')
+                      } catch (e) {
+                        setImitErr(String((e as Error)?.message || e))
+                      }
+                    })()
+                  }}
+                  style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap', color: '#dc2626' }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#fef2f2'
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent'
+                  }}
+                >
+                  删除
+                </div>
+              </>
+            )}
           </div>
         )}
     </div>

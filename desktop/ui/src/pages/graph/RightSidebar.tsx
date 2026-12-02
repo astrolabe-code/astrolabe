@@ -349,6 +349,18 @@ export default function RightSidebar({
               ) : imitation ? (
                 <CodeViewer text={imitation.initial} lang={imitation.lang}
                   editable onChange={onImitationChange} />
+              ) : activeTab === '' ? (
+                // ★ 所有 tab 都关了（包括源码）⇒ 空状态，⛔ 不要硬撑显示上次的源码
+                <div
+                  style={{
+                    padding: 20, fontSize: 12, textAlign: 'center',
+                    color: 'var(--text-faint, #cbd5e1)', lineHeight: 2,
+                  }}
+                >
+                  没有打开的文件
+                  <br />
+                  <span style={{ fontSize: 11 }}>在左侧目录点一个文件，或从图谱里点节点</span>
+                </div>
               ) : loading ? (
                 <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)' }}>正在读取…</div>
               ) : sourceError ? (

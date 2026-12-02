@@ -386,6 +386,8 @@ export default function ProjectGraphPage() {
     { id: string; ref: string; nodeId: number; title: string }[]
   >([])
   const [activeTab, setActiveTab] = useState<string>('source')
+  /** ★ 源码 tab 是否打开（和其它 tab 一样可关闭；切节点时自动重新打开） */
+  const [sourceOpen, setSourceOpen] = useState(true)
   const imitsRef = useRef<Imit[]>([])
   useEffect(() => {
     imitsRef.current = imits
@@ -553,7 +555,10 @@ export default function ProjectGraphPage() {
   /** tab 列表（源码不可关闭） */
   const tabs = useMemo(
     () => [
-      { id: 'source', name: sourceTabName, closeable: false, dirty: false },
+      // ★ 源码 tab 也可关（⛔ 只读不代表关不掉；关掉后右栏显示空状态）
+      ...(sourceOpen
+        ? [{ id: 'source', name: sourceTabName, closeable: true, dirty: false }]
+        : []),
       ...imits.map((x) => ({
         id: x.id,
         name: x.name,
@@ -568,7 +573,7 @@ export default function ProjectGraphPage() {
         dirty: false,
       })),
     ],
-    [imits, noteTabs, sourceTabName],
+    [imits, noteTabs, sourceOpen, sourceTabName],
   )
 
   // ★ 侧栏「节点」分组点一行 ⇒ 选中 + 聚焦（与画布点击等价）
@@ -585,6 +590,11 @@ export default function ProjectGraphPage() {
   // ★ 把当前选中节点同步给 ribbonBus（侧栏节点列表高亮 / 思考面板新建白板用）
   useEffect(() => {
     patchRibbon({ currentNodeVid: selectedVid ?? undefined })
+    // ★ 选了别的节点 ⇒ 源码 tab 重新打开并聚焦（关掉后点节点还能看到代码）
+    if (selectedVid != null) {
+      setSourceOpen(true)
+      setActiveTab('source')
+    }
   }, [selectedVid])
 
   // ★★ 执行流：点某条链 → 高亮链上节点（传空数组清除）
@@ -1092,6 +1102,13 @@ export default function ProjectGraphPage() {
                 activeTab={activeTab}
                 onSelectTab={setActiveTab}
                 onCloseTab={(id) => {
+                  if (id === 'source') {
+                    setSourceOpen(false)
+                    // 关掉后切到其他还开着的 tab；一个都没有就留空
+                    const next = imits[0]?.id || noteTabs[0]?.id || ''
+                    setActiveTab(next)
+                    return
+                  }
                   if (id.startsWith('note-')) {
                     setNoteTabs((prev) => prev.filter((x) => x.id !== id))
                     setActiveTab((cur) => (cur === id ? 'source' : cur))

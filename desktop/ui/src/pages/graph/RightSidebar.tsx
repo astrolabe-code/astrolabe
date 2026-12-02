@@ -44,6 +44,10 @@ interface Props {
   saveError: string
   /** ★ 当前激活的笔记 tab（null = 不是笔记） */
   activeNote: { id: string; ref: string; nodeId: number; title: string } | null
+  /** ★ 笔记页把「关闭前落盘」函数交给容器 */
+  registerNoteFlush?: (fn: (() => Promise<void>) | null) => void
+  /** ★ 笔记页上报未保存状态 / 标题（tab 小黑点） */
+  onNoteState?: (id: string, s: { dirty: boolean; title: string }) => void
 }
 
 const LOWER_LABEL: Record<LowerTab, string> = {
@@ -84,6 +88,8 @@ export default function RightSidebar({
   onCloseTab,
   saveError,
   activeNote,
+  registerNoteFlush,
+  onNoteState,
 }: Props) {
   const [lower, setLower] = useState<LowerTab>('detail')
   const [lowerCollapsed, setLowerCollapsed] = useState(false)
@@ -345,6 +351,13 @@ export default function RightSidebar({
                   initialMode="edit"
                   // ★ 保存后的跳转在这里不生效（右栏没有可跳的页面）⇒ 忽略
                   onNavigate={() => undefined}
+                  // ★ 关 tab 前先落盘（和仿写一致）
+                  registerClose={registerNoteFlush}
+                  onNoteState={
+                    onNoteState
+                      ? (s) => onNoteState(activeNote.id, s)
+                      : undefined
+                  }
                 />
               ) : imitation ? (
                 <CodeViewer text={imitation.initial} lang={imitation.lang}

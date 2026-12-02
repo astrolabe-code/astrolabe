@@ -384,7 +384,14 @@ export default function ProjectGraphPage() {
    *   `ref` 为空表示「刚建还没保存」（实际不会出现 —— 建完就有 ref）。
    */
   const [noteTabs, setNoteTabs] = useState<
-    { id: string; ref: string; nodeId: number; title: string }[]
+    {
+      id: string
+      ref: string
+      nodeId: number
+      title: string
+      /** ★ 有未保存修改（tab 上的小黑点） */
+      dirty: boolean
+    }[]
   >([])
   const [activeTab, setActiveTab] = useState<string>('source')
   /** ★ 当前激活笔记的「关闭前落盘」函数（由 NoteEditPage 注册） */
@@ -472,6 +479,7 @@ export default function ProjectGraphPage() {
                   ref: spec.ref!,
                   nodeId: spec.nodeId,
                   title: spec.title || spec.ref!,
+                  dirty: false,
                 },
               ],
         )
@@ -559,7 +567,8 @@ export default function ProjectGraphPage() {
         id: x.id,
         name: x.title,
         closeable: true,
-        dirty: false,
+        // ★ 和仿写一样：有未保存修改就显示「●」
+        dirty: x.dirty,
       })),
     ],
     [imits, noteTabs, sourceOpen, sourceTabName],
@@ -1126,6 +1135,15 @@ export default function ProjectGraphPage() {
                 registerNoteFlush={(fn) => {
                   noteFlushRef.current = fn
                 }}
+                onNoteState={(id, st) =>
+                  setNoteTabs((prev) =>
+                    prev.map((x) =>
+                      x.id === id
+                        ? { ...x, dirty: st.dirty, title: st.title || x.title }
+                        : x,
+                    ),
+                  )
+                }
               />
             )}
         </div>

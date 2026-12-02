@@ -103,6 +103,11 @@ export interface NoteEditEmbeddedProps {
    *   和仿写的「关 tab 前 flushSave」是同一件事。
    */
   registerClose?: (fn: () => Promise<void>) => void
+  /**
+   * ★★ 把「有没有未保存的修改」和「当前标题」告诉容器 ——
+   *   tab 上那个小黑点（和仿写同一个）就靠它。
+   */
+  onNoteState?: (s: { dirty: boolean; title: string }) => void
 }
 
 export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
@@ -479,6 +484,9 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
    * ★★ 已落盘的基线：**正文 + 标题**。
    *   ⛔ 只记正文的话，光改标题会被「正文没变」判掉，永远存不进去。
    */
+  /** ★ 有未保存的修改 ⇒ tab 上显示「●」（与仿写一致） */
+  const [dirty, setDirty] = useState(false)
+
   const savedRef = useRef({ text: '', title: '' })
   const noteKey = noteQ.data?.note?.ref || ''
   useEffect(() => {
@@ -512,6 +520,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
           text: md,
           title: String(saved?.note?.title || t),
         }
+        setDirty(false)
         setErr('')
       } catch (e) {
         setErr(errorMessage(e))
@@ -530,6 +539,13 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     if (!isEmbedded || !editing || !noteQ.data?.note) return
     await doAutoSave(editorApi.current?.getMarkdown() ?? body)
   })
+
+  // ★ 把 dirty / 标题上报给容器（tab 的小黑点与名字都靠它）
+  const stateCbRef = useRef(embedded?.onNoteState)
+  stateCbRef.current = embedded?.onNoteState
+  useEffect(() => {
+    stateCbRef.current?.({ dirty, title })
+  }, [dirty, title])
 
   /** ★ 关闭 tab 前落盘（立刻写，不等防抖） */
   const flushOnClose = async () => {
@@ -706,7 +722,10 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
           onChange={(e) => {
             setTitle(e.target.value)
             // ★ 改了名字也要落盘（和正文同一套防抖，⛔ 不然目录里永远是旧名字）
-            if (isEmbedded) scheduleAutoSave()
+            if (isEmbedded) {
+              setDirty(true)
+              scheduleAutoSave()
+            }
           }}
           style={{
             width: '100%',
@@ -818,7 +837,10 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
               scheduleCount(md)
               scheduleGhost()
               // ★ 嵌入右栏时没有保存按钮 ⇒ 边写边存
-              if (isEmbedded) scheduleAutoSave()
+              if (isEmbedded) {
+                setDirty(true)
+                scheduleAutoSave()
+              }
             }}
             onCaretMove={scheduleGhost}
           />

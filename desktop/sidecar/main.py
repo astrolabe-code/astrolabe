@@ -1329,7 +1329,9 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         p = _project(m.group(1))
         if not p:
             return bad("项目不存在", 404)
-        data_dir = p["data"]
+        # ⚠ p 是 sqlite3.Row（store.find_project 的结果），列名是 `dir`；
+        #   `data` 是 projectstore 那份 dict 的键 —— 两者别混（踩过 IndexError）
+        data_dir = str(p["dir"])
         pid = int(p["id"])
         no = int(body.get("no") or 0)
 

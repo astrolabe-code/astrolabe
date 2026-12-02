@@ -101,11 +101,18 @@ def read(path: str) -> str:
 
 
 def write(path: str, text: str) -> int:
-    """写整份仿写，返回字节数（空文本也建文件 —— 用户可能就是先占个位）"""
+    """写整份仿写，返回字节数（空文本也建文件 —— 用户可能就是先占个位）。
+
+    ★★ **原子写**：先写 `.tmp` 再 `os.replace`（同一文件系统内是原子的）
+       ⛔ 不能直接覆盖 —— 写到一半崩溃/断电 ⇒ 文件半截，用户的代码就毁了。
+       和 notefile.write_file 同一个口径。
+    """
     os.makedirs(os.path.dirname(path), exist_ok=True)
     data = str(text if text is not None else "").encode("utf-8")
-    with open(path, "wb") as f:
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
         f.write(data)
+    os.replace(tmp, path)
     return len(data)
 
 

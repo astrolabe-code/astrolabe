@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import atexit
 import os
 import re
 import shutil
@@ -50,6 +51,7 @@ import ai_core.client as ai
 from ai_core.provider import reset_clients as _reset_ai_clients
 import contextpack
 import qa
+import worker_host
 from ai_core.events import _ask_events
 from ai_core.concepts_prompt import build_concepts_messages, clean_concepts
 from ai_core.log import _log
@@ -234,6 +236,24 @@ def ok(data) -> tuple[int, dict]:
 def bad(msg: str, code: int = 400) -> tuple[int, dict]:
     return code, {"ok": False, "error": msg}
 
+
+# ============================================================================
+# worker 进程（2026-12-02：按功能拆分，保护数据库 + 不阻塞主循环）
+# ============================================================================
+# ★ AI 全部搬到独立进程：它不碰任何数据库，崩了也只是少了 AI 功能。
+#   core 只负责「查上下文 → 交给 worker → 拿结果」，⛔ 不再自己调 LLM。
+_AI_WORKER = worker_host.Worker("ai")
+
+
+def _shutdown_workers() -> None:
+    """★ 退出时收掉所有 worker —— ⛔ 别在用户机器上留孤儿进程。"""
+    try:
+        _AI_WORKER.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+atexit.register(_shutdown_workers)
 
 # ---------------------------------------------------------------- 路由
 
@@ -1093,17 +1113,14 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
     # ★★ AI：配置读写与连通性探测（⛔ key 明文永不出这个进程）
     m = R_AICFG.match(path)
     if m:
-        if method == "GET":
-            return ok(ai.public())
-        if method == "POST":
-            try:
-                result = ai.save(body)
-                # ★ 配置已落盘 ⇒ 旧连接立即失效（⛔ 不要等到下次请求才换）
-                #   指纹本身也会检测到变化，这里只是让旧连接立刻释放。
-                _reset_ai_clients()
-                return ok(result)
-            except Exception as exc:  # noqa: BLE001
-                return bad(f"保存失败：{ai.redact(exc)}", 500)
+        try:
+            if method == "GET":
+                return ok(_AI_WORKER.request("config_get"))
+            if method == "POST":
+                # ★ 配置写在 ai.json（不是数据库），worker 自己保会话即可
+                return ok(_AI_WORKER.request("config_save", {"patch": body}))
+        except Exception as exc:  # noqa: BLE001
+            return bad(f"保存失败：{ai.redact(exc)}", 500)
         return bad("不支持的方法", 405)
 
     # ★★ AI：拉模型列表（前端「模型」下拉用；失败不报错，允许手输）
@@ -1112,7 +1129,9 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         if method != "POST":
             return bad("不支持的方法", 405)
         try:
-            return ok(ai.list_models(str(body.get("provider") or "")))
+            return ok(
+                _AI_WORKER.request("models", {"provider": str(body.get("provider") or "")})
+            )
         except Exception as exc:  # noqa: BLE001
             return bad(f"拉取失败：{ai.redact(exc)}", 500)
 
@@ -1183,9 +1202,11 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             text = str(body.get("body") or "").strip()
             if not text:
                 return bad("正文为空")
-            messages = ai.build_title_messages(text, str(body.get("kind") or ""))
-            title = ai.clean_title(ai.chat_once(messages, max_tokens=40))
-            return ok({"title": title})
+            return ok(
+                _AI_WORKER.request(
+                    "title", {"body": text, "kind": str(body.get("kind") or "")}
+                )
+            )
         except Exception as exc:  # noqa: BLE001
             return bad(f"起标题失败：{ai.redact(exc)}", 500)
 
@@ -1534,9 +1555,24 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             before = str(body.get("before") or "")
             if not before.strip():
                 return bad("还没有可续写的内容")
+            # ★ 上下文由 core 查好（worker 不碰库），再交给 AI 进程
+            node = graphdb.get_code(ROOT, vid)
+            if not node:
+                return bad("节点不存在", 404)
+            snippet, lang, up, down, _samples = _node_context(p, node)
             return ok(
-                _complete(
-                    p, vid, before, str(body.get("doc") or ""), str(body.get("kind") or "")
+                _AI_WORKER.request(
+                    "complete",
+                    {
+                        "node": node,
+                        "snippet": snippet,
+                        "lang": lang,
+                        "up": up,
+                        "down": down,
+                        "doc": str(body.get("doc") or ""),
+                        "before": before,
+                        "kind": str(body.get("kind") or ""),
+                    },
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -1548,7 +1584,9 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         if method != "POST":
             return bad("不支持的方法", 405)
         try:
-            return ok(ai.probe(str(body.get("provider") or "")))
+            return ok(
+                _AI_WORKER.request("probe", {"provider": str(body.get("provider") or "")})
+            )
         except Exception as exc:  # noqa: BLE001
             return bad(f"探测失败：{ai.redact(exc)}", 500)
 
@@ -2066,6 +2104,17 @@ def _run_stream(rid, method: str, path: str, body) -> None:
 
 
 def main() -> None:
+    # ★★ 打包后靠 exe 自调用启动 worker（⛔ 不用 multiprocessing，避开 freeze_support）
+    #   `Astrolabe.exe --worker=ai` ⇒ 本进程变成 AI worker
+    for arg in sys.argv[1:]:
+        if arg.startswith("--worker="):
+            import importlib
+
+            name = arg.split("=", 1)[1].strip()
+            mod = importlib.import_module(f"{name}_worker")
+            mod.main()
+            return
+
     # ★ 强制 utf-8：Windows 控制台默认 cp936，中文会乱码
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")

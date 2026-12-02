@@ -1656,8 +1656,11 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             if node is None:
                 return bad("必须指定 node_vid（笔记挂在哪个节点下）")
             text = str(body.get("body") or "")
-            if not text.strip():
-                return bad("正文不能为空")
+            # ★★ 允许空正文（所有者 2026-12-02）：
+            #   侧栏「新建小结」是**先建空文件、再进编辑器写** ——
+            #   和仿写（新建空文件）保持同一套保存逻辑：
+            #   分配编号 → 定文件位置 → 写文件 → 写索引，只是目录不同。
+            #   ⛔ 之前用「正文不能为空」挡住，导致笔记和仿写两套流程。
 
             # ★ 编号单调 + 文件名再兜一层：万一磁盘上已经有同名文件，继续往后取号
             #   （⛔ 绝不覆盖已有笔记 —— 那是用户写的东西）
@@ -1679,7 +1682,11 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
                 "node": node["name"] or "",
                 "anchor": f"{node['rel_path']}:{node['line']}" if node["rel_path"] else "",
                 # ★ 名字留空 ⇒ 从正文推（`D112`）；用户写了就用用户的
-                "title": str(body.get("title") or "").strip() or autotitle.auto_title(text),
+                "title": (
+                    str(body.get("title") or "").strip()
+                    or autotitle.auto_title(text)
+                    or "未命名"      # 空正文 + 没给标题（侧栏新建时就是这种）
+                ),
                 "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 # ⚠ 原先是 p["dir"]（目录名，已废弃）⇒ 改用项目名，人读更有意义
                 "project": str(p["name"] or ""),

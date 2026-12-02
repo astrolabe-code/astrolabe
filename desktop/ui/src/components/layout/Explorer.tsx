@@ -210,6 +210,12 @@ export default function Explorer({
                     color: 'var(--text, #334155)', cursor: 'pointer',
                   }}
                   onClick={() => setOpenKind(isOpen ? null : k)}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    // ⛔ 不要冒泡到 Section
+                    e.stopPropagation()
+                    setNoteMenu({ x: e.clientX, y: e.clientY, kind: k })
+                  }}
                   onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = 'var(--hover, #f8fafc)' }}
                   onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = 'transparent' }}
                 >
@@ -461,6 +467,63 @@ export default function Explorer({
                 </div>
               </>
             )}
+          </div>
+        )}
+
+        {/* ★ 笔记分组右键菜单：给这一类新建一篇（和仿写一样先建空文件） */}
+        {noteMenu && (
+          <div
+            style={{
+              position: 'fixed', left: noteMenu.x, top: noteMenu.y, zIndex: 1000,
+              background: '#fff', color: '#1f2937', border: '1px solid #d1d5db',
+              borderRadius: 6, boxShadow: '0 4px 16px rgba(0,0,0,.2)',
+              padding: '4px 0', minWidth: 160, fontSize: 12,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              onClick={() => {
+                const k = noteMenu.kind
+                const label = KIND_META[k]?.label || k
+                setNoteMenu(null)
+                const vid = selectedVid
+                if (vid == null) {
+                  setImitErr('先在图谱里选一个节点（笔记要挂在节点下）')
+                  return
+                }
+                // ★★ 和仿写同一套：先建空文件（后端分配编号 + 落盘 + 写索引），
+                //   再打开编辑页写内容。⛔ 不再「先跳页、保存时才建」。
+                void (async () => {
+                  try {
+                    const r = await personalApi.createNote(projectRef, {
+                      node_id: vid,
+                      kind: k,
+                      title: label,
+                      body: '',
+                    } as never)
+                    const ref = String(
+                      (r as { note?: { ref?: string } })?.note?.ref || '',
+                    )
+                    if (!ref) return
+                    nav(
+                      `/p/${encodeURIComponent(projectRef)}/notes/${encodeURIComponent(ref)}/edit` +
+                        `?from=${encodeURIComponent(loc.pathname)}`,
+                    )
+                  } catch (e) {
+                    setImitErr(String((e as Error)?.message || e))
+                  }
+                })()
+              }}
+              style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = '#eff6ff'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'transparent'
+              }}
+            >
+              新建{KIND_META[noteMenu.kind]?.label || noteMenu.kind}
+            </div>
           </div>
         )}
     </div>

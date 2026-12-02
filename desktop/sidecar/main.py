@@ -144,16 +144,9 @@ def _note_origin(v) -> str:
 def _stats(project) -> dict:
     """项目规模：节点数来自图库，笔记统计来自 SQLite。"""
     pid = project["id"]
-    by_kind = {
-        r["kind"]: r["c"]
-        for r in CONN.execute(
-            "SELECT kind, COUNT(*) AS c FROM note WHERE project_id = ? GROUP BY kind", (pid,)
-        ).fetchall()
-    }
-    summary = CONN.execute(
-        "SELECT COUNT(DISTINCT node_vid) AS c FROM note WHERE project_id = ? AND kind = 'summary'",
-        (pid,),
-    ).fetchone()["c"]
+    # ★ 统计口径全部收在 store 里（拆 db 进程时 core 不该再写 SQL）
+    by_kind = store.notes_by_kind(CONN, pid)
+    summary = store.summarized_node_count(CONN, pid)
     c = graphdb.counts(ROOT)
     return {
         "nodes": c["code"] - c["dirs"],
@@ -214,7 +207,7 @@ def _activate(entry: dict) -> None:
     _ai_context.bind(ROOT, CONN)
 
     # ★ 索引重建时，项目行也在库里（一个数据目录只有一个项目）⇒ 得补回来
-    if CONN.execute("SELECT 1 FROM project LIMIT 1").fetchone() is None:
+    if not store.has_project_row(CONN):
         row = store.get_or_create_project(
             CONN, entry.get("name") or "", entry.get("root") or "", ref=entry["ref"]
         )
@@ -315,20 +308,8 @@ def _data_dir_is_ours(data_dir: str, code_root: str) -> bool:
  ```\n
     ⚠ 宁可多问一句，也不要往别人的数据目录里写东西。
     """
-    db = os.path.join(data_dir, "index.db")
-    if not os.path.isfile(db):
-        return False
-    try:
-        import sqlite3 as _s
-
-        c = _s.connect(f"file:{db}?mode=ro", uri=True)
-        try:
-            row = c.execute("SELECT root FROM project LIMIT 1").fetchone()
-        finally:
-            c.close()
-        return bool(row) and os.path.abspath(str(row[0] or "")) == os.path.abspath(code_root)
-    except Exception:  # noqa: BLE001
-        return False
+    root = store.peek_root(data_dir)   # ★ 只读探测，收在 store 里
+    return bool(root) and os.path.abspath(root) == os.path.abspath(code_root)
 
 
 def _split_query(path: str) -> tuple[str, dict]:
@@ -431,7 +412,7 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         for it in items:
             try:
                 _activate(it)
-                total_notes += CONN.execute("SELECT COUNT(*) AS c FROM note").fetchone()["c"]
+                total_notes += store.all_note_count(CONN)
             except Exception:  # noqa: BLE001
                 continue
         return ok({"dataDir": _data_dir(), "projects": items, "notes": total_notes})
@@ -543,9 +524,7 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
                     d["parse_state"] = st[0]
                     d["parse_error"] = st[1]
                     d["node_count"] = graphdb.counts(it.get("data") or "")["code"]
-                    d["note_count"] = CONN.execute(
-                        "SELECT COUNT(*) AS c FROM note WHERE project_id = ?", (row["id"],)
-                    ).fetchone()["c"]
+                    d["note_count"] = store.note_count(CONN, row["id"])
                     items.append(d)
                 except Exception:  # noqa: BLE001
                     continue
@@ -790,9 +769,7 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         entry = projectstore.get(m.group(1)) or {}
         st = _stats(p)
         pstate = store.parse_state_of(CONN, p["id"])
-        notes = CONN.execute(
-            "SELECT COUNT(*) AS c FROM note WHERE project_id = ?", (p["id"],)
-        ).fetchone()["c"]
+        notes = store.note_count(CONN, p["id"])
         manual = graphdb.manual_ids(ROOT)
         return ok(
             {
@@ -857,20 +834,10 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         try:
             _graph_ready(p)
             c = graphdb.counts(ROOT)
-            # ★★ AI 草稿不算「写过」——它需要作者确认（改成 human / ai-edited）
-            NOT_DRAFT = " AND COALESCE(origin, 'human') <> 'ai-draft'"
-            noted = CONN.execute(
-                "SELECT COUNT(DISTINCT node_vid) AS c FROM note WHERE project_id = ?"
-                + NOT_DRAFT,
-                (p["id"],),
-            ).fetchone()["c"]
-            summary = CONN.execute(
-                "SELECT COUNT(DISTINCT node_vid) AS c FROM note "
-                "WHERE project_id = ? AND kind = 'summary'" + NOT_DRAFT,
-                (p["id"],),
-            ).fetchone()["c"]
+            # ★★ AI 草稿不算「写过」——口径定义在 store.progress_counts 里
+            pc = store.progress_counts(CONN, p["id"])
             return ok(
-                {"nodes": c["code"] - c["dirs"], "noted": int(noted), "summary": int(summary)}
+                {"nodes": c["code"] - c["dirs"], "noted": pc["noted"], "summary": pc["summary"]}
             )
         except GraphSyncError as exc:
             return bad(str(exc), 500)
@@ -1632,12 +1599,7 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         if not p:
             return bad("项目不存在", 404)
         vid = int(body.get("vid") or 0)
-        rows = CONN.execute(
-            """SELECT name, type_text, line FROM node_field
-               WHERE project_id = ? AND owner_vid = ? ORDER BY line, id""",
-            (p["id"], vid),
-        ).fetchall()
-        return ok({"vid": vid, "items": [dict(r) for r in rows]})
+        return ok({"vid": vid, "items": store.fields_of(CONN, p["id"], vid)})
 
     m = R_NODES.match(path)
     if m:

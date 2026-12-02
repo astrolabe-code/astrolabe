@@ -330,6 +330,110 @@ def next_no(conn: sqlite3.Connection) -> int:
     return nxt
 
 
+# ---------------------------------------------------------------- 统计
+# ★★ 为什么这些统计要收进 store（而不是 main.py 里写裸 SQL）：
+#   拆 db 进程时，core 侧要能**只通过接口**拿到所有数据，
+#   任何散在 main.py 里的 `CONN.execute` 都会变成跨进程调用的破口。
+
+def peek_root(data_dir: str) -> str | None:
+    """**只读**看一眼 `index.db` 里记录的源码目录（⛔ 不建表、不写任何东西）。
+
+    ★ 用于「这个数据目录是不是我们的」判断 ——
+      宁可多问一句，也不要往别人的目录里写东西。
+    ★ 所以这里不能走 `connect()`：那会 makedirs + executescript。
+    """
+    db = os.path.join(data_dir, "index.db")
+    if not os.path.isfile(db):
+        return None
+    try:
+        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            row = c.execute("SELECT root FROM project LIMIT 1").fetchone()
+        finally:
+            c.close()
+    except Exception:  # noqa: BLE001 —— 打不开/不是我们的结构
+        return None
+    if not row:
+        return None
+    return str(row[0] or "")
+
+
+def has_project_row(conn: sqlite3.Connection) -> bool:
+    """库里有没有项目行。
+
+    ★ `_activate()` 用它判断「这个库是空的（索引丢了/刚建）」——
+      ⛔ 不要在外面写裸 SQL：拆 db 进程后 core 里不该再出现 `CONN.execute`。
+    """
+    return conn.execute("SELECT 1 FROM project LIMIT 1").fetchone() is not None
+
+
+def notes_by_kind(conn: sqlite3.Connection, pid: int) -> dict[str, int]:
+    """每类笔记各几篇（`{kind: count}`）。"""
+    return {
+        str(r["kind"]): int(r["c"])
+        for r in conn.execute(
+            "SELECT kind, COUNT(*) AS c FROM note WHERE project_id = ? GROUP BY kind",
+            (int(pid),),
+        ).fetchall()
+    }
+
+
+def summarized_node_count(conn: sqlite3.Connection, pid: int) -> int:
+    """**写过小结**的节点数（同一节点多篇小结只算一次）。"""
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT node_vid) AS c FROM note "
+        "WHERE project_id = ? AND kind = 'summary'",
+        (int(pid),),
+    ).fetchone()
+    return int(row["c"] if row else 0)
+
+
+def note_count(conn: sqlite3.Connection, pid: int) -> int:
+    """某个项目的笔记篇数。"""
+    row = conn.execute(
+        "SELECT COUNT(*) AS c FROM note WHERE project_id = ?", (int(pid),)
+    ).fetchone()
+    return int(row["c"] if row else 0)
+
+
+def all_note_count(conn: sqlite3.Connection) -> int:
+    """当前库里**全部**笔记篇数（一个库只有一个项目，供「总量」用）。"""
+    row = conn.execute("SELECT COUNT(*) AS c FROM note").fetchone()
+    return int(row["c"] if row else 0)
+
+
+def progress_counts(conn: sqlite3.Connection, pid: int) -> dict:
+    """写作进度：`{noted, summary}`（都按**节点数**去重）。
+
+    ★★ AI 草稿不算「写过」—— 它需要作者确认（改成 human / ai-edited）。
+       这个口径只能和 SQL 一起定义，⛔ 不能让调用方自己拼字符串。
+    """
+    not_draft = " AND COALESCE(origin, 'human') <> 'ai-draft'"
+    noted = conn.execute(
+        "SELECT COUNT(DISTINCT node_vid) AS c FROM note WHERE project_id = ?" + not_draft,
+        (int(pid),),
+    ).fetchone()
+    summary = conn.execute(
+        "SELECT COUNT(DISTINCT node_vid) AS c FROM note "
+        "WHERE project_id = ? AND kind = 'summary'" + not_draft,
+        (int(pid),),
+    ).fetchone()
+    return {
+        "noted": int(noted["c"] if noted else 0),
+        "summary": int(summary["c"] if summary else 0),
+    }
+
+
+def fields_of(conn: sqlite3.Connection, pid: int, vid: int) -> list[dict]:
+    """某个节点下的字段/成员（改图面板用）。"""
+    rows = conn.execute(
+        """SELECT name, type_text, line FROM node_field
+           WHERE project_id = ? AND owner_vid = ? ORDER BY line, id""",
+        (int(pid), int(vid)),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def notes_of(conn: sqlite3.Connection, project_id: int, node_vid: int | None = None) -> list[dict]:
     sql = """SELECT n.*, '' AS node_name, '' AS file_path,
                     0 AS line

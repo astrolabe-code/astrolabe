@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ChevronDown,
@@ -15,6 +15,7 @@ import {
 import type { GraphNode } from '../../lib/mergeGraph'
 import { errorMessage } from '../../api/errors'
 import { langFromPath } from '../../api/code'
+import { personalApi } from '../../api/personal'
 import CuratePanel from './CuratePanel'
 import { useFullGraph } from '../../query/graph'
 import { useProject } from '../../query/projects'
@@ -368,6 +369,8 @@ export default function ProjectGraphPage() {
    */
   type Imit = {
     id: string
+    /** ★ 后端编号（保存/删除都靠它，永不复用） */
+    no: number
     name: string
     initial: string
     text: string
@@ -381,33 +384,78 @@ export default function ProjectGraphPage() {
     imitsRef.current = imits
   }, [imits])
 
-  // ★ 侧栏「仿写 → 新建文件」⇒ 开空白文件；同名已开过就切过去
+  // ★ 侧栏「仿写」点一个文件（或新建后）⇒ 右栏打开它
   useEffect(() => {
     patchRibbon({
-      openImitation: (vid: number, filename: string) => {
-        const exist = imitsRef.current.find((x) => x.name === filename)
+      openImitation: (meta) => {
+        const exist = imitsRef.current.find((x) => x.no === meta.no)
         if (exist) {
           setActiveTab(exist.id)
           return
         }
-        const n = g?.nodes?.find((x) => x.vid === vid)
-        const id = `imit-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+        const n = g?.nodes?.find((x) => x.vid === meta.node_vid)
+        const id = `imit-${meta.no}`
         setImits((prev) => [
           ...prev,
           {
             id,
-            name: filename,
-            initial: '',
+            no: meta.no,
+            name: meta.name,
+            initial: '',      // 先空，读到内容后再灌
             text: '',
-            lang: langFromPath(filename) || 'text',
-            nodeName: n?.name || String(vid),
+            lang: meta.lang || langFromPath(meta.name) || 'text',
+            nodeName: n?.name || String(meta.node_vid),
           },
         ])
         setActiveTab(id)
+        // ★ 从磁盘读内容（文件是真相）
+        void (async () => {
+          try {
+            const r = await personalApi.readImitation(projectRef, meta.no)
+            setImits((prev) =>
+              prev.map((x) =>
+                x.id === id ? { ...x, initial: r.text || '', text: r.text || '' } : x,
+              ),
+            )
+          } catch {
+            setImits((prev) =>
+              prev.map((x) => (x.id === id ? { ...x, initial: '', text: '' } : x)),
+            )
+          }
+        })()
       },
     })
     return () => clearRibbon(['openImitation'])
-  }, [g])
+  }, [g, projectRef])
+
+  /**
+   * ★ 防抖保存：停止输入 800ms 后写盘。
+   *   ⛔ 不要每按一键就 POST（一次保存 = 一次磁盘写 + 一次 SQLite 更新）。
+   */
+  const saveTimer = useRef<number | undefined>(undefined)
+  const saveImit = useCallback(
+    (id: string) => {
+      const cur = imitsRef.current.find((x) => x.id === id)
+      if (!cur) return
+      if (cur.text === cur.initial) return   // 没改就不写
+      const text = cur.text
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = window.setTimeout(() => {
+        void (async () => {
+          try {
+            await personalApi.saveImitation(projectRef, cur.no, text)
+            // ★ 记住已保存内容，避免下次重复写
+            setImits((prev) =>
+              prev.map((x) => (x.id === id ? { ...x, initial: text } : x)),
+            )
+          } catch {
+            /* 静默：下次输入还会再存一次 */
+          }
+        })()
+      }, 800)
+    },
+    [projectRef],
+  )
 
   /** 当前激活的仿写（null = 源码 tab） */
   const activeImit = activeTab === 'source' ? null : imits.find((x) => x.id === activeTab) || null
@@ -937,11 +985,12 @@ export default function ProjectGraphPage() {
                 nameOf={(v) => nameMap.get(v) || String(v)}
                 onPickNode={(v) => { setSelectedVid(v); setFocusVid(v) }}
                 imitation={activeImit}
-                onImitationChange={(text) =>
+                onImitationChange={(text) => {
                   setImits((prev) =>
                     prev.map((x) => (x.id === activeTab ? { ...x, text } : x)),
                   )
-                }
+                  saveImit(activeTab)
+                }}
                 tabs={tabs}
                 activeTab={activeTab}
                 onSelectTab={setActiveTab}

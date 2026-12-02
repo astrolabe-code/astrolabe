@@ -87,6 +87,26 @@ CREATE TABLE IF NOT EXISTS note (
 CREATE UNIQUE INDEX IF NOT EXISTS ix_note_no ON note (no);
 CREATE INDEX IF NOT EXISTS ix_note_node ON note (project_id, node_vid);
 
+-- ★★ 仿写：用户用别的语言重写某个节点。
+--   ⚠ 和 note 一样「**文件是真相、本表是索引**」：
+--     删掉 index.db 重扫 `imitations/*.go` 就能重建。
+--   ⚠ `no` 是编号（单调递增、**永不复用**）——文件名 `0001-main.go` 的前缀就是它，
+--     用户改名前缀不动，所以重名不会撞（名下带编号）。
+CREATE TABLE IF NOT EXISTS imitation (
+  id          INTEGER PRIMARY KEY,
+  project_id  INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  node_vid    INTEGER NOT NULL,        -- 仿写的是哪个节点
+  no          INTEGER NOT NULL,        -- 编号：永不复用，文件名前缀
+  name        TEXT NOT NULL,           -- 用户起的名字（含后缀，如 main.go）
+  rel_path    TEXT NOT NULL,           -- imitations/0001-main.go
+  lang        TEXT NOT NULL DEFAULT '', -- 由后缀推断，给编辑器做高亮
+  size        INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_imitation_no ON imitation (no);
+CREATE INDEX IF NOT EXISTS ix_imitation_node ON imitation (project_id, node_vid);
+
 -- ★★ 修补日志：谁 / 何时 / 改了什么 / **为什么**（`reason` 必填，见 `curate.py` 口径）
 -- ★ 键值元数据：目前只放 `next_no`（编号单调递增，**永不复用**）
 CREATE TABLE IF NOT EXISTS meta (
@@ -342,6 +362,83 @@ def find_note(conn: sqlite3.Connection, ref: str) -> dict | None:
 def delete_note(conn: sqlite3.Connection, ref: str) -> None:
     with conn:
         conn.execute("DELETE FROM note WHERE ref = ?", (ref,))
+
+
+def next_imitation_no(conn: sqlite3.Connection) -> int:
+    """★★ 下一个仿写编号 —— **单调递增，永不复用**
+
+    ⚠ 和 `next_no()` 同一个道理：`MAX(no)+1` 会在删掉最后一个之后回收编号，
+      导致新文件与 `imitations/` 里已有的（或回收站里的）撞名。
+    ⚠ 计数器 key 与笔记**分开**（`next_imitation_no`），否则两种编号互相跳号。
+    """
+    row = conn.execute(
+        "SELECT value FROM meta WHERE key = 'next_imitation_no'"
+    ).fetchone()
+    cur = int(row["value"]) if row else 0
+    floor = int(
+        conn.execute("SELECT COALESCE(MAX(no), 0) AS n FROM imitation").fetchone()["n"]
+    )
+    nxt = max(cur, floor) + 1
+    with conn:
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('next_imitation_no', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(nxt),),
+        )
+    return nxt
+
+
+def imitations_of(
+    conn: sqlite3.Connection, project_id: int, node_vid: int | None = None
+) -> list[dict]:
+    sql = "SELECT * FROM imitation WHERE project_id = ?"
+    args: list = [project_id]
+    if node_vid is not None:
+        sql += " AND node_vid = ?"
+        args.append(node_vid)
+    sql += " ORDER BY no"
+    return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def find_imitation(
+    conn: sqlite3.Connection, project_id: int, no: int
+) -> dict | None:
+    r = conn.execute(
+        "SELECT * FROM imitation WHERE project_id = ? AND no = ?",
+        (project_id, int(no)),
+    ).fetchone()
+    return dict(r) if r else None
+
+
+def insert_imitation(conn: sqlite3.Connection, row: dict) -> None:
+    cols = (
+        "project_id", "node_vid", "no", "name", "rel_path",
+        "lang", "size", "created_at", "updated_at",
+    )
+    with conn:
+        conn.execute(
+            f"INSERT INTO imitation ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+            tuple(row.get(c) for c in cols),
+        )
+
+
+def update_imitation(conn: sqlite3.Connection, project_id: int, no: int, **fields) -> None:
+    if not fields:
+        return
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with conn:
+        conn.execute(
+            f"UPDATE imitation SET {sets} WHERE project_id = ? AND no = ?",
+            (*fields.values(), project_id, int(no)),
+        )
+
+
+def delete_imitation(conn: sqlite3.Connection, project_id: int, no: int) -> None:
+    with conn:
+        conn.execute(
+            "DELETE FROM imitation WHERE project_id = ? AND no = ?",
+            (project_id, int(no)),
+        )
 
 
 CURATE_ACTIONS = (

@@ -76,6 +76,7 @@ HIDDEN = [
     "library",
     "store",
     "notefile",
+    "imitation",
     "indexer",
     "autotitle",
     "parser_bridge",

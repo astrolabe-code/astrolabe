@@ -140,6 +140,21 @@ export function toProjectSummary(raw: any, stats?: any): any {
 
 // ★ 思考白板布局（存后端；pos/board/sizes 用卡片 localId 作 key，与历史 localStorage 形态一致）
 /** 学习路径：给 AI 的候选节点 */
+export interface ImitationMeta {
+  id?: number
+  project_id?: number
+  node_vid: number
+  no: number
+  /** 用户起的名字（含后缀，如 main.go） */
+  name: string
+  /** imitations/0001-main.go */
+  rel_path: string
+  lang: string
+  size: number
+  created_at?: string
+  updated_at?: string
+}
+
 export interface LearningCandidate {
   vid: number
   kind: string
@@ -336,6 +351,35 @@ export const personalApi = {
     saveQuiz: (ref: string, vid: number, quiz: string) =>
       post<{ vid: number; saved: boolean }>(
         `/api/projects/${encodeURIComponent(ref)}/quiz/`, { vid, quiz },
+      ),
+
+    /**
+     * ★ 仿写：文件在 `<数据目录>/imitations/0001-main.go`，这里是存取接口。
+     *   编号由后端分配（永不复用），所以同名文件不会互相覆盖。
+     */
+    listImitations: (ref: string, vid?: number) =>
+      get<{ items: ImitationMeta[] }>(
+        `/api/projects/${encodeURIComponent(ref)}/imitations/${
+          vid ? `?vid=${vid}` : ''
+        }`,
+      ),
+    readImitation: (ref: string, no: number) =>
+      get<ImitationMeta & { text: string }>(
+        `/api/projects/${encodeURIComponent(ref)}/imitations/?no=${no}`,
+      ),
+    createImitation: (ref: string, vid: number, name: string) =>
+      post<ImitationMeta>(
+        `/api/projects/${encodeURIComponent(ref)}/imitations/`,
+        { vid, name },
+      ),
+    saveImitation: (ref: string, no: number, text: string) =>
+      post<{ no: number; saved: boolean; size: number }>(
+        `/api/projects/${encodeURIComponent(ref)}/imitations/`,
+        { no, text },
+      ),
+    deleteImitation: (ref: string, no: number) =>
+      del<{ no: number; deleted: boolean }>(
+        `/api/projects/${encodeURIComponent(ref)}/imitations/?no=${no}`,
       ),
 
 

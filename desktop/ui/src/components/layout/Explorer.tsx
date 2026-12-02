@@ -4,13 +4,14 @@
  * 设计（见原型）：像 VS Code 的侧边栏 —— 一个面板里放多个分组，
  * ⛔ 不再用图标栏切换「代码/笔记」（用户：一眼就能看出来，没必要）。
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Note, NoteKind } from '../../api/types'
 import type { FileTreeData, FileTreeNode } from '../../api/code'
 import { useNotes } from '../../query/notes'
 import { KIND_META, NOTE_KINDS } from '../../lib/kindMeta'
 import { useCollapsed } from '../../lib/useCollapsed'
 import { ribbonActions } from '../../lib/ribbonBus'
+import { personalApi, type ImitationMeta } from '../../api/personal'
 import { FileCode2 } from 'lucide-react'
 import FileTree from '../../pages/code/FileTree'
 import NodeList from '../../pages/project/NodeList'
@@ -102,8 +103,9 @@ export default function Explorer({
   const [openKind, setOpenKind] = useState<NoteKind | null>(null)
   /** ★ 仿写：正在输入的文件名（null = 没在新建） */
   const [newImitation, setNewImitation] = useState<string | null>(null)
-  /** ★ 已新建的仿写文件名（本会话内，未接存储） */
-  const [imitNames, setImitNames] = useState<string[]>([])
+  /** ★ 当前节点的仿写文件（后端返回；编号由后端分配） */
+  const [imits, setImits] = useState<ImitationMeta[]>([])
+  const [imitErr, setImitErr] = useState('')
   /** ★ 仿写区右键菜单（像 VS Code 那样右键新建文件） */
   const [imitMenu, setImitMenu] = useState<{ x: number; y: number } | null>(null)
 
@@ -118,6 +120,25 @@ export default function Explorer({
   }, [notesQ.data])
 
   const total = notesQ.data?.length ?? 0
+
+  // ★ 切节点后刷新该节点的仿写列表
+  const refreshImits = useCallback(async () => {
+    if (selectedVid == null) {
+      setImits([])
+      return
+    }
+    try {
+      const r = await personalApi.listImitations(projectRef, selectedVid)
+      setImits(r.items || [])
+      setImitErr('')
+    } catch (e) {
+      setImitErr(String((e as Error)?.message || e))
+    }
+  }, [projectRef, selectedVid])
+
+  useEffect(() => {
+    void refreshImits()
+  }, [refreshImits])
 
   // ★ 右键菜单：点外面 / 按 Esc 关掉
   useEffect(() => {
@@ -212,7 +233,7 @@ export default function Explorer({
           <div style={{ padding: '6px 10px 10px', height: '100%', minHeight: 72 }}>
             {newImitation === null ? (
               <div style={{ fontSize: 10.5, color: 'var(--text-faint, #cbd5e1)', lineHeight: 1.9 }}>
-                {imitNames.length ? '' : '右键新建文件'}
+                {imits.length ? '' : '右键新建文件'}
               </div>
             ) : (
               <input
@@ -226,9 +247,24 @@ export default function Explorer({
                   if (!name) return
                   const vid = selectedVid
                   if (vid == null) return
-                  ribbonActions().openImitation?.(vid, name)
                   setNewImitation(null)
-                  setImitNames((prev) => (prev.includes(name) ? prev : [...prev, name]))
+                  // ★ 已存在同名就打开它，⛔ 不要又建一份（后端会给新编号，用户会困惑）
+                  const same = imits.find(
+                    (x) => x.name.toLowerCase() === name.toLowerCase(),
+                  )
+                  if (same) {
+                    ribbonActions().openImitation?.(same)
+                    return
+                  }
+                  void (async () => {
+                    try {
+                      const meta = await personalApi.createImitation(projectRef, vid, name)
+                      setImits((prev) => [...prev, meta])
+                      ribbonActions().openImitation?.(meta)
+                    } catch (e) {
+                      setImitErr(String((e as Error)?.message || e))
+                    }
+                  })()
                 }}
                 onBlur={() => setNewImitation(null)}
                 placeholder="文件名，如 main.go"
@@ -244,29 +280,34 @@ export default function Explorer({
                 先在图谱里选一个节点
               </div>
             )}
-            {imitNames.map((n) => (
+            {imits.map((it) => (
               <button
-                key={n}
+                key={it.no}
                 type="button"
                 className="code-tree-row"
-                title={n}
+                title={`${it.name}${it.lang ? `  (${it.lang})` : ''}`}
                 style={{ paddingLeft: 8 }}
-                onClick={() => selectedVid != null && ribbonActions().openImitation?.(selectedVid, n)}
+                onClick={() => ribbonActions().openImitation?.(it)}
               >
                 <span style={{ flex: 'none', width: 12 }} />
                 <span
                   style={{
                     flex: 'none', display: 'inline-flex',
-                    color: LANG_DOT[(n.split('.').pop() || '').toLowerCase()] || 'var(--text-faint, #93a2b8)',
+                    color: LANG_DOT[(it.name.split('.').pop() || '').toLowerCase()] || 'var(--text-faint, #93a2b8)',
                   }}
                 >
                   <FileCode2 size={13} />
                 </span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {n}
+                  {it.name}
                 </span>
               </button>
             ))}
+            {imitErr && (
+              <div style={{ padding: '4px 12px', fontSize: 10.5, color: 'var(--err, #dc2626)' }}>
+                {imitErr}
+              </div>
+            )}
           </div>
         </Section>
 

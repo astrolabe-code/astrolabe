@@ -44,6 +44,7 @@ import store
 import source
 import links
 import board
+import imitation
 import graphdb
 import ai_core.client as ai
 from ai_core.provider import reset_clients as _reset_ai_clients
@@ -252,6 +253,7 @@ R_AIRECOMMEND = re.compile(r"^/api/projects/([^/]+)/ai/recommend/$")
 R_AISCORE = re.compile(r"^/api/projects/([^/]+)/ai/score/$")
 R_CONCEPTS = re.compile(r"^/api/projects/([^/]+)/concepts/$")
 R_QUIZ = re.compile(r"^/api/projects/([^/]+)/quiz/$")
+R_IMIT = re.compile(r"^/api/projects/([^/]+)/imitations/$")
 R_PQA = re.compile(r"^/api/projects/([^/]+)/qa/$")
 R_AIASK = re.compile(r"^/api/projects/([^/]+)/ai/ask/$")
 R_AICANCEL = re.compile(r"^/api/projects/([^/]+)/ai/cancel/$")
@@ -1319,6 +1321,90 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         if method == "POST":
             saved = graphdb.set_quiz(ROOT, vid, str(body.get("quiz") or ""))
             return ok({"vid": vid, "saved": bool(saved)})
+        return bad("不支持的方法", 405)
+
+    # ★★ 仿写：文件在 `<数据目录>/imitations/0001-main.go`，SQLite 只做索引
+    m = R_IMIT.match(path)
+    if m:
+        p = _project(m.group(1))
+        if not p:
+            return bad("项目不存在", 404)
+        data_dir = p["data"]
+        pid = int(p["id"])
+        no = int(body.get("no") or 0)
+
+        # ── 读一份内容：GET ?no=1
+        if method == "GET" and no:
+            row = store.find_imitation(CONN, pid, no)
+            if not row:
+                return bad("仿写不存在", 404)
+            ap = os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
+            try:
+                text = imitation.read(ap)
+            except OSError:
+                # ⚠ 文件没了（用户手工删了）⇒ 索引该失效，说清楚而不是返回空
+                return bad("文件读不到（索引与目录不一致，可重新解析）", 500)
+            return ok({**row, "text": text})
+
+        # ── 列表：GET [?vid=]
+        if method == "GET":
+            vid = int(body.get("vid") or 0)
+            return ok({"items": store.imitations_of(CONN, pid, vid or None)})
+
+        # ── 新建：POST {vid, name, text?}
+        if method == "POST" and not no:
+            vid = int(body.get("vid") or 0)
+            name = str(body.get("name") or "").strip()
+            if not vid:
+                return bad("缺少 vid（仿写要挂在某个节点下）")
+            if not name:
+                return bad("文件名不能为空")
+            new_no = store.next_imitation_no(CONN)
+            rel = imitation.rel_path(new_no, name)
+            ap = os.path.join(data_dir, rel.replace("/", os.sep))
+            size = imitation.write(ap, str(body.get("text") or ""))
+            now = time.strftime("%Y-%m-%dT%H:%M:%S")
+            store.insert_imitation(
+                CONN,
+                {
+                    "project_id": pid,
+                    "node_vid": vid,
+                    "no": new_no,
+                    "name": imitation.safe_file_name(name),
+                    "rel_path": rel,
+                    "lang": imitation.lang_of(name),
+                    "size": size,
+                    "created_at": now,
+                    "updated_at": now,
+                },
+            )
+            _log("imitation: created", rel, "vid=", vid)
+            return ok(store.find_imitation(CONN, pid, new_no))
+
+        # ── 保存：POST {no, text}
+        if method == "POST":
+            row = store.find_imitation(CONN, pid, no)
+            if not row:
+                return bad("仿写不存在", 404)
+            ap = os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
+            size = imitation.write(ap, str(body.get("text") or ""))
+            store.update_imitation(
+                CONN, pid, no,
+                size=size, updated_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
+            )
+            return ok({"no": no, "saved": True, "size": size})
+
+        # ── 删除：DELETE ?no=1
+        if method == "DELETE":
+            row = store.find_imitation(CONN, pid, no)
+            if row:
+                imitation.delete(
+                    os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
+                )
+                store.delete_imitation(CONN, pid, no)
+                _log("imitation: deleted", row.get("rel_path"))
+            return ok({"no": no, "deleted": True})
+
         return bad("不支持的方法", 405)
 
     m = R_CONCEPTS.match(path)

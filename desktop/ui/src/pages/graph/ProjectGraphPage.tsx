@@ -444,6 +444,32 @@ export default function ProjectGraphPage() {
     return () => clearRibbon(['imitationRenamed', 'imitationDeleted'])
   }, [])
 
+  /** 保存失败的原因（空 = 正常） */
+  const [saveErr, setSaveErr] = useState('')
+
+  /**
+   * ★★ 立即保存（Ctrl+S / 切 tab 前调）。
+   *   ⛔ 静默失败是最糟的：用户以为存了，其实没存 —— 必须把错误显示出来。
+   */
+  const flushSave = useCallback(
+    async (id: string) => {
+      const cur = imitsRef.current.find((x) => x.id === id)
+      if (!cur) return
+      if (cur.text === cur.initial) return   // 没改就不写
+      const text = cur.text
+      try {
+        await personalApi.saveImitation(projectRef, cur.no, text)
+        setImits((prev) =>
+          prev.map((x) => (x.id === id ? { ...x, initial: text } : x)),
+        )
+        setSaveErr('')
+      } catch (e) {
+        setSaveErr(`保存失败：${String((e as Error)?.message || e)}`)
+      }
+    },
+    [projectRef],
+  )
+
   /**
    * ★ 防抖保存：停止输入 800ms 后写盘。
    *   ⛔ 不要每按一键就 POST（一次保存 = 一次磁盘写 + 一次 SQLite 更新）。
@@ -451,27 +477,37 @@ export default function ProjectGraphPage() {
   const saveTimer = useRef<number | undefined>(undefined)
   const saveImit = useCallback(
     (id: string) => {
-      const cur = imitsRef.current.find((x) => x.id === id)
-      if (!cur) return
-      if (cur.text === cur.initial) return   // 没改就不写
-      const text = cur.text
       window.clearTimeout(saveTimer.current)
       saveTimer.current = window.setTimeout(() => {
-        void (async () => {
-          try {
-            await personalApi.saveImitation(projectRef, cur.no, text)
-            // ★ 记住已保存内容，避免下次重复写
-            setImits((prev) =>
-              prev.map((x) => (x.id === id ? { ...x, initial: text } : x)),
-            )
-          } catch {
-            /* 静默：下次输入还会再存一次 */
-          }
-        })()
+        void flushSave(id)
       }, 800)
     },
-    [projectRef],
+    [flushSave],
   )
+
+  // ★ Ctrl+S 立即保存（习惯性按 Ctrl+S 的人不该被晾着）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return
+      if (activeTab === 'source') return
+      e.preventDefault()
+      window.clearTimeout(saveTimer.current)
+      void flushSave(activeTab)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [activeTab, flushSave])
+
+  // ★ 切 tab 前把没写的存掉（否则切走再切回来才能看到内容，容易丢）
+  const lastTabRef = useRef<string>(activeTab)
+  useEffect(() => {
+    const prev = lastTabRef.current
+    if (prev !== activeTab && prev !== 'source') {
+      window.clearTimeout(saveTimer.current)
+      void flushSave(prev)
+    }
+    lastTabRef.current = activeTab
+  }, [activeTab, flushSave])
 
   /** 当前激活的仿写（null = 源码 tab） */
   const activeImit = activeTab === 'source' ? null : imits.find((x) => x.id === activeTab) || null
@@ -484,8 +520,14 @@ export default function ProjectGraphPage() {
   /** tab 列表（源码不可关闭） */
   const tabs = useMemo(
     () => [
-      { id: 'source', name: sourceTabName, closeable: false },
-      ...imits.map((x) => ({ id: x.id, name: x.name, closeable: true })),
+      { id: 'source', name: sourceTabName, closeable: false, dirty: false },
+      ...imits.map((x) => ({
+        id: x.id,
+        name: x.name,
+        closeable: true,
+        // ★ 有未保存修改 ⇒ tab 上显示「●」（和 VS Code 的脏标记一致）
+        dirty: x.text !== x.initial,
+      })),
     ],
     [imits, sourceTabName],
   )
@@ -1011,9 +1053,13 @@ export default function ProjectGraphPage() {
                 activeTab={activeTab}
                 onSelectTab={setActiveTab}
                 onCloseTab={(id) => {
+                  // ★ 关掉前先把没写的存掉
+                  window.clearTimeout(saveTimer.current)
+                  void flushSave(id)
                   setImits((prev) => prev.filter((x) => x.id !== id))
                   setActiveTab((cur) => (cur === id ? 'source' : cur))
                 }}
+                saveError={saveErr}
               />
             )}
         </div>

@@ -35,10 +35,12 @@ interface Props {
   imitation: { id: string; name: string; initial: string; text: string; lang: string; nodeName: string } | null
   onImitationChange: (text: string) => void
   /** ★ 顶部 tab 栏（源码 + 各仿写文件） */
-  tabs: { id: string; name: string; closeable: boolean }[]
+  tabs: { id: string; name: string; closeable: boolean; dirty: boolean }[]
   activeTab: string
   onSelectTab: (id: string) => void
   onCloseTab: (id: string) => void
+  /** ★ 保存失败的原因（空 = 正常） */
+  saveError: string
 }
 
 const LOWER_LABEL: Record<LowerTab, string> = {
@@ -77,6 +79,7 @@ export default function RightSidebar({
   activeTab,
   onSelectTab,
   onCloseTab,
+  saveError,
 }: Props) {
   const [lower, setLower] = useState<LowerTab>('detail')
   const [lowerCollapsed, setLowerCollapsed] = useState(false)
@@ -277,6 +280,15 @@ export default function RightSidebar({
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {t.name}
                     </span>
+                    {/* ★ 未保存标记（和 VS Code 一样：● 表示还没写盘） */}
+                    {t.dirty && (
+                      <span
+                        title="有未保存的修改（Ctrl+S 立即保存）"
+                        style={{ flex: 'none', fontSize: 9, opacity: 0.75 }}
+                      >
+                        ●
+                      </span>
+                    )}
                     {t.closeable && (
                       <button
                         type="button"
@@ -306,6 +318,18 @@ export default function RightSidebar({
               })}
             </div>
 
+            {saveError && (
+              <div
+                style={{
+                  flex: 'none', padding: '3px 10px', fontSize: 11,
+                  color: 'var(--err, #dc2626)',
+                  background: 'rgba(220,38,38,.06)',
+                  borderBottom: '1px solid rgba(220,38,38,.15)',
+                }}
+              >
+                {saveError}
+              </div>
+            )}
             <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
               {imitation ? (
                 <CodeViewer text={imitation.initial} lang={imitation.lang}

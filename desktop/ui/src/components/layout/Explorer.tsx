@@ -5,6 +5,7 @@
  * ⛔ 不再用图标栏切换「代码/笔记」（用户：一眼就能看出来，没必要）。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import type { Note, NoteKind } from '../../api/types'
 import type { FileTreeData, FileTreeNode } from '../../api/code'
 import { useNotes } from '../../query/notes'
@@ -99,6 +100,8 @@ export default function Explorer({
   selectedVid,
   onSelectNode,
 }: ExplorerProps) {
+  const nav = useNavigate()
+  const loc = useLocation()
   const notesQ = useNotes(projectRef, { limit: 2000 })
   const [openKind, setOpenKind] = useState<NoteKind | null>(null)
   /** ★ 仿写：正在输入的文件名（null = 没在新建） */
@@ -118,6 +121,12 @@ export default function Explorer({
   } | null>(null)
   /** ★ 正在重命名的文件（行内输入） */
   const [renaming, setRenaming] = useState<{ no: number; value: string } | null>(null)
+  /** ★ 笔记分组的右键菜单（给某个类型新建笔记） */
+  const [noteMenu, setNoteMenu] = useState<{
+    x: number
+    y: number
+    kind: NoteKind
+  } | null>(null)
 
   const byKind = useMemo(() => {
     const m = new Map<NoteKind, Note[]>()
@@ -150,17 +159,20 @@ export default function Explorer({
     void refreshImits()
   }, [refreshImits])
 
-  // ★ 右键菜单：点外面 / 按 Esc 关掉
+  // ★ 右键菜单：点外面 / 按 Esc 关掉（仿写 / 笔记两个菜单共用这套）
   useEffect(() => {
-    if (!imitMenu) return
-    const close = () => setImitMenu(null)
+    if (!imitMenu && !noteMenu) return
+    const close = () => {
+      setImitMenu(null)
+      setNoteMenu(null)
+    }
     window.addEventListener('click', close)
     window.addEventListener('keydown', close)
     return () => {
       window.removeEventListener('click', close)
       window.removeEventListener('keydown', close)
     }
-  }, [imitMenu])
+  }, [imitMenu, noteMenu])
 
   return (
     <div style={{ height: '100%', width: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', background: 'var(--bg, #fff)' }}>

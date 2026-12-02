@@ -181,7 +181,21 @@ def _activate(entry: dict) -> None:
       · 所以这里重连 + 重建索引 —— 这正是"索引可丢可重建"的兑现
     """
     global ROOT, CONN
-    data = entry["data"]
+    # ★★ 清单里的绝对路径可能失效（换机器 / 目录被移动）。
+    #   源码项目的真实位置是 `<源码目录>/.astrolabe` ⇒ 用 root 重算并写回清单，
+    #   ⛔ 不要只报「目录不存在」让用户自己去改 projects.json。
+    data = str(entry.get("data") or "")
+    if data and not os.path.isdir(data):
+        root = str(entry.get("root") or "").strip()
+        if root:
+            rebased = library.data_subdir(root)
+            if os.path.isdir(rebased) or os.path.isdir(root):
+                data = library.ensure_dir_at(rebased)
+                entry["data"] = data
+                try:
+                    projectstore.upsert(entry)
+                except Exception:  # noqa: BLE001
+                    pass
     db = library.db_path(data)
     if CONN is not None and ROOT == data and os.path.exists(db):
         return
@@ -1667,7 +1681,8 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
                 # ★ 名字留空 ⇒ 从正文推（`D112`）；用户写了就用用户的
                 "title": str(body.get("title") or "").strip() or autotitle.auto_title(text),
                 "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                "project": p["dir"],
+                # ⚠ 原先是 p["dir"]（目录名，已废弃）⇒ 改用项目名，人读更有意义
+                "project": str(p["name"] or ""),
                 "node_vid": node_vid,
                 # ★ 来源：AI 草稿必须能跟手写区分开（写作进度要排除它）
                 "origin": _note_origin(body.get("origin")),

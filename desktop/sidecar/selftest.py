@@ -85,7 +85,7 @@ def main() -> None:
         )
         r = sc.call("POST", "/api/projects/", {"path": code_root, "name": "itsdangerous"})
         proj = r["body"]["data"]["project"]
-        check("建项目", proj["ref"].startswith("p_"), proj["dir"])
+        check("建项目", proj["ref"].startswith("p_"), proj["name"])
 
         # ★★ 真解析（需要 tree-sitter；没有就退化成手工塞两个节点）
         lib = os.path.join(code_root, ".astrolabe")  # 数据跟着源码目录

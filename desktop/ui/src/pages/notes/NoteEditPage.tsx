@@ -156,7 +156,14 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   const anchorVid = Number(anchorSnap?.vid || 0)
   const anchorLabel = anchorSnap?.name || (anchorVid ? `节点 #${anchorVid}` : '未挂载')
 
-  const [kind, setKind] = useState<NoteKind>('flash')
+  /**
+   * ★ 新建时的默认类型：优先 `?kind=`（侧栏右键「新建小结」等入口带过来），
+   *   否则 flash（灵感一闪）。⚠ 编辑已有笔记时下面会用 note.kind 覆盖。
+   */
+  const [kind, setKind] = useState<NoteKind>(() => {
+    const k = (sp.get('kind') || '').trim()
+    return (NOTE_KINDS as readonly string[]).includes(k) ? (k as NoteKind) : 'flash'
+  })
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [isPublic, setIsPublic] = useState(true)

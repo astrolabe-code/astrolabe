@@ -39,7 +39,6 @@ CREATE TABLE IF NOT EXISTS project (
   ref         TEXT NOT NULL UNIQUE,
   name        TEXT NOT NULL,
   root        TEXT NOT NULL,           -- 代码目录绝对路径
-  dir         TEXT NOT NULL,           -- 库内子目录名
   created_at  TEXT NOT NULL,
   parsed_at   TEXT,
   graph_rev   INTEGER NOT NULL DEFAULT 0,
@@ -188,6 +187,30 @@ def connect(data_dir: str) -> sqlite3.Connection:
 # ---------------------------------------------------------------- 项目
 
 
+def _has_column(conn: sqlite3.Connection, table: str, col: str) -> bool:
+    return any(r[1] == col for r in conn.execute(f"PRAGMA table_info({table})"))
+
+
+def _insert_project(
+    conn: sqlite3.Connection, ref: str, name: str, root: str
+) -> None:
+    """插入 project 行（兼容旧库的废弃 `dir` 列）。
+
+    ⚠ 旧库的 `dir` 是 `TEXT NOT NULL` 且无默认值 ⇒ 不带它会违反约束。
+      新库没有这列，所以按实际表结构决定要不要填。
+    """
+    cols = ["ref", "name", "root", "created_at"]
+    vals: list = [ref, name, root, time.strftime("%Y-%m-%dT%H:%M:%S")]
+    if _has_column(conn, "project", "dir"):
+        cols.append("dir")
+        vals.append("")  # 已废弃，只为满足旧库的 NOT NULL
+    with conn:
+        conn.execute(
+            f"INSERT INTO project ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+            tuple(vals),
+        )
+
+
 def get_or_create_project(
     conn: sqlite3.Connection, name: str, code_root: str, ref: str | None = None
 ) -> sqlite3.Row:
@@ -203,13 +226,10 @@ def get_or_create_project(
     if row:
         return row
 
-    d = library.project_dir_name(name)
-    ref = ref or ("p_" + d.lower().replace(" ", "-")[:40])
-    with conn:
-        conn.execute(
-            "INSERT INTO project (ref, name, root, dir, created_at) VALUES (?,?,?,?,?)",
-            (ref, name, os.path.abspath(code_root) if code_root else "", d, time.strftime("%Y-%m-%dT%H:%M:%S")),
-        )
+    ref = ref or ("p_" + library.project_dir_name(name).lower().replace(" ", "-")[:40])
+    _insert_project(
+        conn, ref, name, os.path.abspath(code_root) if code_root else ""
+    )
     return conn.execute("SELECT * FROM project WHERE ref = ?", (ref,)).fetchone()
 
 
@@ -256,24 +276,19 @@ def create_blank_project(conn: sqlite3.Connection, root: str, name: str) -> sqli
     """
     base = (name or "新结构").strip() or "新结构"
     nm = base
-    d = library.project_dir_name(nm)
     i = 1
-    while conn.execute("SELECT 1 FROM project WHERE name = ? OR dir = ?", (nm, d)).fetchone():
+    # ⚠ 只按 name 去重：`dir` 已废弃，⛔ 不能再拿它当身份
+    while conn.execute("SELECT 1 FROM project WHERE name = ?", (nm,)).fetchone():
         nm = f"{base}{i}"
-        d = library.project_dir_name(nm)
         i += 1
 
-    ref = "b_" + d.lower().replace(" ", "-")[:40]
+    ref = "b_" + library.project_dir_name(nm).lower().replace(" ", "-")[:40]
     base_ref, j = ref, 1
     while conn.execute("SELECT 1 FROM project WHERE ref = ?", (ref,)).fetchone():
         j += 1
         ref = f"{base_ref}-{j}"
 
-    with conn:
-        conn.execute(
-            "INSERT INTO project (ref, name, root, dir, created_at) VALUES (?,?,?,?,?)",
-            (ref, nm, "", d, time.strftime("%Y-%m-%dT%H:%M:%S")),
-        )
+    _insert_project(conn, ref, nm, "")
     return conn.execute("SELECT * FROM project WHERE ref = ?", (ref,)).fetchone()
 
 

@@ -11,7 +11,6 @@
 └─ trash/                       删掉的笔记（不是彻底删除）
 
 <数据目录>/projects.json        全局清单，只记「读过哪几个目录」
-<数据目录>/structures/<名字>/   空白结构（没有源码）的数据，同样的结构
 ```
 
 ⚠★ 为什么叫 `.astrolabe` 而不是 `data/`：
@@ -60,10 +59,6 @@ def ensure_data_dir(project_root: str) -> str:
 
 def db_path(data_dir: str) -> str:
     return os.path.join(data_dir, DB_NAME)
-
-def blank_root(name: str) -> str:
-    """空白结构（没有源码目录）放在 `<数据目录>/structures/<名字>/`"""
-    return os.path.join(data_dir(), "structures", name)
 
 def project_dir_name(name: str) -> str:
     """项目名 → 库内子目录名

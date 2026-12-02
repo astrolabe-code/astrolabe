@@ -386,6 +386,8 @@ export default function ProjectGraphPage() {
     { id: string; ref: string; nodeId: number; title: string }[]
   >([])
   const [activeTab, setActiveTab] = useState<string>('source')
+  /** ★ 当前激活笔记的「关闭前落盘」函数（由 NoteEditPage 注册） */
+  const noteFlushRef = useRef<(() => Promise<void>) | null>(null)
   /** ★ 源码 tab 是否打开（和其它 tab 一样可关闭；切节点时自动重新打开） */
   const [sourceOpen, setSourceOpen] = useState(true)
   const imitsRef = useRef<Imit[]>([])
@@ -1110,8 +1112,19 @@ export default function ProjectGraphPage() {
                     return
                   }
                   if (id.startsWith('note-')) {
-                    setNoteTabs((prev) => prev.filter((x) => x.id !== id))
-                    setActiveTab((cur) => (cur === id ? 'source' : cur))
+                    const close = () => {
+                      setNoteTabs((prev) => prev.filter((x) => x.id !== id))
+                      setActiveTab((cur) => (cur === id ? 'source' : cur))
+                    }
+                    // ★★ 和仿写完全一致：**先关、保存丢后台**（⛔ 不要 await）
+                    //   原来 await 会让点 × 卡一两秒，用户以为界面卡死了。
+                    //   非激活的 tab 没有挂载编辑器，⛔ 不要误存激活那个。
+                    if (id === activeTab && noteFlushRef.current) {
+                      void Promise.resolve(noteFlushRef.current()).catch(
+                        () => undefined,
+                      )
+                    }
+                    close()
                     return
                   }
                   // ★ 关掉前先把没写的存掉
@@ -1122,6 +1135,9 @@ export default function ProjectGraphPage() {
                 }}
                 saveError={saveErr}
                 activeNote={activeNote}
+                registerNoteFlush={(fn) => {
+                  noteFlushRef.current = fn
+                }}
               />
             )}
         </div>

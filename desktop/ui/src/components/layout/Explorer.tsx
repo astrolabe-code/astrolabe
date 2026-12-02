@@ -527,6 +527,8 @@ export default function Explorer({
                       (r as { note?: { ref?: string } })?.note?.ref || '',
                     )
                     if (!ref) return
+                    // ★ 和仿写一样：新建后立刻进列表（⛔ 等下次手动刷新才出现）
+                    notesQ.refetch()
                     // ★ 在右栏 tab 里打开（和仿写一致，⛔ 不跳独立页面）
                     const open = ribbonActions().openNote
                     if (open) {
@@ -573,7 +575,6 @@ export default function Explorer({
                       const title = String(r?.title || '').trim()
                       if (!title) return
                       await personalApi.updateNote(t.ref, { title })
-                      await refreshImits() // 复用「刷新列表」（内部也会刷 notes）
                       notesQ.refetch()
                     } catch (e) {
                       setImitErr(String((e as Error)?.message || e))

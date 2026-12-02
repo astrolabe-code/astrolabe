@@ -475,21 +475,31 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
    * `MilkdownEditor` 的 `initial={body}` 一旦变化就会**重建编辑器**（光标丢失）。
    * 所以这里只记「已落盘的内容」，⛔ 绝不 setBody。
    */
-  const savedRef = useRef('')
+  /**
+   * ★★ 已落盘的基线：**正文 + 标题**。
+   *   ⛔ 只记正文的话，光改标题会被「正文没变」判掉，永远存不进去。
+   */
+  const savedRef = useRef({ text: '', title: '' })
+  const noteKey = noteQ.data?.note?.ref || ''
   useEffect(() => {
-    // 首次加载 / 切换笔记时同步基线
-    savedRef.current = body
-  }, [body])
+    const n = noteQ.data?.note
+    if (!n) return
+    // 只在「打开 / 切换笔记」时设基线，⛔ 别跟着输入变（否则永远判成"没改"）
+    savedRef.current = { text: body, title: n.title || '' }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteKey])
 
   const doAutoSave = useCallback(
     async (md: string) => {
       if (!editing || !noteQ.data?.note) return
-      if (md === savedRef.current) return // 没改就不写
+      const t = title.trim()
+      // ★ 正文和标题都没变才跳过（只改标题也要存）
+      if (md === savedRef.current.text && t === savedRef.current.title) return
       try {
-        await update.mutateAsync({
+        const saved = await update.mutateAsync({
           kind,
           // ★ 标题用上方输入框的值；空串交给后端 auto_title 兜底
-          title: title.trim(),
+          title: t,
           body: md,
           is_public: isPublic,
           origin: String(noteQ.data.note.origin || 'human') as
@@ -497,7 +507,11 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             | 'ai-draft'
             | 'ai-edited',
         })
-        savedRef.current = md
+        // ★ 基线用**服务端返回的标题**（空串时后端会按正文自动起名）
+        savedRef.current = {
+          text: md,
+          title: String(saved?.note?.title || t),
+        }
         setErr('')
       } catch (e) {
         setErr(errorMessage(e))
@@ -689,7 +703,11 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
           maxLength={60}
           placeholder="名字（可留空）"
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => {
+            setTitle(e.target.value)
+            // ★ 改了名字也要落盘（和正文同一套防抖，⛔ 不然目录里永远是旧名字）
+            if (isEmbedded) scheduleAutoSave()
+          }}
           style={{
             width: '100%',
             border: 'none',

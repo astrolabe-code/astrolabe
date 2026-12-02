@@ -139,7 +139,15 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
               onToggleDir={codeData.toggleDir}
               activePath={codeData.activePath}
               onPickFile={codeData.pickFile}
-              onOpenNote={(n) => go(`/p/${encodeURIComponent(projectRef)}/notes/${encodeURIComponent(n.ref)}`, n.title)}
+              onOpenNote={(n) => {
+                // ★ 图谱页注册了 openNote ⇒ 在右栏 tab 里打开；其余页面仍走路由
+                const open = ribbonActions().openNote
+                if (open) {
+                  open({ ref: n.ref, nodeId: n.node_id, title: n.title })
+                } else {
+                  go(`/p/${encodeURIComponent(projectRef)}/notes/${encodeURIComponent(n.ref)}`, n.title)
+                }
+              }}
               selectedVid={curVid ?? null}
               onSelectNode={(vid) => ribbonActions().selectNode?.(vid)}
             />

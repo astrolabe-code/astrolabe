@@ -505,10 +505,16 @@ export default function Explorer({
                       (r as { note?: { ref?: string } })?.note?.ref || '',
                     )
                     if (!ref) return
-                    nav(
-                      `/p/${encodeURIComponent(projectRef)}/notes/${encodeURIComponent(ref)}/edit` +
-                        `?from=${encodeURIComponent(loc.pathname)}`,
-                    )
+                    // ★ 在右栏 tab 里打开（和仿写一致，⛔ 不跳独立页面）
+                    const open = ribbonActions().openNote
+                    if (open) {
+                      open({ ref, nodeId: vid, title: label })
+                    } else {
+                      nav(
+                        `/p/${encodeURIComponent(projectRef)}/notes/${encodeURIComponent(ref)}/edit` +
+                          `?from=${encodeURIComponent(loc.pathname)}`,
+                      )
+                    }
                   } catch (e) {
                     setImitErr(String((e as Error)?.message || e))
                   }

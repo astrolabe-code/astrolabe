@@ -12,6 +12,7 @@ import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
 import SplitPane from '../../components/SplitPane'
 import CodeViewer from '../code/CodeViewer'
+import NoteEditPage from '../notes/NoteEditPage'
 import QaPanel from '../code/QaPanel'
 import MarkdownText from '../../components/ui/MarkdownText'
 import CommunityPanel from './CommunityPanel'
@@ -41,6 +42,8 @@ interface Props {
   onCloseTab: (id: string) => void
   /** ★ 保存失败的原因（空 = 正常） */
   saveError: string
+  /** ★ 当前激活的笔记 tab（null = 不是笔记） */
+  activeNote: { id: string; ref: string; nodeId: number; title: string } | null
 }
 
 const LOWER_LABEL: Record<LowerTab, string> = {
@@ -80,6 +83,7 @@ export default function RightSidebar({
   onSelectTab,
   onCloseTab,
   saveError,
+  activeNote,
 }: Props) {
   const [lower, setLower] = useState<LowerTab>('detail')
   const [lowerCollapsed, setLowerCollapsed] = useState(false)
@@ -330,8 +334,19 @@ export default function RightSidebar({
                 {saveError}
               </div>
             )}
-            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-              {imitation ? (
+            <div style={{ flex: 1, minHeight: 0, overflow: activeNote ? 'hidden' : 'auto' }}>
+              {activeNote ? (
+                // ★ 笔记编辑页嵌入（和仿写一样在右栏里写，⛔ 不跳独立页面）
+                <NoteEditPage
+                  key={activeNote.id}
+                  projectRef={projectRef}
+                  noteRef={activeNote.ref}
+                  nodeId={activeNote.nodeId}
+                  initialMode="edit"
+                  // ★ 保存后的跳转在这里不生效（右栏没有可跳的页面）⇒ 忽略
+                  onNavigate={() => undefined}
+                />
+              ) : imitation ? (
                 <CodeViewer text={imitation.initial} lang={imitation.lang}
                   editable onChange={onImitationChange} />
               ) : loading ? (

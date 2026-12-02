@@ -378,6 +378,13 @@ export default function ProjectGraphPage() {
     nodeName: string
   }
   const [imits, setImits] = useState<Imit[]>([])
+  /**
+   * ★ 笔记 tab：和仿写在同一个 tab 栏里（VS Code 里 md 文件和代码文件并排）。
+   *   `ref` 为空表示「刚建还没保存」（实际不会出现 —— 建完就有 ref）。
+   */
+  const [noteTabs, setNoteTabs] = useState<
+    { id: string; ref: string; nodeId: number; title: string }[]
+  >([])
   const [activeTab, setActiveTab] = useState<string>('source')
   const imitsRef = useRef<Imit[]>([])
   useEffect(() => {
@@ -442,6 +449,31 @@ export default function ProjectGraphPage() {
       },
     })
     return () => clearRibbon(['imitationRenamed', 'imitationDeleted'])
+  }, [])
+
+  // ★ 侧栏点笔记 / 新建笔记 ⇒ 右栏 tab 打开（嵌入 NoteEditPage）
+  useEffect(() => {
+    patchRibbon({
+      openNote: (spec) => {
+        if (!spec.ref) return
+        const id = `note-${spec.ref}`
+        setNoteTabs((prev) =>
+          prev.some((x) => x.id === id)
+            ? prev
+            : [
+                ...prev,
+                {
+                  id,
+                  ref: spec.ref!,
+                  nodeId: spec.nodeId,
+                  title: spec.title || spec.ref!,
+                },
+              ],
+        )
+        setActiveTab(id)
+      },
+    })
+    return () => clearRibbon(['openNote'])
   }, [])
 
   /** 保存失败的原因（空 = 正常） */
@@ -511,6 +543,7 @@ export default function ProjectGraphPage() {
 
   /** 当前激活的仿写（null = 源码 tab） */
   const activeImit = activeTab === 'source' ? null : imits.find((x) => x.id === activeTab) || null
+  const activeNote = noteTabs.find((x) => x.id === activeTab) || null
 
   /** 源码 tab 的名字：当前节点所在文件名 */
   const sourceTabName = selected?.rel_path
@@ -528,8 +561,14 @@ export default function ProjectGraphPage() {
         // ★ 有未保存修改 ⇒ tab 上显示「●」（和 VS Code 的脏标记一致）
         dirty: x.text !== x.initial,
       })),
+      ...noteTabs.map((x) => ({
+        id: x.id,
+        name: x.title,
+        closeable: true,
+        dirty: false,
+      })),
     ],
-    [imits, sourceTabName],
+    [imits, noteTabs, sourceTabName],
   )
 
   // ★ 侧栏「节点」分组点一行 ⇒ 选中 + 聚焦（与画布点击等价）
@@ -1053,6 +1092,11 @@ export default function ProjectGraphPage() {
                 activeTab={activeTab}
                 onSelectTab={setActiveTab}
                 onCloseTab={(id) => {
+                  if (id.startsWith('note-')) {
+                    setNoteTabs((prev) => prev.filter((x) => x.id !== id))
+                    setActiveTab((cur) => (cur === id ? 'source' : cur))
+                    return
+                  }
                   // ★ 关掉前先把没写的存掉
                   window.clearTimeout(saveTimer.current)
                   void flushSave(id)
@@ -1060,6 +1104,7 @@ export default function ProjectGraphPage() {
                   setActiveTab((cur) => (cur === id ? 'source' : cur))
                 }}
                 saveError={saveErr}
+                activeNote={activeNote}
               />
             )}
         </div>

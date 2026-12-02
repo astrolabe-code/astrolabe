@@ -79,6 +79,7 @@ HIDDEN = [
     "imitation",
     "worker_host",
     "ai_worker",
+    "parser_worker",
     "indexer",
     "autotitle",
     "parser_bridge",

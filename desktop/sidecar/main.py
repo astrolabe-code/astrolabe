@@ -243,14 +243,17 @@ def bad(msg: str, code: int = 400) -> tuple[int, dict]:
 # ★ AI 全部搬到独立进程：它不碰任何数据库，崩了也只是少了 AI 功能。
 #   core 只负责「查上下文 → 交给 worker → 拿结果」，⛔ 不再自己调 LLM。
 _AI_WORKER = worker_host.Worker("ai")
+# ★ 解析耗时不可控（大项目几十秒）⇒ 超时放宽到 15 分钟
+_PARSER_WORKER = worker_host.Worker("parser", timeout=900)
 
 
 def _shutdown_workers() -> None:
     """★ 退出时收掉所有 worker —— ⛔ 别在用户机器上留孤儿进程。"""
-    try:
-        _AI_WORKER.close()
-    except Exception:  # noqa: BLE001
-        pass
+    for w in (_AI_WORKER, _PARSER_WORKER):
+        try:
+            w.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 atexit.register(_shutdown_workers)
@@ -454,10 +457,8 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         if not (p["root"] or "").strip():
             return bad("这个项目没有源码目录（空白结构），不需要解析", 400)
 
-        try:
-            import parser_bridge  # ⚠ 延迟导入：缺 tree-sitter 时给明确错误，而不是起不来
-        except Exception as exc:  # noqa: BLE001
-            return bad(f"解析器不可用：{type(exc).__name__}: {exc}", 501)
+        # ★★ 解析在独立进程（tree-sitter 是 C 扩展、CPU 密集）
+        #   core ⛔ 不再 import parser_bridge：缺依赖时由 worker 回报中文错误
 
         # ★★★ 重新解析是**修复手段**，不是日常操作（所有者 2026-10-29）⚠
         #   「只有解析出错了、没出完整的图，才能重新解析」
@@ -474,7 +475,13 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
                 ),
             }
 
-        res = parser_bridge.parse_project(p["root"])
+        try:
+            res = _PARSER_WORKER.request("parse", {"root": p["root"]})
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc)
+            # 缺 tree-sitter 属于「环境没装好」，和解析失败区分开
+            code = 501 if "解析器不可用" in msg else 500
+            return bad(msg, code)
         st = res["stats"]
         # ★★ 什么算「解析成功、图完整」：出节点 且 没有解析错误 ⚠
         #   ⇒ 不满足就置 failed，**写笔记会被拒**（见下面 POST notes 的门槛）

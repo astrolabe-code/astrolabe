@@ -258,11 +258,19 @@ def set_parse_state(
         )
 
 
-def parse_state_of(conn: sqlite3.Connection, project_id: int) -> tuple[str, str]:
-    r = conn.execute(
-        "SELECT parse_state, parse_error FROM project WHERE id = ?", (project_id,)
+def parse_state_of(conn: sqlite3.Connection, project_id: int) -> dict:
+    """解析状态：`{"state": "none|ok|failed", "error": "..."}`。
+
+    ★ 从 `tuple[str, str]` 改成**具名 dict**（所有者 2026-12-02：「就做成字典就行」）：
+      调用方原来写 `st[0]` / `st[1]`，位置一换就静默出错；
+      具名键 `st["state"]` 则不会 —— 而且跨进程也只能传 dict。
+    """
+    row = conn.execute(
+        "SELECT parse_state, parse_error FROM project WHERE id = ?", (int(project_id),)
     ).fetchone()
-    return (r["parse_state"], r["parse_error"]) if r else ("none", "")
+    if row is None:
+        return {"state": "none", "error": ""}
+    return {"state": str(row["parse_state"] or "none"), "error": str(row["parse_error"] or "")}
 
 
 def create_blank_project(conn: sqlite3.Connection, root: str, name: str) -> sqlite3.Row:

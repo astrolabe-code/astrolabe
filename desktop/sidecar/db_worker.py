@@ -52,8 +52,9 @@ def _jsonable(value):
         return [_jsonable(v) for v in value]
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
-    # 其他类型（datetime、set…）一律转字符串，⛔ 不让序列化把请求搞崩
-    return str(value)
+    # ★★ 其他类型**明确报错**：IPC 边界上传不过去就是传不过去，
+    #   ⛔ 不要 str() 蒙混 —— 那会让调用方拿到看着正常、实际没用的东西。
+    raise TypeError(f"db_worker: 无法通过 IPC 传递 {type(value).__name__}")
 
 
 def op_call(args: dict) -> dict:

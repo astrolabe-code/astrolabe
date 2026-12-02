@@ -526,8 +526,8 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
                     d["root"] = it.get("root") or ""
                     d["data"] = it.get("data") or ""
                     st = store.parse_state_of(CONN, row["id"])
-                    d["parse_state"] = st[0]
-                    d["parse_error"] = st[1]
+                    d["parse_state"] = st["state"]
+                    d["parse_error"] = st["error"]
                     d["node_count"] = graphdb.counts(it.get("data") or "")["code"]
                     d["note_count"] = store.note_count(CONN, row["id"])
                     items.append(d)
@@ -773,7 +773,7 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             return bad("项目不存在", 404)
         entry = projectstore.get(m.group(1)) or {}
         st = _stats(p)
-        pstate = store.parse_state_of(CONN, p["id"])
+        pstate = store.parse_state_of(CONN, p["id"])["state"]
         notes = store.note_count(CONN, p["id"])
         manual = graphdb.manual_ids(ROOT)
         return ok(
@@ -819,10 +819,10 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
             return ok({"removed": m.group(1), "kept": entry.get("data") or ROOT})
 
         if method == "GET":
-            pstate, perr = store.parse_state_of(CONN, p["id"])
+            st = store.parse_state_of(CONN, p["id"])
             d = dict(p)
-            d["parse_state"] = pstate
-            d["parse_error"] = perr
+            d["parse_state"] = st["state"]
+            d["parse_error"] = st["error"]
             # ★★ 源码改动检测：只给前端一个布尔值让它提示，⛔ 不做任何修复
             try:
                 d["source_stale"] = store.source_changed(CONN, p)
@@ -1663,7 +1663,8 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
         if method == "POST":
             # ★★★ **解析没成功就不许写**（所有者 2026-10-29）——
             #   图不完整时的笔记会挂在不存在的锚点上，等于白写
-            pstate, perr = store.parse_state_of(CONN, p["id"])
+            st = store.parse_state_of(CONN, p["id"])
+            pstate, perr = st["state"], st["error"]
             if pstate != "ok":
                 return 409, {
                     "ok": False,

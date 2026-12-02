@@ -39,8 +39,11 @@ main.py  ──>  db_client.store.find_note(...)
 
 from __future__ import annotations
 
+import functools
 import importlib
 import os
+import sqlite3
+from typing import Callable
 
 #: 被代理的模块（都是「碰数据库或项目数据目录」的）
 DATA_MODULES = (
@@ -69,6 +72,36 @@ def _local(name: str):
     return mod
 
 
+def _normalize(value):
+    """★ 把返回值统一成 **dict / list / 标量**（所有者 2026-12-02：
+    「就做成字典就行，我以前就想改，不过当时各种返回形式散落在各处，
+    太麻烦，这次正好统一」）。
+
+    | 原始类型 | 变成 |
+    |---|---|
+    | `sqlite3.Row` | `dict`（`row["id"]` 照样可用）|
+    | `tuple` | `list`（IPC 友好；下标访问不变）|
+    | `set` | `list`（JSON 不支持 set）|
+    | dict / list | 递归处理 |
+    | 标量 | 原样 |
+
+    ⚠ **local 模式也要走这里** —— 否则 local 返回 Row、ipc 返回 dict，
+      调用方在两种模式下行为不同，等于埋雷。
+    """
+    if isinstance(value, sqlite3.Row):
+        return {k: _normalize(value[k]) for k in value.keys()}
+    if isinstance(value, dict):
+        return {str(k): _normalize(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return [_normalize(v) for v in value]
+    # ★★ 其他对象（sqlite3.Connection / datetime…）**原样返回**。
+    #   ⛔ 千万不要 `return str(value)`：那会把连接变成字符串，
+    #      调用方拿到一个看起来正常、实际完全不能用的对象（静默坏掉）。
+    return value
+
+
 class _Proxy:
     """某个数据模块的代理对象。
 
@@ -88,10 +121,24 @@ class _Proxy:
             raise AttributeError(fn)
         if MODE == "ipc":
             return _ipc_callable(self._name, fn)
-        return getattr(_local(self._name), fn)
+        # local：归一化后再返回（保证两种模式的返回值形状一致）
+        fn_obj = getattr(_local(self._name), fn)
+        if not callable(fn_obj):
+            return fn_obj          # 常量（SCHEMA 之类）原样透传
+        return _wrap_local(fn_obj)
 
     def __repr__(self) -> str:  # 便于日志里认出来
         return f"<db_client {self._name} mode={MODE}>"
+
+
+def _wrap_local(f: Callable):
+    """给本地函数加一层归一化（⛔ 不缓存闭包以外的状态）"""
+
+    @functools.wraps(f)
+    def call(*args, **kwargs):
+        return _normalize(f(*args, **kwargs))
+
+    return call
 
 
 def _ipc_callable(module: str, fn: str):

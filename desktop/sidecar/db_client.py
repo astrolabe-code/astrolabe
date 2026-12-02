@@ -1,145 +1,34 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""★★★ **数据访问代理**（拆 db 进程的第 2 步）
+"""★★★ **数据访问接口**（core → db worker，唯一通道）
 
-## 为什么要有这一层
+所有者（2026-12-02）：「不要切换了，直接按五个分类做，**不要代理层，直接对接**。」
 
-所有者（2026-12-02）：「提供接口，进程之间的联系要越少越好，
-这样才不会一个进程拖累另一个进程。」
+所以这里没有：
 
-core 里 157 处数据调用要能搬到一个独立进程后面，但又**不该改这 157 处**。
-做法：代理模块暴露和 `store` / `graphdb` / `notefile` … **同名**的对象，
-core 只把 `import store` 换成 `from db_client import store`。
+· ❌ 模式开关（不再有 local / ipc 两种行为）
+· ❌ `__getattr__` 动态代理（看不出有哪些能力，打错名字要到运行时才炸）
+
+只有：
+
+· ✅ 每个数据函数一个**显式方法**，方法体就是一次 IPC 调用
+· ✅ 连接用哨兵字符串（core 不持有数据库）
 
 ```
-main.py  ──>  db_client.store.find_note(...)
-                    │
-        ┌───────────┴───────────┐
-     local 模式              ipc 模式
-   （直调本模块）        （转发给 db_worker）
+core ──store.find_note(...)──▶ 一次 IPC ──▶ db worker（唯一持有数据库）
 ```
 
-## 两种模式
-
-| 模式 | 环境变量 | 用途 |
-|---|---|---|
-| `local`（默认） | `ASTROLABE_DB_MODE=local` | 第 2 步：**行为与直接 import 完全一致**，用来验证代理层没接错 |
-| `ipc` | `ASTROLABE_DB_MODE=ipc` | 第 3 步：真正走 db_worker 进程 |
-
-先把 local 跑通，再切 ipc —— 这样出问题能立刻分清是「接口层」还是「传输层」。
-
-## 硬规则
-
-1. **代理只转发，不加逻辑**：任何加工都会让 local 和 ipc 行为分叉。
-2. **只代理数据模块**（碰 SQLite / LadybugDB / 数据文件的）：
-   `store` `graphdb` `notefile` `imitation` `board` `links` `indexer` `source`。
-3. ⛔ `library` / `projectstore` / `autotitle` / `filefilter` 等**纯路径与本地清单**
-   不算数据访问，继续在 core 里直接 import。
+⚠ 数据文件（`notes/` `imitations/`）也由 db worker 读写 ——
+  它们和 SQLite 是一份数据的两面，分开会让崩溃恢复变复杂。
 """
 
 from __future__ import annotations
 
-import functools
-import importlib
-import os
 import sqlite3
-from typing import Callable
 
-#: 被代理的模块（都是「碰数据库或项目数据目录」的）
-DATA_MODULES = (
-    "store",
-    "graphdb",
-    "notefile",
-    "imitation",
-    "board",
-    "links",
-    "indexer",
-    "source",
-)
-
-#: `local` = 直调本模块；`ipc` = 转发给 db_worker
-MODE = os.environ.get("ASTROLABE_DB_MODE", "local").strip().lower() or "local"
-
-_cache: dict[str, object] = {}
-
-
-def _local(name: str):
-    """取本地模块（带缓存，避免重复 import 开销）"""
-    mod = _cache.get(name)
-    if mod is None:
-        mod = importlib.import_module(name)
-        _cache[name] = mod
-    return mod
-
-
-def _normalize(value):
-    """★ 把返回值统一成 **dict / list / 标量**（所有者 2026-12-02：
-    「就做成字典就行，我以前就想改，不过当时各种返回形式散落在各处，
-    太麻烦，这次正好统一」）。
-
-    | 原始类型 | 变成 |
-    |---|---|
-    | `sqlite3.Row` | `dict`（`row["id"]` 照样可用）|
-    | `tuple` | `list`（IPC 友好；下标访问不变）|
-    | `set` | `list`（JSON 不支持 set）|
-    | dict / list | 递归处理 |
-    | 标量 | 原样 |
-
-    ⚠ **local 模式也要走这里** —— 否则 local 返回 Row、ipc 返回 dict，
-      调用方在两种模式下行为不同，等于埋雷。
-    """
-    if isinstance(value, sqlite3.Row):
-        return {k: _normalize(value[k]) for k in value.keys()}
-    if isinstance(value, dict):
-        return {str(k): _normalize(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_normalize(v) for v in value]
-    if isinstance(value, (set, frozenset)):
-        return [_normalize(v) for v in value]
-    # ★★ 其他对象（sqlite3.Connection / datetime…）**原样返回**。
-    #   ⛔ 千万不要 `return str(value)`：那会把连接变成字符串，
-    #      调用方拿到一个看起来正常、实际完全不能用的对象（静默坏掉）。
-    return value
-
-
-class _Proxy:
-    """某个数据模块的代理对象。
-
-    · `local` 模式：`getattr` 直接返回本地模块的同名属性（函数 / 常量都一样）
-    · `ipc` 模式：返回一个转发函数，把调用送给 db_worker
-
-    ⚠ 下划线开头的名字不代理（`__name__`、`_SCHEMA` 之类只在进程内用）
-    """
-
-    __slots__ = ("_name",)
-
-    def __init__(self, name: str) -> None:
-        self._name = name
-
-    def __getattr__(self, fn: str):
-        if fn.startswith("__"):
-            raise AttributeError(fn)
-        if MODE == "ipc":
-            return _ipc_callable(self._name, fn)
-        # local：归一化后再返回（保证两种模式的返回值形状一致）
-        fn_obj = getattr(_local(self._name), fn)
-        if not callable(fn_obj):
-            return fn_obj          # 常量（SCHEMA 之类）原样透传
-        return _wrap_local(fn_obj)
-
-    def __repr__(self) -> str:  # 便于日志里认出来
-        return f"<db_client {self._name} mode={MODE}>"
-
-
-def _wrap_local(f: Callable):
-    """给本地函数加一层归一化（⛔ 不缓存闭包以外的状态）"""
-
-    @functools.wraps(f)
-    def call(*args, **kwargs):
-        return _normalize(f(*args, **kwargs))
-
-    return call
-
+# 异常类型只 import 类，不触发任何数据访问（模块级只有类的定义）
+from links import LinkError as _LinkError
+from source import SourceError as _SourceError
 
 #: 与 db_worker 约定的连接哨兵（core 侧没有真连接）
 CONN = "$db:conn"
@@ -148,7 +37,7 @@ _worker = None
 
 
 def _db_worker():
-    """懒启动 db worker（第一次调用时才 spawn，避免启动就多一个进程）"""
+    """懒启动 db worker（第一次调用时才 spawn）"""
     global _worker
     if _worker is None:
         import worker_host
@@ -167,12 +56,15 @@ def shutdown() -> None:
             _worker = None
 
 
-def _encode(value):
-    """把参数编成能过 JSON 的形状。
+#: 跨进程异常还原表（名字 → 类）
+_ERRORS = {
+    "LinkError": _LinkError,
+    "SourceError": _SourceError,
+}
 
-    ★ `sqlite3.Connection`（哨兵）→ 固定字符串，由 db 进程换回真连接。
-    ★ Row / tuple 一般不会出现在**参数**里，但为了稳妥也一并处理。
-    """
+
+def _encode(value):
+    """参数编码：`sqlite3.Connection` 换成哨兵，其余原样（Row / tuple 也转干净）。"""
     if isinstance(value, str) and value == CONN:
         return CONN
     if isinstance(value, (list, tuple)):
@@ -186,31 +78,827 @@ def _encode(value):
     return value
 
 
-def _ipc_callable(module: str, fn: str):
-    """把一次调用转发给 db_worker。"""
-
-    def call(*args, **kwargs):
-        payload = {
-            "target": f"{module}.{fn}",
-            "args": [_encode(a) for a in args],
-            "kwargs": {str(k): _encode(v) for k, v in kwargs.items()},
-        }
-        res = _db_worker().request("call", payload)
-        value = res.get("value")
-        # ★ 反向也要归一化：worker 回来的是 JSON，但 set/tuple 已经被
-        #   db_worker._jsonable 转过，这里补一层兜底不亏
-        return _normalize(value)
-
-    call.__name__ = f"{module}.{fn}"
-    return call
+def _normalize(value):
+    """返回值统一成 dict / list / 标量（`Row` 不能跨进程）。"""
+    if isinstance(value, sqlite3.Row):
+        return {k: _normalize(value[k]) for k in value.keys()}
+    if isinstance(value, dict):
+        return {str(k): _normalize(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return [_normalize(v) for v in value]
+    return value
 
 
-# ---------------------------------------------------------------- 对外
-store = _Proxy("store")
-graphdb = _Proxy("graphdb")
-notefile = _Proxy("notefile")
-imitation = _Proxy("imitation")
-board = _Proxy("board")
-links = _Proxy("links")
-indexer = _Proxy("indexer")
-source = _Proxy("source")
+#: 最后一次 connect 的数据目录 —— worker 崩溃重启后靠它自动重连
+_last_dir: str | None = None
+
+
+def _call(module: str, fn: str, args: tuple, kwargs: dict):
+    """一次数据调用的**唯一**出口。"""
+    global _last_dir
+
+    if module == "store" and fn == "connect" and args:
+        _last_dir = str(args[0])
+
+    payload = {
+        "target": f"{module}.{fn}",
+        "args": [_encode(a) for a in args],
+        "kwargs": {str(k): _encode(v) for k, v in kwargs.items()},
+    }
+
+    def run():
+        return _db_worker().request("call", payload)
+
+    try:
+        res = run()
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc)
+        # ★★ worker 崩溃重启过 ⇒ 它不记得连过哪个库。
+        #   这里自动重连再重试一次，⛔ 不让用户看到「还没连接数据库」这种内部错误。
+        if _last_dir and "还没连接数据库" in msg:
+            _db_worker().request(
+                "call", {"target": "store.connect", "args": [_last_dir], "kwargs": {}}
+            )
+            res = run()
+        else:
+            # 业务异常按名字还原（`except links.LinkError` 才能生效）
+            etype = getattr(exc, "error_type", None)
+            cls = _ERRORS.get(str(etype or ""))
+            if cls is not None:
+                raise cls(msg) from None
+            raise
+    return _normalize(res.get("value"))
+
+
+class StoreAPI:
+    """`store` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 这里**逐个写明**而不是 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，也挡不住打错名字（要到运行时才炸）。
+    """
+
+    def ack_source(self, *args, **kwargs):
+        return _call("store", "ack_source", args, kwargs)
+
+    def all_note_count(self, *args, **kwargs):
+        return _call("store", "all_note_count", args, kwargs)
+
+    def connect(self, *args, **kwargs):
+        return _call("store", "connect", args, kwargs)
+
+    def curate_history(self, *args, **kwargs):
+        return _call("store", "curate_history", args, kwargs)
+
+    def delete_imitation(self, *args, **kwargs):
+        return _call("store", "delete_imitation", args, kwargs)
+
+    def delete_note(self, *args, **kwargs):
+        return _call("store", "delete_note", args, kwargs)
+
+    def disconnect(self, *args, **kwargs):
+        return _call("store", "disconnect", args, kwargs)
+
+    def fields_of(self, *args, **kwargs):
+        return _call("store", "fields_of", args, kwargs)
+
+    def find_imitation(self, *args, **kwargs):
+        return _call("store", "find_imitation", args, kwargs)
+
+    def find_note(self, *args, **kwargs):
+        return _call("store", "find_note", args, kwargs)
+
+    def find_project(self, *args, **kwargs):
+        return _call("store", "find_project", args, kwargs)
+
+    def fts_remove(self, *args, **kwargs):
+        return _call("store", "fts_remove", args, kwargs)
+
+    def fts_search(self, *args, **kwargs):
+        return _call("store", "fts_search", args, kwargs)
+
+    def fts_sync(self, *args, **kwargs):
+        return _call("store", "fts_sync", args, kwargs)
+
+    def get_or_create_project(self, *args, **kwargs):
+        return _call("store", "get_or_create_project", args, kwargs)
+
+    def has_project_row(self, *args, **kwargs):
+        return _call("store", "has_project_row", args, kwargs)
+
+    def imitations_of(self, *args, **kwargs):
+        return _call("store", "imitations_of", args, kwargs)
+
+    def insert_imitation(self, *args, **kwargs):
+        return _call("store", "insert_imitation", args, kwargs)
+
+    def insert_note(self, *args, **kwargs):
+        return _call("store", "insert_note", args, kwargs)
+
+    def log_curate(self, *args, **kwargs):
+        return _call("store", "log_curate", args, kwargs)
+
+    def next_imitation_no(self, *args, **kwargs):
+        return _call("store", "next_imitation_no", args, kwargs)
+
+    def next_no(self, *args, **kwargs):
+        return _call("store", "next_no", args, kwargs)
+
+    def note_count(self, *args, **kwargs):
+        return _call("store", "note_count", args, kwargs)
+
+    def notes_at_vids(self, *args, **kwargs):
+        return _call("store", "notes_at_vids", args, kwargs)
+
+    def notes_by_kind(self, *args, **kwargs):
+        return _call("store", "notes_by_kind", args, kwargs)
+
+    def notes_of(self, *args, **kwargs):
+        return _call("store", "notes_of", args, kwargs)
+
+    def parse_state_of(self, *args, **kwargs):
+        return _call("store", "parse_state_of", args, kwargs)
+
+    def peek_root(self, *args, **kwargs):
+        return _call("store", "peek_root", args, kwargs)
+
+    def progress_counts(self, *args, **kwargs):
+        return _call("store", "progress_counts", args, kwargs)
+
+    def set_parse_state(self, *args, **kwargs):
+        return _call("store", "set_parse_state", args, kwargs)
+
+    def set_source_fingerprint(self, *args, **kwargs):
+        return _call("store", "set_source_fingerprint", args, kwargs)
+
+    def source_changed(self, *args, **kwargs):
+        return _call("store", "source_changed", args, kwargs)
+
+    def source_fingerprint(self, *args, **kwargs):
+        return _call("store", "source_fingerprint", args, kwargs)
+
+    def summarized_node_count(self, *args, **kwargs):
+        return _call("store", "summarized_node_count", args, kwargs)
+
+    def update_imitation(self, *args, **kwargs):
+        return _call("store", "update_imitation", args, kwargs)
+
+    def update_note(self, *args, **kwargs):
+        return _call("store", "update_note", args, kwargs)
+
+
+class GraphdbAPI:
+    """`graphdb` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 这里**逐个写明**而不是 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，也挡不住打错名字（要到运行时才炸）。
+    """
+
+    def add_code(self, *args, **kwargs):
+        return _call("graphdb", "add_code", args, kwargs)
+
+    def add_rel(self, *args, **kwargs):
+        return _call("graphdb", "add_rel", args, kwargs)
+
+    def available(self, *args, **kwargs):
+        return _call("graphdb", "available", args, kwargs)
+
+    def code_vids(self, *args, **kwargs):
+        return _call("graphdb", "code_vids", args, kwargs)
+
+    def counts(self, *args, **kwargs):
+        return _call("graphdb", "counts", args, kwargs)
+
+    def edges_of(self, *args, **kwargs):
+        return _call("graphdb", "edges_of", args, kwargs)
+
+    def entry_candidates(self, *args, **kwargs):
+        return _call("graphdb", "entry_candidates", args, kwargs)
+
+    def flows_of(self, *args, **kwargs):
+        return _call("graphdb", "flows_of", args, kwargs)
+
+    def get_code(self, *args, **kwargs):
+        return _call("graphdb", "get_code", args, kwargs)
+
+    def get_concepts(self, *args, **kwargs):
+        return _call("graphdb", "get_concepts", args, kwargs)
+
+    def get_quiz(self, *args, **kwargs):
+        return _call("graphdb", "get_quiz", args, kwargs)
+
+    def graph_full(self, *args, **kwargs):
+        return _call("graphdb", "graph_full", args, kwargs)
+
+    def graph_snapshot(self, *args, **kwargs):
+        return _call("graphdb", "graph_snapshot", args, kwargs)
+
+    def learning_candidates(self, *args, **kwargs):
+        return _call("graphdb", "learning_candidates", args, kwargs)
+
+    def manual_ids(self, *args, **kwargs):
+        return _call("graphdb", "manual_ids", args, kwargs)
+
+    def neighbors(self, *args, **kwargs):
+        return _call("graphdb", "neighbors", args, kwargs)
+
+    def nodes(self, *args, **kwargs):
+        return _call("graphdb", "nodes", args, kwargs)
+
+    def remove_code(self, *args, **kwargs):
+        return _call("graphdb", "remove_code", args, kwargs)
+
+    def remove_rel(self, *args, **kwargs):
+        return _call("graphdb", "remove_rel", args, kwargs)
+
+    def search_code(self, *args, **kwargs):
+        return _call("graphdb", "search_code", args, kwargs)
+
+    def set_concepts(self, *args, **kwargs):
+        return _call("graphdb", "set_concepts", args, kwargs)
+
+    def set_quiz(self, *args, **kwargs):
+        return _call("graphdb", "set_quiz", args, kwargs)
+
+    def shortest_path(self, *args, **kwargs):
+        return _call("graphdb", "shortest_path", args, kwargs)
+
+    def sync_code(self, *args, **kwargs):
+        return _call("graphdb", "sync_code", args, kwargs)
+
+    def update_code(self, *args, **kwargs):
+        return _call("graphdb", "update_code", args, kwargs)
+
+    def update_rel(self, *args, **kwargs):
+        return _call("graphdb", "update_rel", args, kwargs)
+
+
+class NotefileAPI:
+    """`notefile` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 这里**逐个写明**而不是 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，也挡不住打错名字（要到运行时才炸）。
+    """
+
+    def file_name(self, *args, **kwargs):
+        return _call("notefile", "file_name", args, kwargs)
+
+    def read_file(self, *args, **kwargs):
+        return _call("notefile", "read_file", args, kwargs)
+
+    def write_file(self, *args, **kwargs):
+        return _call("notefile", "write_file", args, kwargs)
+
+
+class ImitationAPI:
+    """`imitation` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 这里**逐个写明**而不是 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，也挡不住打错名字（要到运行时才炸）。
+    """
+
+    def delete(self, *args, **kwargs):
+        return _call("imitation", "delete", args, kwargs)
+
+    def lang_of(self, *args, **kwargs):
+        return _call("imitation", "lang_of", args, kwargs)
+
+    def read(self, *args, **kwargs):
+        return _call("imitation", "read", args, kwargs)
+
+    def rel_path(self, *args, **kwargs):
+        return _call("imitation", "rel_path", args, kwargs)
+
+    def rename(self, *args, **kwargs):
+        return _call("imitation", "rename", args, kwargs)
+
+    def safe_file_name(self, *args, **kwargs):
+        return _call("imitation", "safe_file_name", args, kwargs)
+
+    def write(self, *args, **kwargs):
+        return _call("imitation", "write", args, kwargs)
+
+
+class BoardAPI:
+    """`board` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 这里**逐个写明**而不是 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，也挡不住打错名字（要到运行时才炸）。
+    """
+
+    def delete_board(self, *args, **kwargs):
+        return _call("board", "delete_board", args, kwargs)
+
+    def list_boards(self, *args, **kwargs):
+        return _call("board", "list_boards", args, kwargs)
+
+    def load(self, *args, **kwargs):
+        return _call("board", "load", args, kwargs)
+
+    def new_board(self, *args, **kwargs):
+        return _call("board", "new_board", args, kwargs)
+
+    def save(self, *args, **kwargs):
+        return _call("board", "save", args, kwargs)
+
+
+class LinksAPI:
+    """`links` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 这里**逐个写明**而不是 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，也挡不住打错名字（要到运行时才炸）。
+    """
+
+    # 异常类型（main.py 里写 `except links.LinkError`，跨进程后按名字还原）
+    LinkError = _LinkError
+
+    def add_reference(self, *args, **kwargs):
+        return _call("links", "add_reference", args, kwargs)
+
+    def all_info(self, *args, **kwargs):
+        return _call("links", "all_info", args, kwargs)
+
+    def note_id(self, *args, **kwargs):
+        return _call("links", "note_id", args, kwargs)
+
+    def on_delete(self, *args, **kwargs):
+        return _call("links", "on_delete", args, kwargs)
+
+    def parse_id(self, *args, **kwargs):
+        return _call("links", "parse_id", args, kwargs)
+
+    def related(self, *args, **kwargs):
+        return _call("links", "related", args, kwargs)
+
+    def remove_reference(self, *args, **kwargs):
+        return _call("links", "remove_reference", args, kwargs)
+
+    def set_parent(self, *args, **kwargs):
+        return _call("links", "set_parent", args, kwargs)
+
+
+class IndexerAPI:
+    """`indexer` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 这里**逐个写明**而不是 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，也挡不住打错名字（要到运行时才炸）。
+    """
+
+    def rescan(self, *args, **kwargs):
+        return _call("indexer", "rescan", args, kwargs)
+
+
+class SourceAPI:
+    """`source` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 这里**逐个写明**而不是 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，也挡不住打错名字（要到运行时才炸）。
+    """
+
+    # 异常类型（同上）
+    SourceError = _SourceError
+
+    def read(self, *args, **kwargs):
+        return _call("source", "read", args, kwargs)
+
+    def tree(self, *args, **kwargs):
+        return _call("source", "tree", args, kwargs)
+
+
+class StoreAPI:
+    """`store` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 逐个写明，不用 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，打错名字要到运行时才炸。
+    """
+
+    def ack_source(self, *args, **kwargs):
+        return _call("store", "ack_source", args, kwargs)
+
+    def all_note_count(self, *args, **kwargs):
+        return _call("store", "all_note_count", args, kwargs)
+
+    def connect(self, *args, **kwargs):
+        return _call("store", "connect", args, kwargs)
+
+    def create_blank_project(self, *args, **kwargs):
+        return _call("store", "create_blank_project", args, kwargs)
+
+    def curate_history(self, *args, **kwargs):
+        return _call("store", "curate_history", args, kwargs)
+
+    def delete_imitation(self, *args, **kwargs):
+        return _call("store", "delete_imitation", args, kwargs)
+
+    def delete_note(self, *args, **kwargs):
+        return _call("store", "delete_note", args, kwargs)
+
+    def disconnect(self, *args, **kwargs):
+        return _call("store", "disconnect", args, kwargs)
+
+    def fields_of(self, *args, **kwargs):
+        return _call("store", "fields_of", args, kwargs)
+
+    def find_imitation(self, *args, **kwargs):
+        return _call("store", "find_imitation", args, kwargs)
+
+    def find_note(self, *args, **kwargs):
+        return _call("store", "find_note", args, kwargs)
+
+    def find_project(self, *args, **kwargs):
+        return _call("store", "find_project", args, kwargs)
+
+    def fts_available(self, *args, **kwargs):
+        return _call("store", "fts_available", args, kwargs)
+
+    def fts_remove(self, *args, **kwargs):
+        return _call("store", "fts_remove", args, kwargs)
+
+    def fts_search(self, *args, **kwargs):
+        return _call("store", "fts_search", args, kwargs)
+
+    def fts_sync(self, *args, **kwargs):
+        return _call("store", "fts_sync", args, kwargs)
+
+    def get_ai_draft(self, *args, **kwargs):
+        return _call("store", "get_ai_draft", args, kwargs)
+
+    def get_ai_questions(self, *args, **kwargs):
+        return _call("store", "get_ai_questions", args, kwargs)
+
+    def get_or_create_project(self, *args, **kwargs):
+        return _call("store", "get_or_create_project", args, kwargs)
+
+    def has_project_row(self, *args, **kwargs):
+        return _call("store", "has_project_row", args, kwargs)
+
+    def imitations_of(self, *args, **kwargs):
+        return _call("store", "imitations_of", args, kwargs)
+
+    def insert_imitation(self, *args, **kwargs):
+        return _call("store", "insert_imitation", args, kwargs)
+
+    def insert_note(self, *args, **kwargs):
+        return _call("store", "insert_note", args, kwargs)
+
+    def list_projects(self, *args, **kwargs):
+        return _call("store", "list_projects", args, kwargs)
+
+    def log_curate(self, *args, **kwargs):
+        return _call("store", "log_curate", args, kwargs)
+
+    def next_imitation_no(self, *args, **kwargs):
+        return _call("store", "next_imitation_no", args, kwargs)
+
+    def next_no(self, *args, **kwargs):
+        return _call("store", "next_no", args, kwargs)
+
+    def note_count(self, *args, **kwargs):
+        return _call("store", "note_count", args, kwargs)
+
+    def notes_at_vids(self, *args, **kwargs):
+        return _call("store", "notes_at_vids", args, kwargs)
+
+    def notes_by_kind(self, *args, **kwargs):
+        return _call("store", "notes_by_kind", args, kwargs)
+
+    def notes_in_project(self, *args, **kwargs):
+        return _call("store", "notes_in_project", args, kwargs)
+
+    def notes_of(self, *args, **kwargs):
+        return _call("store", "notes_of", args, kwargs)
+
+    def parse_state_of(self, *args, **kwargs):
+        return _call("store", "parse_state_of", args, kwargs)
+
+    def peek_root(self, *args, **kwargs):
+        return _call("store", "peek_root", args, kwargs)
+
+    def progress_counts(self, *args, **kwargs):
+        return _call("store", "progress_counts", args, kwargs)
+
+    def put_ai_draft(self, *args, **kwargs):
+        return _call("store", "put_ai_draft", args, kwargs)
+
+    def put_ai_questions(self, *args, **kwargs):
+        return _call("store", "put_ai_questions", args, kwargs)
+
+    def set_parse_state(self, *args, **kwargs):
+        return _call("store", "set_parse_state", args, kwargs)
+
+    def set_source_fingerprint(self, *args, **kwargs):
+        return _call("store", "set_source_fingerprint", args, kwargs)
+
+    def source_changed(self, *args, **kwargs):
+        return _call("store", "source_changed", args, kwargs)
+
+    def source_fingerprint(self, *args, **kwargs):
+        return _call("store", "source_fingerprint", args, kwargs)
+
+    def summarized_node_count(self, *args, **kwargs):
+        return _call("store", "summarized_node_count", args, kwargs)
+
+    def update_imitation(self, *args, **kwargs):
+        return _call("store", "update_imitation", args, kwargs)
+
+    def update_note(self, *args, **kwargs):
+        return _call("store", "update_note", args, kwargs)
+
+
+class GraphdbAPI:
+    """`graphdb` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 逐个写明，不用 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，打错名字要到运行时才炸。
+    """
+
+    def add_code(self, *args, **kwargs):
+        return _call("graphdb", "add_code", args, kwargs)
+
+    def add_rel(self, *args, **kwargs):
+        return _call("graphdb", "add_rel", args, kwargs)
+
+    def available(self, *args, **kwargs):
+        return _call("graphdb", "available", args, kwargs)
+
+    def clear(self, *args, **kwargs):
+        return _call("graphdb", "clear", args, kwargs)
+
+    def close(self, *args, **kwargs):
+        return _call("graphdb", "close", args, kwargs)
+
+    def code_vids(self, *args, **kwargs):
+        return _call("graphdb", "code_vids", args, kwargs)
+
+    def communities_of(self, *args, **kwargs):
+        return _call("graphdb", "communities_of", args, kwargs)
+
+    def counts(self, *args, **kwargs):
+        return _call("graphdb", "counts", args, kwargs)
+
+    def db_path(self, *args, **kwargs):
+        return _call("graphdb", "db_path", args, kwargs)
+
+    def degrees(self, *args, **kwargs):
+        return _call("graphdb", "degrees", args, kwargs)
+
+    def edges_of(self, *args, **kwargs):
+        return _call("graphdb", "edges_of", args, kwargs)
+
+    def entry_candidates(self, *args, **kwargs):
+        return _call("graphdb", "entry_candidates", args, kwargs)
+
+    def flows_of(self, *args, **kwargs):
+        return _call("graphdb", "flows_of", args, kwargs)
+
+    def get_code(self, *args, **kwargs):
+        return _call("graphdb", "get_code", args, kwargs)
+
+    def get_concepts(self, *args, **kwargs):
+        return _call("graphdb", "get_concepts", args, kwargs)
+
+    def get_quiz(self, *args, **kwargs):
+        return _call("graphdb", "get_quiz", args, kwargs)
+
+    def graph_full(self, *args, **kwargs):
+        return _call("graphdb", "graph_full", args, kwargs)
+
+    def graph_snapshot(self, *args, **kwargs):
+        return _call("graphdb", "graph_snapshot", args, kwargs)
+
+    def has_code(self, *args, **kwargs):
+        return _call("graphdb", "has_code", args, kwargs)
+
+    def learning_candidates(self, *args, **kwargs):
+        return _call("graphdb", "learning_candidates", args, kwargs)
+
+    def manual_ids(self, *args, **kwargs):
+        return _call("graphdb", "manual_ids", args, kwargs)
+
+    def neighbors(self, *args, **kwargs):
+        return _call("graphdb", "neighbors", args, kwargs)
+
+    def next_line_in_file(self, *args, **kwargs):
+        return _call("graphdb", "next_line_in_file", args, kwargs)
+
+    def nodes(self, *args, **kwargs):
+        return _call("graphdb", "nodes", args, kwargs)
+
+    def raw_query(self, *args, **kwargs):
+        return _call("graphdb", "raw_query", args, kwargs)
+
+    def remove_code(self, *args, **kwargs):
+        return _call("graphdb", "remove_code", args, kwargs)
+
+    def remove_rel(self, *args, **kwargs):
+        return _call("graphdb", "remove_rel", args, kwargs)
+
+    def search_code(self, *args, **kwargs):
+        return _call("graphdb", "search_code", args, kwargs)
+
+    def set_concepts(self, *args, **kwargs):
+        return _call("graphdb", "set_concepts", args, kwargs)
+
+    def set_quiz(self, *args, **kwargs):
+        return _call("graphdb", "set_quiz", args, kwargs)
+
+    def shortest_path(self, *args, **kwargs):
+        return _call("graphdb", "shortest_path", args, kwargs)
+
+    def sync_code(self, *args, **kwargs):
+        return _call("graphdb", "sync_code", args, kwargs)
+
+    def update_code(self, *args, **kwargs):
+        return _call("graphdb", "update_code", args, kwargs)
+
+    def update_rel(self, *args, **kwargs):
+        return _call("graphdb", "update_rel", args, kwargs)
+
+
+class NotefileAPI:
+    """`notefile` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 逐个写明，不用 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，打错名字要到运行时才炸。
+    """
+
+    def dump(self, *args, **kwargs):
+        return _call("notefile", "dump", args, kwargs)
+
+    def file_name(self, *args, **kwargs):
+        return _call("notefile", "file_name", args, kwargs)
+
+    def parse(self, *args, **kwargs):
+        return _call("notefile", "parse", args, kwargs)
+
+    def read_file(self, *args, **kwargs):
+        return _call("notefile", "read_file", args, kwargs)
+
+    def safe_name(self, *args, **kwargs):
+        return _call("notefile", "safe_name", args, kwargs)
+
+    def write_file(self, *args, **kwargs):
+        return _call("notefile", "write_file", args, kwargs)
+
+
+class ImitationAPI:
+    """`imitation` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 逐个写明，不用 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，打错名字要到运行时才炸。
+    """
+
+    def abs_path(self, *args, **kwargs):
+        return _call("imitation", "abs_path", args, kwargs)
+
+    def delete(self, *args, **kwargs):
+        return _call("imitation", "delete", args, kwargs)
+
+    def dir_path(self, *args, **kwargs):
+        return _call("imitation", "dir_path", args, kwargs)
+
+    def file_name(self, *args, **kwargs):
+        return _call("imitation", "file_name", args, kwargs)
+
+    def lang_of(self, *args, **kwargs):
+        return _call("imitation", "lang_of", args, kwargs)
+
+    def read(self, *args, **kwargs):
+        return _call("imitation", "read", args, kwargs)
+
+    def rel_path(self, *args, **kwargs):
+        return _call("imitation", "rel_path", args, kwargs)
+
+    def rename(self, *args, **kwargs):
+        return _call("imitation", "rename", args, kwargs)
+
+    def safe_file_name(self, *args, **kwargs):
+        return _call("imitation", "safe_file_name", args, kwargs)
+
+    def scan(self, *args, **kwargs):
+        return _call("imitation", "scan", args, kwargs)
+
+    def write(self, *args, **kwargs):
+        return _call("imitation", "write", args, kwargs)
+
+
+class BoardAPI:
+    """`board` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 逐个写明，不用 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，打错名字要到运行时才炸。
+    """
+
+    def delete_board(self, *args, **kwargs):
+        return _call("board", "delete_board", args, kwargs)
+
+    def list_boards(self, *args, **kwargs):
+        return _call("board", "list_boards", args, kwargs)
+
+    def load(self, *args, **kwargs):
+        return _call("board", "load", args, kwargs)
+
+    def new_board(self, *args, **kwargs):
+        return _call("board", "new_board", args, kwargs)
+
+    def save(self, *args, **kwargs):
+        return _call("board", "save", args, kwargs)
+
+
+class LinksAPI:
+    """`links` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 逐个写明，不用 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，打错名字要到运行时才炸。
+    """
+
+    # 异常类型（main.py 里写 `except links.LinkError`，跨进程按名字还原）
+    LinkError = _LinkError
+
+    def add_reference(self, *args, **kwargs):
+        return _call("links", "add_reference", args, kwargs)
+
+    def all_info(self, *args, **kwargs):
+        return _call("links", "all_info", args, kwargs)
+
+    def info(self, *args, **kwargs):
+        return _call("links", "info", args, kwargs)
+
+    def info_of(self, *args, **kwargs):
+        return _call("links", "info_of", args, kwargs)
+
+    def load(self, *args, **kwargs):
+        return _call("links", "load", args, kwargs)
+
+    def note_id(self, *args, **kwargs):
+        return _call("links", "note_id", args, kwargs)
+
+    def on_delete(self, *args, **kwargs):
+        return _call("links", "on_delete", args, kwargs)
+
+    def parse_id(self, *args, **kwargs):
+        return _call("links", "parse_id", args, kwargs)
+
+    def related(self, *args, **kwargs):
+        return _call("links", "related", args, kwargs)
+
+    def remove_reference(self, *args, **kwargs):
+        return _call("links", "remove_reference", args, kwargs)
+
+    def save(self, *args, **kwargs):
+        return _call("links", "save", args, kwargs)
+
+    def set_parent(self, *args, **kwargs):
+        return _call("links", "set_parent", args, kwargs)
+
+
+class IndexerAPI:
+    """`indexer` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 逐个写明，不用 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，打错名字要到运行时才炸。
+    """
+
+    def notes_dir(self, *args, **kwargs):
+        return _call("indexer", "notes_dir", args, kwargs)
+
+    def rescan(self, *args, **kwargs):
+        return _call("indexer", "rescan", args, kwargs)
+
+    def scan_files(self, *args, **kwargs):
+        return _call("indexer", "scan_files", args, kwargs)
+
+
+class SourceAPI:
+    """`source` 的跨进程接口（每个方法 = 一次 IPC 调用）。
+
+    ⚠ 逐个写明，不用 `__getattr__` 动态转发 ——
+      动态转发看不出有哪些能力，打错名字要到运行时才炸。
+    """
+
+    # 异常类型（同上）
+    SourceError = _SourceError
+
+    def lang_of(self, *args, **kwargs):
+        return _call("source", "lang_of", args, kwargs)
+
+    def read(self, *args, **kwargs):
+        return _call("source", "read", args, kwargs)
+
+    def safe_path(self, *args, **kwargs):
+        return _call("source", "safe_path", args, kwargs)
+
+    def tree(self, *args, **kwargs):
+        return _call("source", "tree", args, kwargs)
+
+
+# ---------------------------------------------------------------- 对外实例
+store = StoreAPI()
+graphdb = GraphdbAPI()
+notefile = NotefileAPI()
+imitation = ImitationAPI()
+board = BoardAPI()
+links = LinksAPI()
+indexer = IndexerAPI()
+source = SourceAPI()

@@ -58,6 +58,19 @@ DEFAULT_TIMEOUT = 180.0
 _STREAM_END = object()
 
 
+class WorkerError(RuntimeError):
+    """worker 传回来的业务异常。
+
+    ★ `error_type` 是**原异常类名**（如 `LinkError`）——
+      跨进程后 Python 对象带不过来，只能靠名字还原，
+      这样 core 里的 `except links.LinkError` 才继续有效。
+    """
+
+    def __init__(self, message: str, error_type: str | None = None) -> None:
+        super().__init__(message)
+        self.error_type = error_type
+
+
 def worker_argv(name: str) -> list[str]:
     """worker 的启动命令（⛔ 不用 multiprocessing，避开 freeze_support 的坑）。
 
@@ -174,7 +187,9 @@ class Worker:
             self.kill()
             raise TimeoutError(f"{self.name} worker 超时（{timeout or self.timeout}s）")
         if not msg.get("ok"):
-            raise RuntimeError(str(msg.get("error") or f"{self.name} 调用失败"))
+            raise WorkerError(
+                str(msg.get("error") or f"{self.name} 调用失败"), msg.get("type")
+            )
         return msg.get("data") or {}
 
     def stream(self, op: str, args: dict | None = None, timeout: float | None = None):
@@ -207,7 +222,9 @@ class Worker:
                     self.kill()
                     raise TimeoutError(f"{self.name} 流式超时") from None
                 if not msg.get("ok"):
-                    raise RuntimeError(str(msg.get("error") or "流式失败"))
+                    raise WorkerError(
+                        str(msg.get("error") or "流式失败"), msg.get("type")
+                    )
                 if msg.get("done"):
                     return
                 ev = msg.get("event")
@@ -281,4 +298,12 @@ def serve(handlers: dict) -> None:
                 write({"id": rid, "ok": True, "data": data})
         except Exception as exc:  # noqa: BLE001
             # ⚠ 任何异常都要转成一条错误响应，⛔ 不能带着栈死掉
-            write({"id": rid, "ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            # ★ 带上类名：调用方据此还原成同类异常（except LinkError 才能命中）
+            write(
+                {
+                    "id": rid,
+                    "ok": False,
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "type": type(exc).__name__,
+                }
+            )

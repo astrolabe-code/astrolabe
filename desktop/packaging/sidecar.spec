@@ -74,6 +74,8 @@ HIDDEN = [
     "codeparser.queryparser",
     # 我们自己按目录名 import 的模块
     "library",
+    "gstore",      # ★ 全局库（项目清单在程序数据目录）— importlib 动态加载，必须显式写
+    "board",       # ★ 白板 — 同上（db_client 按模块名转发）
     "store",
     "snapshot",
     "notefile",

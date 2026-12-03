@@ -28,6 +28,7 @@ worker → `{"id": 1, "ok": true, "data": {...}}`
 from __future__ import annotations
 
 import importlib
+import inspect
 import os
 import sqlite3
 import sys
@@ -124,7 +125,20 @@ def op_call(args: dict) -> dict:
             _CONN = None
         return {"value": True}
 
-    if _CONN is None:
+    # ★★ 只拦**真的需要连接**的函数。
+    #   `store.peek_root(data_dir)` 是自己开只读连接的探测函数 ——
+    #   解析前判断「这个 .astrolabe 是不是我们的」时还没 connect，
+    #   一刀切地要求 _CONN 会把它挡住（点解析就报「还没连接数据库」）。
+    #   按签名判断最准：形参里有 conn 才需要。
+    try:
+        sig = inspect.signature(fn)
+        needs_conn = any(
+            p.name == "conn" and p.default is inspect.Parameter.empty
+            for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):  # 内建函数拿不到签名 ⇒ 保守放行
+        needs_conn = False
+    if needs_conn and _CONN is None:
         raise RuntimeError(f"db_worker: 还没连接数据库就调用 {target}")
 
     return {"value": _jsonable(fn(*a, **kw))}

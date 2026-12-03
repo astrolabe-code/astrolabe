@@ -140,19 +140,24 @@ class Worker:
                     continue
                 rid = msg.get("id")
                 with self._lock:
-                    q = self._pending.get(rid)
-                if q is not None:
-                    q.put(msg)
+                    entry = self._pending.get(rid)
+                # ★ entry = (proc, queue)：只投递给**本进程**发起的请求
+                if entry is not None and entry[0] is proc:
+                    entry[1].put(msg)
         except Exception as exc:  # noqa: BLE001
             print(f"[{self.name}] reader died: {exc}", file=sys.stderr, flush=True)
         finally:
-            # ★ 进程没了 ⇒ 所有在飞的请求都失败（⛔ 不能让调用方永远等）
+            # ★★ 进程没了 ⇒ **只让属于它的**在飞请求失败。
+            #   ⛔ 不能用 self._pending.clear()：旧读线程可能在新进程启动之后
+            #      才跑到 finally，那会误清新进程的请求（实测「worker 已退出」）。
             with self._lock:
-                pending = list(self._pending.items())
-                self._pending.clear()
+                dead = [(rid, entry[1]) for rid, entry in self._pending.items()
+                        if entry[0] is proc]
+                for rid, _q in dead:
+                    self._pending.pop(rid, None)
                 if self._proc is proc:
                     self._proc = None
-            for _rid, q in pending:
+            for _rid, q in dead:
                 q.put({"ok": False, "error": f"{self.name} worker 已退出（可能崩溃）"})
 
     def _alloc_id(self) -> int:
@@ -167,7 +172,7 @@ class Worker:
         rid = self._alloc_id()
         q: queue.Queue = queue.Queue()
         with self._lock:
-            self._pending[rid] = q
+            self._pending[rid] = (proc, q)
         payload = {"id": rid, "op": op, "args": args or {}}
         try:
             assert proc.stdin is not None
@@ -181,11 +186,17 @@ class Worker:
         try:
             msg = q.get(timeout=timeout or self.timeout)
         except queue.Empty:
-            with self._lock:
-                self._pending.pop(rid, None)
             # ★ 超时 ⇒ 直接杀掉重启：这条链已经不可信了
             self.kill()
-            raise TimeoutError(f"{self.name} worker 超时（{timeout or self.timeout}s）")
+            raise TimeoutError(f"{self.name} worker 超时（{timeout or self.timeout}s）") from None
+        finally:
+            # ★★ 成功 / 业务失败 / 超时**三条路径都要清** ——
+            #   只在超时分支清的话，每个成功请求都会留下一个 Queue，
+            #   _pending 永久增长（长跑进程的内存泄漏）。
+            #   `stream()` 早就有 finally，这里补齐。
+            with self._lock:
+                self._pending.pop(rid, None)
+
         if not msg.get("ok"):
             raise WorkerError(
                 str(msg.get("error") or f"{self.name} 调用失败"), msg.get("type")
@@ -198,7 +209,7 @@ class Worker:
         rid = self._alloc_id()
         q: queue.Queue = queue.Queue()
         with self._lock:
-            self._pending[rid] = q
+            self._pending[rid] = (proc, q)
         payload = {"id": rid, "op": op, "args": args or {}}
         try:
             assert proc.stdin is not None

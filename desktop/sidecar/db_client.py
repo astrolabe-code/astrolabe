@@ -132,6 +132,56 @@ def _call(module: str, fn: str, args: tuple, kwargs: dict):
     return _normalize(res.get("value"))
 
 
+class GstoreAPI:
+    """`gstore`（全局库：项目清单）的跨进程接口。
+
+    ★ 项目清单是**软件的系统状态**，只存在程序数据目录，
+      ⛔ 不在每个源码目录的 index.db 里各存一份。
+    """
+
+    def ack_source(self, *args, **kwargs):
+        return _call("gstore", "ack_source", args, kwargs)
+
+    def find_by_root(self, *args, **kwargs):
+        return _call("gstore", "find_by_root", args, kwargs)
+
+    def find_project(self, *args, **kwargs):
+        return _call("gstore", "find_project", args, kwargs)
+
+    def get(self, *args, **kwargs):
+        return _call("gstore", "get", args, kwargs)
+
+    def list_all(self, *args, **kwargs):
+        return _call("gstore", "list_all", args, kwargs)
+
+    def parse_state_of(self, *args, **kwargs):
+        return _call("gstore", "parse_state_of", args, kwargs)
+
+    def path(self, *args, **kwargs):
+        return _call("gstore", "path", args, kwargs)
+
+    def remove(self, *args, **kwargs):
+        return _call("gstore", "remove", args, kwargs)
+
+    def set_parse_state(self, *args, **kwargs):
+        return _call("gstore", "set_parse_state", args, kwargs)
+
+    def set_source_fingerprint(self, *args, **kwargs):
+        return _call("gstore", "set_source_fingerprint", args, kwargs)
+
+    def source_changed(self, *args, **kwargs):
+        return _call("gstore", "source_changed", args, kwargs)
+
+    def unique_name(self, *args, **kwargs):
+        return _call("gstore", "unique_name", args, kwargs)
+
+    def unique_ref(self, *args, **kwargs):
+        return _call("gstore", "unique_ref", args, kwargs)
+
+    def upsert(self, *args, **kwargs):
+        return _call("gstore", "upsert", args, kwargs)
+
+
 class StoreAPI:
     """`store` 的跨进程接口（每个方法 = 一次 IPC 调用）。
 
@@ -560,6 +610,7 @@ class SourceAPI:
 
 
 # ---------------------------------------------------------------- 对外实例
+gstore = GstoreAPI()
 store = StoreAPI()
 graphdb = GraphdbAPI()
 notefile = NotefileAPI()

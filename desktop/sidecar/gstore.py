@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""★★★ **全局库**：软件自己的系统状态（项目清单）
+
+所有者（2026-12-03）：
+「怎么项目表跑到每个源码文件里去了？不应该放在软件的数据目录或者用户指定的
+  系统目录里吗？每个源码目录一个项目表，混了咋办？这不是笔记数据，
+  这是这个软件系统的核心呀。」
+
+## 为什么要单独一个库
+
+`project` 表记录的是「有哪些项目、各自在哪、解析成没成功」——
+这是**软件的系统状态**，不是用户笔记。
+
+之前它被塞进每个 `<源码目录>/.astrolabe/index.db` 里，于是：
+
+```
+A/.astrolabe/index.db → project.root = /path/A     ← 自引用
+B/.astrolabe/index.db → project.root = /path/B
+```
+
+拷走 A 的 `.astrolabe` 到 B 的目录，这句 root 立刻变成谎话，
+而且没人会发现。再加上 `projects.json` 也存了一份 ⇒ 双写必然不同步。
+
+## 现在分成两层
+
+```
+<程序数据目录>/index.db          ← 本文件：项目清单（唯一真相）
+    └── project
+
+<源码目录>/.astrolabe/index.db   ← 项目库：只有该项目的笔记 / 仿写 / 索引
+    ├── note
+    ├── imitation
+    ├── node_field
+    ├── meta
+    └── note_fts
+```
+
+拷走源码目录 = 拷走笔记；打开时在全局库**重新注册**一条项目记录。
+目录被移动时，改的是全局库里的 `root`，⛔ 不用去动项目自己的库。
+
+## 与 `projectstore` 的关系
+
+接口刻意做成和 `projectstore` 一样（`list_all` / `get` / `upsert` / `remove`），
+`main.py` 只要把 `import projectstore` 换成 `import gstore as projectstore`。
+首次启动会把老的 `projects.json` 迁进来（见 `_migrate_from_json`），
+迁移后 `projects.json` 不再被读写。
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import threading
+
+import library
+
+# ---------------------------------------------------------------- 连接
+_lock = threading.Lock()
+_conn: sqlite3.Connection | None = None
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+
+-- ★★ 项目清单：**唯一的真相**
+--   ⛔ 不要在每个项目库里再存一份业务字段（那会立刻变成双写）
+CREATE TABLE IF NOT EXISTS project (
+  id          INTEGER PRIMARY KEY,
+  ref         TEXT NOT NULL UNIQUE,       -- 项目标识（URL 里用）
+  name        TEXT NOT NULL,
+  root        TEXT NOT NULL DEFAULT '',   -- 源码目录（空白结构为空串）
+  data        TEXT NOT NULL DEFAULT '',   -- 数据目录绝对路径（.astrolabe）
+  created_at  TEXT NOT NULL,
+  parsed_at   TEXT,
+  graph_rev   INTEGER NOT NULL DEFAULT 0,
+  -- ★ 解析状态：none / ok / failed（failed 时禁止写笔记）
+  parse_state TEXT NOT NULL DEFAULT 'none',
+  parse_error TEXT NOT NULL DEFAULT '',
+  -- ★ 源码指纹：判断「源码被动过没有」，⛔ 不做任何修复
+  src_fingerprint TEXT NOT NULL DEFAULT '',
+  src_ack         TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_gproject_root ON project (root);
+"""
+
+
+def path() -> str:
+    """全局库文件：和 `projects.json` 同一个地方（程序数据目录）"""
+    return os.path.join(library.data_dir(), "index.db")
+
+
+def conn() -> sqlite3.Connection:
+    """懒连接（第一次用时建库；在 db worker 进程里执行）"""
+    global _conn
+    if _conn is not None:
+        return _conn
+    d = library.data_dir()
+    os.makedirs(d, exist_ok=True)
+    c = sqlite3.connect(path())
+    c.row_factory = sqlite3.Row
+    c.executescript(SCHEMA)
+    _conn = c
+    _migrate_from_json(c)
+    return c
+
+
+def close() -> None:
+    global _conn
+    if _conn is not None:
+        try:
+            _conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+        _conn = None
+
+
+# ---------------------------------------------------------------- 迁移
+def _migrate_from_json(c: sqlite3.Connection) -> None:
+    """首次启动：把老的 `projects.json` 迁进全局库。
+
+    ⚠ 只在全局库**空**的时候做一次；迁完就不再读那个 JSON。
+    ⚠ 失败要静默（缺文件/坏 JSON 都不能让边车起不来）。
+    """
+    try:
+        if c.execute("SELECT 1 FROM project LIMIT 1").fetchone() is not None:
+            return
+        import projectstore
+
+        items = projectstore.load()
+    except Exception:  # noqa: BLE001
+        return
+    if not items:
+        return
+    with c:
+        for it in items:
+            c.execute(
+                "INSERT OR IGNORE INTO project "
+                "(ref, name, root, data, created_at) VALUES (?,?,?,?,?)",
+                (
+                    str(it.get("ref") or ""),
+                    str(it.get("name") or ""),
+                    str(it.get("root") or ""),
+                    str(it.get("data") or ""),
+                    str(it.get("created_at") or ""),
+                ),
+            )
+
+
+# ---------------------------------------------------------------- 读
+def list_all() -> list[dict]:
+    """按创建时间倒序（最近的在前面）—— 与 projectstore 一致"""
+    rows = conn().execute("SELECT * FROM project ORDER BY created_at DESC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def get(ref: str) -> dict | None:
+    r = conn().execute("SELECT * FROM project WHERE ref = ?", (str(ref),)).fetchone()
+    return dict(r) if r else None
+
+
+def find_project(ref: str) -> dict | None:
+    """按 ref 查（`store.find_project` 的全局库版本）"""
+    return get(ref)
+
+
+def find_by_root(root: str) -> dict | None:
+    r = conn().execute(
+        "SELECT * FROM project WHERE root = ?", (str(root or ""),)
+    ).fetchone()
+    return dict(r) if r else None
+
+
+def parse_state_of(ref: str) -> dict:
+    """`{"state": ..., "error": ...}`（★ 用 ref 查，⛔ 不用全局自增 id）"""
+    r = conn().execute(
+        "SELECT parse_state, parse_error FROM project WHERE ref = ?", (str(ref),)
+    ).fetchone()
+    if r is None:
+        return {"state": "none", "error": ""}
+    return {"state": str(r["parse_state"] or "none"), "error": str(r["parse_error"] or "")}
+
+
+# ---------------------------------------------------------------- 写
+def upsert(entry: dict) -> dict:
+    """有 ref 就更新，没有就插入（与 projectstore.upsert 同语意）"""
+    c = conn()
+    ref = str(entry.get("ref") or "")
+    if not ref:
+        raise ValueError("项目缺少 ref")
+    with c:
+        c.execute(
+            """INSERT INTO project (ref, name, root, data, created_at)
+               VALUES (?,?,?,?,?)
+               ON CONFLICT(ref) DO UPDATE SET
+                 name       = excluded.name,
+                 root       = excluded.root,
+                 data       = excluded.data""",
+            (
+                ref,
+                str(entry.get("name") or ""),
+                str(entry.get("root") or ""),
+                str(entry.get("data") or ""),
+                str(entry.get("created_at") or ""),
+            ),
+        )
+    return get(ref) or {}
+
+
+def remove(ref: str) -> None:
+    """只删清单，⛔ 不动磁盘上的数据目录（用户可能还想留着文件）"""
+    with conn() as c:
+        c.execute("DELETE FROM project WHERE ref = ?", (str(ref),))
+
+
+def set_parse_state(ref: str, state: str, error: str = "", stats: dict | None = None) -> None:
+    """记录解析结果（`stats` 现在只用来决定 parsed_at/graph_rev，不落表）"""
+    c = conn()
+    with c:
+        c.execute(
+            "UPDATE project SET parse_state = ?, parse_error = ?, parsed_at = "
+            "CASE WHEN ? = 'ok' THEN COALESCE(parsed_at, ?) ELSE parsed_at END "
+            "WHERE ref = ?",
+            (
+                str(state),
+                str(error or ""),
+                str(state),
+                __import__("time").strftime("%Y-%m-%dT%H:%M:%S"),
+                str(ref),
+            ),
+        )
+
+
+def set_source_fingerprint(ref: str, fp: str) -> None:
+    with conn() as c:
+        c.execute(
+            "UPDATE project SET src_fingerprint = ? WHERE ref = ?", (str(fp), str(ref))
+        )
+
+
+def ack_source(ref: str, fp: str) -> None:
+    """用户确认过某份指纹 ⇒ 以后不再重复提示"""
+    with conn() as c:
+        c.execute("UPDATE project SET src_ack = ? WHERE ref = ?", (str(fp), str(ref)))
+
+
+def source_changed(ref: str, root: str) -> bool:
+    """源码是否被动过（和 ack 过的指纹比）"""
+    try:
+        import store
+
+        cur = store.source_fingerprint(root)
+    except Exception:  # noqa: BLE001
+        return False
+    r = conn().execute(
+        "SELECT src_fingerprint, src_ack FROM project WHERE ref = ?", (str(ref),)
+    ).fetchone()
+    if r is None:
+        return False
+    acked = str(r["src_ack"] or "")
+    if not acked:
+        return False
+    return acked != cur
+
+
+# ---------------------------------------------------------------- 名字/ref
+def unique_name(base: str) -> str:
+    """重名就加序号（与 projectstore 同规则）"""
+    base = (base or "新结构").strip() or "新结构"
+    taken = {str(x.get("name") or "") for x in list_all()}
+    if base not in taken:
+        return base
+    i = 1
+    while f"{base}{i}" in taken:
+        i += 1
+    return f"{base}{i}"
+
+
+def unique_ref(base: str) -> str:
+    base = (base or "p").strip() or "p"
+    taken = {str(x.get("ref") or "") for x in list_all()}
+    if base not in taken:
+        return base
+    i = 1
+    while f"{base}{i}" in taken:
+        i += 1
+    return f"{base}{i}"

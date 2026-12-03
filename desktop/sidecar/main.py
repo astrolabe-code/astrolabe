@@ -41,12 +41,12 @@ import urllib.parse
 import autotitle
 import filefilter
 import library
-import projectstore
 # ★★ 数据访问全部走代理（拆 db 进程第 2 步）：
 #   local 模式 = 直调本模块（行为与直接 import 完全一致）；
 #   ipc 模式 = 转发给 db_worker，core 不再持有任何数据库句柄。
 from db_client import (
     board,
+    gstore as projectstore,   # ★ 项目清单搬到全局库（程序数据目录），接口同名
     graphdb,
     imitation,
     indexer,
@@ -236,7 +236,7 @@ def _activate(entry: dict) -> None:
         )
         # 空白结构没有解析这回事；源码项目则回到"未解析"（节点表也丢了）
         if not (entry.get("root") or "").strip():
-            store.set_parse_state(CONN, row["id"], "ok", "")
+            projectstore.set_parse_state(row["ref"], "ok", "")
 
     if fresh:
         try:
@@ -368,16 +368,26 @@ def _split_query(path: str) -> tuple[str, dict]:
 
 
 def _project(ref: str):
-    """★ 按 ref 找到项目并把上下文切过去（数据跟着项目走）"""
+    """按 ref 找到项目并把上下文切过去（数据跟着项目走）。
+
+    ★★ 2026-12-03：项目清单已经搬到**全局库**（`gstore`）⇒
+      这里先查全局库拿到 entry，再 `_activate` 切数据目录。
+      ⛔ 不再从项目库的 project 表读业务字段（那份已经降级成"锚点"）。
+    """
     entry = projectstore.get(ref)
-    if entry is None:
+    if not entry:
         return None
     try:
         _activate(entry)
     except Exception:  # noqa: BLE001
         return None
+    # ★★ `p["id"]` 必须取**项目库**那一行的 id（note.project_id 用它过滤），
+    #   ⛔ 不能用全局库的自增 id —— 两套 id 混用会导致「查不到这个项目的笔记」。
+    #   项目库里只有一个 project 行，这里是一次单库查询（毫秒级）。
     row = store.find_project(CONN, ref)
-    return row
+    if row is None:
+        return None
+    return {**entry, "id": int(row["id"])}
 
 
 def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
@@ -520,14 +530,14 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 if not res["nodes"]
                 else f"解析有 {st['parseErrors']} 处错误，图不完整"
             )
-            store.set_parse_state(CONN, p["id"], "failed", msg, st)
+            projectstore.set_parse_state(p["ref"], "failed", msg, st)
             return bad(msg, 422)
-        store.set_parse_state(CONN, p["id"], "ok", "", st)
+        projectstore.set_parse_state(p["ref"], "ok", "", st)
         # ★ 记下此刻源码的指纹：以后只用来判断「源码被动过没有」，
         #   ⛔ 不触发重新解析、⛔ 不改图 —— 图由用户手工维护
         try:
-            store.set_source_fingerprint(
-                CONN, p["id"], store.source_fingerprint(p["root"])
+            projectstore.set_source_fingerprint(
+                p["ref"], store.source_fingerprint(p["root"])
             )
         except Exception:  # noqa: BLE001 —— 指纹失败不该让解析失败
             pass
@@ -550,7 +560,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 )
             except ValueError:
                 pass
-        return ok({"stats": res["stats"], "project": dict(store.find_project(CONN, p["ref"]))})
+        return ok({"stats": res["stats"], "project": dict(projectstore.find_project(p["ref"]))})
 
     # ------------------------------------------------ 项目
     if path == "/api/projects/":
@@ -560,13 +570,13 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             for it in projectstore.list_all():
                 try:
                     _activate(it)
-                    row = store.find_project(CONN, it["ref"])
+                    row = projectstore.find_project(it["ref"])
                     if row is None:
                         continue
                     d = dict(row)
                     d["root"] = it.get("root") or ""
                     d["data"] = it.get("data") or ""
-                    st = store.parse_state_of(CONN, row["id"])
+                    st = projectstore.parse_state_of(row["ref"])
                     d["parse_state"] = st["state"]
                     d["parse_error"] = st["error"]
                     d["node_count"] = graphdb.counts(it.get("data") or "")["code"]
@@ -616,8 +626,8 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 projectstore.upsert(entry)
                 _activate(entry)
                 p = store.get_or_create_project(CONN, name, "", ref=entry["ref"])
-                store.set_parse_state(CONN, p["id"], "ok", "")
-                fresh = store.find_project(CONN, entry["ref"]) or p
+                projectstore.set_parse_state(p["ref"], "ok", "")
+                fresh = projectstore.find_project(entry["ref"]) or p
                 return ok({"project": {**dict(fresh), "root": "", "data": entry["data"]}})
 
             if not os.path.isdir(code_root):
@@ -628,7 +638,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             for it in projectstore.list_all():
                 if os.path.abspath(it.get("root") or "") == code_root:
                     _activate(it)
-                    return ok({"project": dict(store.find_project(CONN, it["ref"]))})
+                    return ok({"project": dict(projectstore.find_project(it["ref"]))})
 
             # ★★★ 建之前先看：源码目录里**已经有个 `.astrolabe/`** ⇒ 必须问用户 ⚠
             #   （所有者 2026-10-30：「建的时候还是要查一下……提示用户覆盖还是换个地方」）
@@ -769,7 +779,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if method != "GET":
             return bad("不支持的方法", 405)
         items = board.list_boards(entry["data"])
-        pr = store.find_project(CONN, m.group(1))
+        pr = projectstore.find_project(m.group(1))
         if pr is not None:
             for it in items:
                 node = graphdb.get_code(ROOT, int(it["vid"] or 0))
@@ -814,7 +824,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             return bad("项目不存在", 404)
         entry = projectstore.get(m.group(1)) or {}
         st = _stats(p)
-        pstate = store.parse_state_of(CONN, p["id"])["state"]
+        pstate = projectstore.parse_state_of(p["ref"])["state"]
         notes = store.note_count(CONN, p["id"])
         manual = graphdb.manual_ids(ROOT)
         return ok(
@@ -843,7 +853,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if method != "POST":
             return bad("不支持的方法", 405)
         try:
-            store.ack_source(CONN, p["id"], store.source_fingerprint(p["root"]))
+            projectstore.ack_source(p["ref"], store.source_fingerprint(p["root"]))
         except Exception as exc:  # noqa: BLE001
             return bad(f"记录失败：{exc}", 500)
         return ok({"acked": True})
@@ -860,13 +870,13 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             return ok({"removed": m.group(1), "kept": entry.get("data") or ROOT})
 
         if method == "GET":
-            st = store.parse_state_of(CONN, p["id"])
+            st = projectstore.parse_state_of(p["ref"])
             d = dict(p)
             d["parse_state"] = st["state"]
             d["parse_error"] = st["error"]
             # ★★ 源码改动检测：只给前端一个布尔值让它提示，⛔ 不做任何修复
             try:
-                d["source_stale"] = store.source_changed(CONN, p)
+                d["source_stale"] = projectstore.source_changed(p["ref"], p["root"])
             except Exception:  # noqa: BLE001
                 d["source_stale"] = False
             return ok({"project": d, "stats": _stats(p)})
@@ -1710,7 +1720,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if method == "POST":
             # ★★★ **解析没成功就不许写**（所有者 2026-10-29）——
             #   图不完整时的笔记会挂在不存在的锚点上，等于白写
-            st = store.parse_state_of(CONN, p["id"])
+            st = projectstore.parse_state_of(p["ref"])
             pstate, perr = st["state"], st["error"]
             if pstate != "ok":
                 return 409, {
@@ -1798,17 +1808,34 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         ref = m.group(1)
         # ★★★ 笔记 URL 里**没有项目信息**（`/api/notes/<ref>/`）⇒ 得挨个库里找 ⚠
         #   之前直接查全局 CONN，有多个项目时会查到别的项目的库里去（踩过：404）
+        #
+        # ★★ 2026-12-03：加了**快路径** —— 前端知道这条笔记属于哪个项目时带
+        #   `?project=<ref>`，直接定位；⛔ 不再为了保存一篇笔记把所有项目的库
+        #   逐个打开（自动保存 800ms 一次，那是灾难）。
+        #   没有 project 参数时才回退到遍历（兼容旧链接 / 手拼 URL）。
         note = None
         owner = None
-        for entry in projectstore.list_all():
-            try:
-                _activate(entry)
-            except Exception:  # noqa: BLE001
-                continue
-            note = store.find_note(CONN, ref)
-            if note is not None:
-                owner = entry
-                break
+        hint = str(body.get("project") or "").strip()
+        if hint:
+            entry = projectstore.get(hint)
+            if entry is not None:
+                try:
+                    _activate(entry)
+                    note = store.find_note(CONN, ref)
+                    if note is not None:
+                        owner = entry
+                except Exception:  # noqa: BLE001
+                    note = None
+        if note is None:
+            for entry in projectstore.list_all():
+                try:
+                    _activate(entry)
+                except Exception:  # noqa: BLE001
+                    continue
+                note = store.find_note(CONN, ref)
+                if note is not None:
+                    owner = entry
+                    break
         if note is None:
             return bad("笔记不存在", 404)
         _fill_note_nodes([note])

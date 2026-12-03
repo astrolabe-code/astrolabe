@@ -869,10 +869,34 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if not p:
             return bad("项目不存在", 404)
         entry = projectstore.get(m.group(1)) or {}
-        st = _stats(p)
-        pstate = projectstore.parse_state_of(p["ref"])["state"]
-        notes = store.note_count(CONN)
-        manual = graphdb.manual_ids(ROOT)
+        # ★★ 设置页要能在**图库坏了**的情况下照样打开
+        #   （否则用户连「项目存在哪、怎么删」都看不到）。
+        #   ⇒ 统计与人工节点各自降级，⛔ 不让整页 500。
+        try:
+            st = _stats(p)
+        except Exception:  # noqa: BLE001
+            st = {"nodes": 0, "summaryNodes": 0, "notesByKind": {}}
+        # ⚠ 这里曾经写 pstate[0] / pstate[1] —— parse_state_of 已改成
+        #   具名 dict，对 dict 取 [0] 会 KeyError，对已取出的 str 取 [0]
+        #   会得到首字母（"ok" → "o"）。统一用具名键。
+        pst = projectstore.parse_state_of(p["ref"])
+        try:
+            notes = store.note_count(CONN)
+        except Exception:  # noqa: BLE001
+            notes = 0
+        try:
+            manual = graphdb.manual_ids(ROOT)
+        except Exception:  # noqa: BLE001
+            manual = {"nodes": [], "edges": []}
+        # ★★ 源码改动提示（所有者 2026-12-03：「这三个字段只是为了提醒用户，
+        #   源码被改了，不要被误导而已」）：
+        #   `source_stale` = 当前源码指纹 ≠ 用户上次确认过的指纹。
+        #   ⚠ 这**不影响任何数据**，只是让设置页显示一条提示 + 「我知道了」按钮
+        #     （POST /api/projects/<ref>/source-ack/ 写回 src_ack）。
+        try:
+            stale = projectstore.source_changed(p["ref"], p["root"])
+        except Exception:  # noqa: BLE001
+            stale = False
         return ok(
             {
                 "name": p["name"],
@@ -881,9 +905,10 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 "nodes": st["nodes"],
                 "notes": int(notes),
                 "summary": st["summaryNodes"],
-                "parseState": pstate[0],
-                "parseError": pstate[1],
+                "parseState": pst["state"],
+                "parseError": pst["error"],
                 "parsedAt": p["parsed_at"],
+                "sourceStale": stale,
                 "manualNodes": len(manual["nodes"]),
                 "manualEdges": len(manual["edges"]),
                 "curateLog": store.curate_history(CONN, 30),

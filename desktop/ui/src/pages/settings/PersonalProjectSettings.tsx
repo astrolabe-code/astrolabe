@@ -25,6 +25,8 @@ interface Settings {
   parseState: string
   parseError: string
   parsedAt: string | null
+  /** ★ 源码在上次确认后又被改过 ⇒ 图里的行号可能已偏移（只提示，不改任何数据） */
+  sourceStale: boolean
   manualNodes: number
   manualEdges: number
   curateLog: { id: number; action: string; target: string; reason: string; at: string }[]
@@ -81,6 +83,26 @@ export default function PersonalProjectSettings({ projectRef }: { projectRef: st
       const j = await r.json()
       if (!j.ok) throw new Error(j.error || '重新解析失败')
       setReason('')
+      await load()
+    } catch (e) {
+      setErr(String((e as Error).message || e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  /** ★★ 用户点「我知道了」：记住当前源码指纹，之后不再提示
+   *  （所有者 2026-12-03：「这三个字段只是为了提醒用户，源码被改了，不要被误导而已」）
+   *  ⚠ 它**不会**重新解析、不会改图 —— 只是把提示收起来。 */
+  const ackSource = async () => {
+    setBusy('ack')
+    setErr('')
+    try {
+      const r = await fetch(`/api/projects/${encodeURIComponent(projectRef)}/source-ack/`, {
+        method: 'POST',
+      })
+      const j = await r.json()
+      if (!j.ok) throw new Error(j.error || '记录失败')
       await load()
     } catch (e) {
       setErr(String((e as Error).message || e))
@@ -182,6 +204,51 @@ export default function PersonalProjectSettings({ projectRef }: { projectRef: st
           </span>
         </div>
       </div>
+
+      {/* ★★ 源码改动提示：⛔ 不阻塞任何操作，只是提醒「行号可能对不上了」 */}
+      {d.sourceStale && (
+        <div
+          className="card"
+          style={{
+            padding: '11px 14px',
+            marginTop: 12,
+            borderColor: '#e0b400',
+            background: 'rgba(224,180,0,0.07)',
+          }}
+        >
+          <div style={{ fontSize: 13, fontWeight: 600, color: '#8a6d00' }}>
+            源码在上次确认之后又改过了
+          </div>
+          <div className="faint" style={{ fontSize: 12.5, marginTop: 5, lineHeight: 1.65 }}>
+            节点里记的行号是解析那一刻的位置。源码改动后，点节点跳转可能落到错误的行。
+            <br />
+            这不影响已有笔记的内容，只是看代码时别被位置误导。
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 9 }}>
+            <button
+              type="button"
+              disabled={busy === 'ack'}
+              onClick={() => void ackSource()}
+              style={{
+                border: '1px solid #d9a900',
+                background: '#f7c948',
+                color: '#3d2c00',
+                borderRadius: 6,
+                padding: '6px 13px',
+                fontSize: 12.5,
+                fontWeight: 600,
+                cursor: busy === 'ack' ? 'default' : 'pointer',
+                opacity: busy === 'ack' ? 0.6 : 1,
+              }}
+            >
+              我知道了
+            </button>
+            <span className="faint" style={{ fontSize: 11.5, alignSelf: 'center' }}>
+              （只是收起这条提示，不会重新解析）
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* 修补历史 */}
       <div className="card" style={{ padding: '14px 16px', marginTop: 12 }}>

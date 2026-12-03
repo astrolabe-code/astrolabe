@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ai_core.client as ai  # noqa: E402
 import worker_host  # noqa: E402
+from ai_core.provider import reset_clients  # noqa: E402
 
 
 # ────────────────────────────── handlers ──────────────────────────────
@@ -74,8 +75,10 @@ def op_config_get(_args: dict) -> dict:
 
 
 def op_config_save(args: dict) -> dict:
-    # ⚠ 保存配置会重建连接池，这是 ai_core 内部的事，和数据库无关
-    return ai.save(args.get("patch") or {})
+    # ★ 保存成功后让旧连接**退役**（⛔ 不是立刻 close —— 流式请求可能正在用）
+    result = ai.save(args.get("patch") or {})
+    reset_clients()
+    return result
 
 
 HANDLERS = {

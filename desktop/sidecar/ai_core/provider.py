@@ -31,6 +31,7 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from typing import Any
 
 import openai as _oai
@@ -48,6 +49,29 @@ for _name in ("openai", "httpx", "httpcore", "httpx2", "httpcore2"):
 # ============================================================================
 _clients: dict[str, tuple[str, OpenAI]] = {}  # pid → (配置指纹, client)
 _pool_lock = threading.Lock()
+
+# ★★ **退役池**：配置变化后旧 client 不立刻 close ——
+#   core 已线程化、ai worker 也并发，保存配置时**很可能正有流式请求在用同一个 client**。
+#   立刻 close() 会把进行中的回答掐断（以前单线程不可能，现在可达）。
+#   ⇒ 只标记退役；下次 get_client 时才关「已过宽限期」的（此时在飞请求早就结束了）。
+_retired: list[tuple[float, OpenAI]] = []          # (标记时刻, client)
+_RETIRE_GRACE_SEC = 300.0                          # 5 分钟，足够任何一轮流式回答收尾
+
+
+def _sweep_retired_locked() -> None:
+    """关掉宽限期已过的退役 client（⚠ 调用方必须持有 `_pool_lock`）"""
+    global _retired
+    cutoff = time.monotonic() - _RETIRE_GRACE_SEC
+    keep: list[tuple[float, OpenAI]] = []
+    for marked_at, client in _retired:
+        if marked_at <= cutoff:
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            keep.append((marked_at, client))
+    _retired = keep
 
 
 def _fingerprint(act: dict) -> str:
@@ -75,13 +99,16 @@ def _fingerprint(act: dict) -> str:
 
 
 def reset_clients() -> None:
-    """丢掉所有连接（配置大改 / 切换 provider 后由调用方决定要不要调）。"""
+    """**标记**所有连接退役，⛔ 不立刻 close。
+
+    ★ 使用者正在流式回答时，close() 会直接把回答掐断。
+      这里只把它们移出活跃池、放进 `_retired`；
+      真正的 close 发生在下次 `get_client()` 且宽限期已过时。
+      新请求会拿到新 client ⇒ 配置**立即生效**，只是旧连接延迟释放。
+    """
     with _pool_lock:
         for _fp, c in _clients.values():
-            try:
-                c.close()
-            except Exception:  # noqa: BLE001
-                pass
+            _retired.append((time.monotonic(), c))
         _clients.clear()
 
 
@@ -102,14 +129,15 @@ def get_client(act: dict) -> OpenAI:
     fp = _fingerprint(act)
 
     with _pool_lock:
+        # ★ 下次取用时才关退役连接（且已过宽限期）
+        _sweep_retired_locked()
+
         hit = _clients.get(pid)
         if hit is not None and hit[0] == fp:
             return hit[1]
         if hit is not None:
-            try:
-                hit[1].close()
-            except Exception:  # noqa: BLE001
-                pass
+            # ★ 指纹变了：旧 client 可能还在给流式请求用 ⇒ 同样只标记
+            _retired.append((time.monotonic(), hit[1]))
             _clients.pop(pid, None)
 
         base = str(act.get("base_url") or "").rstrip("/")

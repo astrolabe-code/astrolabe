@@ -56,7 +56,6 @@ from db_client import (
 )
 import ai_core.client as ai
 
-from ai_core.provider import reset_clients as _reset_ai_clients
 import contextpack
 import qa
 import worker_host
@@ -2096,6 +2095,11 @@ def _stream_events(method: str, path: str, body) -> "object":
 #   真正的 write/flush 由一个专门的线程做，它阻塞也只挡自己。
 _out_queue: "queue.Queue[dict]" = queue.Queue()
 
+# ★★ 流式问答并发上限：每点一次就起一个线程，⛔ 不能无限开。
+#   上限 4：超出的请求**在主循环排队**（背压），而不是堆一堆线程
+#   —— 每个线程还会经 db worker 的串行队列查图，开太多只是一起堵。
+_STREAM_SLOTS = threading.BoundedSemaphore(4)
+
 
 def _stdout_writer() -> None:
     while True:
@@ -2167,6 +2171,10 @@ def main() -> None:
             #   否则这段时间 core 读不到下一条 stdin ——
             #   「边问边写」时连补全请求都转发不出去（原始体验问题）。
             #   放到独立线程里，主循环继续读、继续调度。
+            # ★ 先占一个槽位：满了就在主循环排队（有意的背压，
+            #   让同时最多 4 个流线程，⛔ 不无限开）
+            _STREAM_SLOTS.acquire()
+
             def _stream_thread(_rid=rid, _method=method, _path=path, _body=req.get("body")):
                 try:
                     _run_stream(_rid, _method, _path, _body)
@@ -2178,6 +2186,8 @@ def main() -> None:
                             "message": ai.redact(str(exc)),
                         }
                     )
+                finally:
+                    _STREAM_SLOTS.release()   # ★ 不管成功/失败都还槽位
 
             threading.Thread(
                 target=_stream_thread, daemon=True, name=f"stream-{rid}"

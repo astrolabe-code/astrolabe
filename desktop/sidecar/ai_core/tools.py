@@ -33,7 +33,7 @@ def _nf():
 
 
 def _src():
-    return context.db("source")
+    return context.db("snapshot")
 from ai_core.log import _log
 
 _CYPHER_DENY = (

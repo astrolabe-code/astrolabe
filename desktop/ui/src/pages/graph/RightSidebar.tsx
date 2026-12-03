@@ -385,6 +385,27 @@ export default function RightSidebar({
                 <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)' }}>正在读取…</div>
               ) : sourceError ? (
                 <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)' }}>{sourceError}</div>
+              ) : source?.kind === 'binary' ? (
+                // ★ 冻结快照里的二进制文件（图片 / 字体 / 非 UTF-8 源码）
+                <div style={{ padding: 16, fontSize: 12.5 }}>
+                  <div className="faint" style={{ marginBottom: 10 }}>
+                    {source.mime || '二进制文件'} · {(source.size / 1024).toFixed(1)} KB
+                    <span style={{ marginLeft: 8 }}>（已冻结进快照）</span>
+                  </div>
+                  {source.mime?.startsWith('image/') && source.blob_b64 ? (
+                    <img
+                      src={`data:${source.mime};base64,${source.blob_b64}`}
+                      alt={source.path}
+                      style={{ maxWidth: '100%', borderRadius: 4 }}
+                    />
+                  ) : (
+                    <div>这个文件不是文本，不能在这里显示内容。</div>
+                  )}
+                </div>
+              ) : source?.kind === 'skipped' ? (
+                <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                  这个文件太大，没有收进源码快照（{source.skip_reason || 'too_large'}）。
+                </div>
               ) : source ? (
                 <CodeViewer text={source.text} lang={source.lang} focus={focusLine} />
               ) : (

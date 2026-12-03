@@ -24,7 +24,7 @@ def _gdb():
 
 
 def _src():
-    return context.db("source")
+    return context.db("snapshot")
 # ★★ 问答和出题都走 chat_with_tools，都需要工具集与执行器。
 #   ⛔ 上一轮删死代码时误删了这条 import —— 表现为「NameError: READ_TOOLS」。
 from ai_core.tools import READ_TOOLS, _make_tool_executor, node_snippet
@@ -39,7 +39,7 @@ def _snippet_of(project, node: dict) -> tuple[str, str]:
     """
     lang = ""
     try:
-        lang = str(_src().read(project["root"], node.get("rel_path") or "").get("lang") or "")
+        lang = str(_src().read(project["data"], node.get("rel_path") or "").get("lang") or "")
     except Exception:  # noqa: BLE001
         pass
     return node_snippet(project["root"], node, 120, 0), lang

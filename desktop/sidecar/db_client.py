@@ -139,9 +139,6 @@ class GstoreAPI:
       ⛔ 不在每个源码目录的 index.db 里各存一份。
     """
 
-    def ack_source(self, *args, **kwargs):
-        return _call("gstore", "ack_source", args, kwargs)
-
     def find_by_root(self, *args, **kwargs):
         return _call("gstore", "find_by_root", args, kwargs)
 
@@ -166,12 +163,6 @@ class GstoreAPI:
     def set_parse_state(self, *args, **kwargs):
         return _call("gstore", "set_parse_state", args, kwargs)
 
-    def set_source_fingerprint(self, *args, **kwargs):
-        return _call("gstore", "set_source_fingerprint", args, kwargs)
-
-    def source_changed(self, *args, **kwargs):
-        return _call("gstore", "source_changed", args, kwargs)
-
     def unique_name(self, *args, **kwargs):
         return _call("gstore", "unique_name", args, kwargs)
 
@@ -185,15 +176,50 @@ class GstoreAPI:
         return _call("gstore", "upsert", args, kwargs)
 
 
+class SnapshotAPI:
+    """`snapshot` 源码快照库的跨进程接口。
+
+    ⚠ 源码冻结在这里，学习过程**只读它**，⛔ 不碰磁盘。
+    """
+
+    def build(self, *args, **kwargs):
+        return _call("snapshot", "build", args, kwargs)
+
+    def connect(self, *args, **kwargs):
+        return _call("snapshot", "connect", args, kwargs)
+
+    def db_path(self, *args, **kwargs):
+        return _call("snapshot", "db_path", args, kwargs)
+
+    def disconnect(self, *args, **kwargs):
+        return _call("snapshot", "disconnect", args, kwargs)
+
+    def meta(self, *args, **kwargs):
+        return _call("snapshot", "meta", args, kwargs)
+
+    def read(self, *args, **kwargs):
+        return _call("snapshot", "read", args, kwargs)
+
+    def search(self, *args, **kwargs):
+        return _call("snapshot", "search", args, kwargs)
+
+    def text_of(self, *args, **kwargs):
+        return _call("snapshot", "text_of", args, kwargs)
+
+    def tree(self, *args, **kwargs):
+        return _call("snapshot", "tree", args, kwargs)
+
+    def export(self, *args, **kwargs):
+        return _call("snapshot", "export", args, kwargs)
+
+
+
 class StoreAPI:
     """`store` 的跨进程接口（每个方法 = 一次 IPC 调用）。
 
     ⚠ 逐个写明，不用 `__getattr__` 动态转发 ——
       动态转发看不出有哪些能力，打错名字要到运行时才炸。
     """
-
-    def ack_source(self, *args, **kwargs):
-        return _call("store", "ack_source", args, kwargs)
 
     def all_note_count(self, *args, **kwargs):
         return _call("store", "all_note_count", args, kwargs)
@@ -305,12 +331,6 @@ class StoreAPI:
 
     def set_parse_state(self, *args, **kwargs):
         return _call("store", "set_parse_state", args, kwargs)
-
-    def set_source_fingerprint(self, *args, **kwargs):
-        return _call("store", "set_source_fingerprint", args, kwargs)
-
-    def source_changed(self, *args, **kwargs):
-        return _call("store", "source_changed", args, kwargs)
 
     def source_fingerprint(self, *args, **kwargs):
         return _call("store", "source_fingerprint", args, kwargs)
@@ -614,6 +634,7 @@ class SourceAPI:
 
 # ---------------------------------------------------------------- 对外实例
 gstore = GstoreAPI()
+snapshot = SnapshotAPI()
 store = StoreAPI()
 graphdb = GraphdbAPI()
 notefile = NotefileAPI()

@@ -122,7 +122,6 @@ export function toProjectSummary(raw: any, stats?: any): any {
     is_blank: !String(raw.root || '').trim(),
     parse_error: String(raw.parse_error || ''),
     /** ★★ 源码改动过：只用于弹一次提示，⛔ 不触发任何修复动作 */
-    source_stale: Boolean(raw.source_stale),
     // ⚠ 个人版没有"排队/拉取"这些状态：有图就是 done
     status: String(raw.parsed_at ? 'done' : 'none'),
     progress: raw.parsed_at ? 100 : 0,

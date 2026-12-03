@@ -48,7 +48,7 @@ import os
 import re
 
 import graphdb
-import source
+import snapshot
 
 #: 单个节点最多给多少行（超过就截，并在返回里标记）
 MAX_NODE_LINES = 200
@@ -226,7 +226,7 @@ def build(
     def text_of(rel: str) -> str | None:
         if rel not in cache:
             try:
-                cache[rel] = str(source.read(root, rel).get("text") or "")
+                cache[rel] = str(snapshot.read(data_dir, rel).get("text") or "")
             except Exception:  # noqa: BLE001 —— 读失败用 None 区分「空文件」
                 cache[rel] = None
         return cache[rel]

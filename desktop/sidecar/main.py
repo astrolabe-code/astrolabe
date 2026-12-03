@@ -34,6 +34,7 @@ import shutil
 import sys
 import time
 import threading
+import tempfile
 import queue
 from concurrent.futures import ThreadPoolExecutor
 import urllib.parse
@@ -46,6 +47,7 @@ import library
 #   ipc 模式 = 转发给 db_worker，core 不再持有任何数据库句柄。
 from db_client import (
     board,
+    snapshot,
     gstore as projectstore,   # ★ 项目清单搬到全局库（程序数据目录），接口同名
     graphdb,
     imitation,
@@ -69,7 +71,8 @@ from ai_core import context as _ai_context
 #   注入的是 db_client 的代理，所以 ipc 模式下它会转发给 db worker，
 #   ⛔ 不会在 core 里重新打开数据库。
 _ai_context.bind_db(
-    store=store, graphdb=graphdb, board=board, notefile=notefile, source=source
+    store=store, graphdb=graphdb, board=board, notefile=notefile,
+    source=snapshot    # ★ 源码一律走冻结快照（source 名字保持兼容 AI 工具）
 )
 
 VERSION = "0.3.0"
@@ -296,7 +299,6 @@ atexit.register(_shutdown_workers)
 
 # ---------------------------------------------------------------- 路由
 
-R_SRCACK = re.compile(r"^/api/projects/([^/]+)/source-ack/$")
 R_PROJECT = re.compile(r"^/api/projects/([^/]+)/$")
 R_PSET = re.compile(r"^/api/projects/([^/]+)/settings/$")
 R_NODES = re.compile(r"^/api/projects/([^/]+)/nodes/$")
@@ -506,9 +508,27 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         # ★★ 解析在独立进程（tree-sitter 是 C 扩展、CPU 密集）
         #   core ⛔ 不再 import parser_bridge：缺依赖时由 worker 回报中文错误
 
+        # ★★★ 源码**冻结**必须先做（所有者 2026-12-03：「项目源码不允许修改一点，
+        #   完全定死」）—— 即使后面图库/解析失败，源码也已经定下来了。
+        #   首次解析：把磁盘源码一次性写进 snapshot.db；
+        #   重新解析：从 snapshot 导出到临时目录给 parser —— ⛔ 绝不读磁盘源码。
+        tmp_root = None
+        try:
+            snap_meta = snapshot.meta(ROOT)
+            if not snap_meta.get("file_count"):
+                st_snap = snapshot.build(ROOT, p["root"])
+                _log("snapshot: built", st_snap)
+            else:
+                _log("snapshot: already frozen", snap_meta.get("file_count"), "files")
+        except Exception as exc:  # noqa: BLE001
+            return bad(f"冻结源码失败：{exc}", 500)
+
         # ★★★ 重新解析是**修复手段**，不是日常操作（所有者 2026-10-29）⚠
         #   「只有解析出错了、没出完整的图，才能重新解析」
-        existing = graphdb.counts(ROOT)["code"]
+        try:
+            existing = graphdb.counts(ROOT)["code"]
+        except Exception:
+            existing = 0
         if existing and not body.get("force"):
             return 409, {
                 "ok": False,
@@ -522,12 +542,24 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             }
 
         try:
-            res = _PARSER_WORKER.request("parse", {"root": p["root"]})
+            if tmp_root is None:
+                # 首次解析：此时磁盘源码 = 刚冻结的内容，可以直接给 parser
+                parse_root = p["root"]
+            else:
+                parse_root = tmp_root
+            res = _PARSER_WORKER.request("parse", {"root": parse_root})
         except Exception as exc:  # noqa: BLE001
             msg = str(exc)
-            # 缺 tree-sitter 属于「环境没装好」，和解析失败区分开
             code = 501 if "解析器不可用" in msg else 500
             return bad(msg, code)
+        finally:
+            if tmp_root:
+                try:
+                    import shutil
+
+                    shutil.rmtree(tmp_root, ignore_errors=True)
+                except Exception:  # noqa: BLE001
+                    pass
         st = res["stats"]
         # ★★ 什么算「解析成功、图完整」：出节点 且 没有解析错误 ⚠
         #   ⇒ 不满足就置 failed，**写笔记会被拒**（见下面 POST notes 的门槛）
@@ -544,14 +576,6 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         try:
             projectstore.set_counts(p["ref"], node_count=int(st.get("nodes") or 0))
         except Exception:  # noqa: BLE001
-            pass
-        # ★ 记下此刻源码的指纹：以后只用来判断「源码被动过没有」，
-        #   ⛔ 不触发重新解析、⛔ 不改图 —— 图由用户手工维护
-        try:
-            projectstore.set_source_fingerprint(
-                p["ref"], store.source_fingerprint(p["root"])
-            )
-        except Exception:  # noqa: BLE001 —— 指纹失败不该让解析失败
             pass
         # ★★ 图是真相：解析产物直接进图库（SQLite 不再存 node / edge）
         try:
@@ -715,6 +739,13 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 },
                 "p_",
             )
+            # ★★ 建项目时**立即冻结源码**（所有者：源码完全定死）
+            #   ⛔ 不等 parse —— 用户建完就想能看源码 / 传项目
+            try:
+                snap_stats = snapshot.build(data_home, code_root)
+                _log("snapshot: built at create", snap_stats)
+            except Exception as exc:  # noqa: BLE001
+                return bad(f"冻结源码失败：{exc}", 500)
             try:
                 _activate(entry)
             except Exception as exc:  # noqa: BLE001
@@ -844,7 +875,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if not p:
             return bad("项目不存在", 404)
         try:
-            return ok(source.tree(p["root"]))
+            return ok(snapshot.tree(ROOT))
         except source.SourceError as exc:
             return bad(exc.message, 400)
         except Exception as exc:  # noqa: BLE001
@@ -856,7 +887,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if not p:
             return bad("项目不存在", 404)
         try:
-            return ok(source.read(p["root"], str(body.get("path") or "")))
+            return ok(snapshot.read(ROOT, str(body.get("path") or "")))
         except source.SourceError as exc:
             return bad(f"{exc.message}（{exc.code}）", 400)
         except Exception as exc:  # noqa: BLE001
@@ -888,15 +919,6 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             manual = graphdb.manual_ids(ROOT)
         except Exception:  # noqa: BLE001
             manual = {"nodes": [], "edges": []}
-        # ★★ 源码改动提示（所有者 2026-12-03：「这三个字段只是为了提醒用户，
-        #   源码被改了，不要被误导而已」）：
-        #   `source_stale` = 当前源码指纹 ≠ 用户上次确认过的指纹。
-        #   ⚠ 这**不影响任何数据**，只是让设置页显示一条提示 + 「我知道了」按钮
-        #     （POST /api/projects/<ref>/source-ack/ 写回 src_ack）。
-        try:
-            stale = projectstore.source_changed(p["ref"], p["root"])
-        except Exception:  # noqa: BLE001
-            stale = False
         return ok(
             {
                 "name": p["name"],
@@ -908,26 +930,11 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 "parseState": pst["state"],
                 "parseError": pst["error"],
                 "parsedAt": p["parsed_at"],
-                "sourceStale": stale,
                 "manualNodes": len(manual["nodes"]),
                 "manualEdges": len(manual["edges"]),
                 "curateLog": store.curate_history(CONN, 30),
             }
         )
-
-    # ★★ 用户确认「源码改动提示」：记住当前指纹，之后不再重复打扰
-    m = R_SRCACK.match(path)
-    if m:
-        p = _project(m.group(1))
-        if not p:
-            return bad("项目不存在", 404)
-        if method != "POST":
-            return bad("不支持的方法", 405)
-        try:
-            projectstore.ack_source(p["ref"], store.source_fingerprint(p["root"]))
-        except Exception as exc:  # noqa: BLE001
-            return bad(f"记录失败：{exc}", 500)
-        return ok({"acked": True})
 
     m = R_PROJECT.match(path)
     if m:
@@ -953,11 +960,6 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             d = dict(p)
             d["parse_state"] = st["state"]
             d["parse_error"] = st["error"]
-            # ★★ 源码改动检测：只给前端一个布尔值让它提示，⛔ 不做任何修复
-            try:
-                d["source_stale"] = projectstore.source_changed(p["ref"], p["root"])
-            except Exception:  # noqa: BLE001
-                d["source_stale"] = False
             try:
                 stats = _stats(p)
             except Exception as exc:  # noqa: BLE001
@@ -1012,7 +1014,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             return bad("项目不存在", 404)
         try:
             _graph_ready(p)
-            return ok({"rev": int(p["graph_rev"] or 0), **graphdb.graph_full(ROOT)})
+            return ok(graphdb.graph_full(ROOT))
         except GraphSyncError as exc:
             return bad(str(exc), 500)
         except Exception as exc:  # noqa: BLE001
@@ -1400,7 +1402,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 snippet = "(读不到源码)"
                 if rel:
                     try:
-                        txt = str(source.read(p["root"], rel).get("text") or "")
+                        txt = str(snapshot.read(ROOT, rel).get("text") or "")
                         lines = txt.splitlines()
                         start = max(0, int(c.get("line") or 1) - 1)
                         end = int(c.get("line_end") or 0)
@@ -1459,7 +1461,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                         name = str(hit.get("name") or hit.get("qname") or "")
                         rel = str(hit.get("rel_path") or "")
                         if rel:
-                            txt = str(source.read(p["root"], rel).get("text") or "")
+                            txt = str(snapshot.read(ROOT, rel).get("text") or "")
                             lines = txt.splitlines()
                             start = max(0, int(hit.get("line") or 1) - 1)
                             end = int(hit.get("line_end") or 0)
@@ -1641,7 +1643,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
           name = str(hit.get("name") or hit.get("qname") or "")
           rel = str(hit.get("rel_path") or "")
           if rel:
-            txt = str(source.read(p["root"], rel).get("text") or "")
+            txt = str(snapshot.read(ROOT, rel).get("text") or "")
             ls = txt.splitlines()
             st = max(0, int(hit.get("line") or 1) - 1)
             en = int(hit.get("line_end") or 0)
@@ -2100,7 +2102,7 @@ def _node_context(project, node: dict) -> tuple[str, str, list, list, list]:
     lang = ""
     snippet = "（源码读不到）"
     try:
-        f = source.read(project["root"], node["rel_path"])
+        f = snapshot.read(ROOT, node["rel_path"])
         lang = str(f.get("lang") or "")
         all_lines = str(f.get("text") or "").splitlines()
         start = max(0, int(node["line"] or 1) - 1)

@@ -75,6 +75,7 @@ HIDDEN = [
     # 我们自己按目录名 import 的模块
     "library",
     "store",
+    "snapshot",
     "notefile",
     "imitation",
     "worker_host",

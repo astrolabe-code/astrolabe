@@ -57,7 +57,7 @@ export function useFullGraph(projectRef?: string | null) {
   return useQuery({
     queryKey: ['graph', 'full', projectRef],
     enabled: !!projectRef,
-    // ★ 图谱是重查询 ⇒ 30 秒内不重取（* `graph_rev` 变了会自然失效）
+    // ★ 图谱是重查询 ⇒ 30 秒内不重取
     staleTime: 30_000,
     queryFn: async (): Promise<EffectiveGraph & { graph_rev: number }> => {
       // ★★ 个人版：一次拿全图（边车不做分页，也没有补丁概念）

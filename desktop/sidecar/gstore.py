@@ -74,13 +74,9 @@ CREATE TABLE IF NOT EXISTS project (
   data        TEXT NOT NULL DEFAULT '',   -- 数据目录绝对路径（.astrolabe）
   created_at  TEXT NOT NULL,
   parsed_at   TEXT,
-  graph_rev   INTEGER NOT NULL DEFAULT 0,
   -- ★ 解析状态：none / ok / failed（failed 时禁止写笔记）
   parse_state TEXT NOT NULL DEFAULT 'none',
   parse_error TEXT NOT NULL DEFAULT '',
-  -- ★ 源码指纹：判断「源码被动过没有」，⛔ 不做任何修复
-  src_fingerprint TEXT NOT NULL DEFAULT '',
-  src_ack         TEXT NOT NULL DEFAULT '',
   -- ★★ 统计缓存（所有者 2026-12-03：「不要一上来就检查所有数据库文件，
   --   要是有成千上百个项目，那打开软件的瞬间，要做多少次数据库操作？」）
   --   ⚠ 这只是**缓存**：点进项目时会重新算一遍并写回，所以可能短暂偏旧。
@@ -240,7 +236,7 @@ def remove(ref: str) -> None:
 
 
 def set_parse_state(ref: str, state: str, error: str = "", stats: dict | None = None) -> None:
-    """记录解析结果（`stats` 现在只用来决定 parsed_at/graph_rev，不落表）"""
+    """记录解析结果（parsed_at 落表）"""
     c = conn()
     with c:
         c.execute(
@@ -257,39 +253,6 @@ def set_parse_state(ref: str, state: str, error: str = "", stats: dict | None = 
         )
 
 
-def set_source_fingerprint(ref: str, fp: str) -> None:
-    with conn() as c:
-        c.execute(
-            "UPDATE project SET src_fingerprint = ? WHERE ref = ?", (str(fp), str(ref))
-        )
-
-
-def ack_source(ref: str, fp: str) -> None:
-    """用户确认过某份指纹 ⇒ 以后不再重复提示"""
-    with conn() as c:
-        c.execute("UPDATE project SET src_ack = ? WHERE ref = ?", (str(fp), str(ref)))
-
-
-def source_changed(ref: str, root: str) -> bool:
-    """源码是否被动过（和 ack 过的指纹比）"""
-    try:
-        import store
-
-        cur = store.source_fingerprint(root)
-    except Exception:  # noqa: BLE001
-        return False
-    r = conn().execute(
-        "SELECT src_fingerprint, src_ack FROM project WHERE ref = ?", (str(ref),)
-    ).fetchone()
-    if r is None:
-        return False
-    acked = str(r["src_ack"] or "")
-    if not acked:
-        return False
-    return acked != cur
-
-
-# ---------------------------------------------------------------- 名字/ref
 def unique_name(base: str) -> str:
     """重名就加序号（与 projectstore 同规则）"""
     base = (base or "新结构").strip() or "新结构"

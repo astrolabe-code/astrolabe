@@ -15,12 +15,18 @@ export interface FileTreeData {
 
 export interface SourceFile {
   path: string
+  /** ★ snapshot 的文件类型：text / binary / skipped */
+  kind?: 'text' | 'binary' | 'skipped'
   text: string
   lines: number
   /** 语言标识（'' = 纯文本），前端据此动态加载 CodeMirror 语言包 */
   lang: string
   size: number
   encoding: string
+  /** ★ 二进制文件的 base64 内容（kind='binary'） */
+  blob_b64?: string
+  mime?: string
+  skip_reason?: string
 }
 
 /** ★ 按后缀猜语言（与 sidecar/source.py 的 LANG_BY_EXT 对齐常用项） */

@@ -139,7 +139,7 @@ def _orphan_notes(project) -> list[dict]:
 
     ★ 只负责「找出来」，怎么重挂由用户自己决定（⛔ 不自动猜）。
     """
-    rows = store.notes_of(CONN, project["id"])
+    rows = store.notes_of(CONN)
     try:
         alive = graphdb.code_vids(ROOT)
     except Exception:  # noqa: BLE001 —— 图库打不开时全部视为失锚
@@ -165,10 +165,10 @@ def _note_origin(v) -> str:
 
 def _stats(project) -> dict:
     """项目规模：节点数来自图库，笔记统计来自 SQLite。"""
-    pid = project["id"]
-    # ★ 统计口径全部收在 store 里（拆 db 进程时 core 不该再写 SQL）
-    by_kind = store.notes_by_kind(CONN, pid)
-    summary = store.summarized_node_count(CONN, pid)
+    # ★ 统计口径全部收在 store 里；单库单项目 ⇒ 不需要 pid
+
+    by_kind = store.notes_by_kind(CONN)
+    summary = store.summarized_node_count(CONN)
     c = graphdb.counts(ROOT)
     return {
         "nodes": c["code"] - c["dirs"],
@@ -229,14 +229,9 @@ def _activate(entry: dict) -> None:
     #   ⛔ 只在启动时 bind 空值会让内核永远拿到 "" / None
     _ai_context.bind(ROOT, CONN)
 
-    # ★ 索引重建时，项目行也在库里（一个数据目录只有一个项目）⇒ 得补回来
-    if not store.has_project_row(CONN):
-        row = store.get_or_create_project(
-            CONN, entry.get("name") or "", entry.get("root") or "", ref=entry["ref"]
-        )
-        # 空白结构没有解析这回事；源码项目则回到"未解析"（节点表也丢了）
-        if not (entry.get("root") or "").strip():
-            projectstore.set_parse_state(row["ref"], "ok", "")
+    # ★★ 这里**不再补项目行**（所有者 2026-12-03）：
+    #   项目清单只在全局库（gstore），项目库里根本没有 project 表。
+    #   空白结构（root 为空）也没有「解析」这回事，不需要记状态。
 
     if fresh:
         try:
@@ -381,13 +376,9 @@ def _project(ref: str):
         _activate(entry)
     except Exception:  # noqa: BLE001
         return None
-    # ★★ `p["id"]` 必须取**项目库**那一行的 id（note.project_id 用它过滤），
-    #   ⛔ 不能用全局库的自增 id —— 两套 id 混用会导致「查不到这个项目的笔记」。
-    #   项目库里只有一个 project 行，这里是一次单库查询（毫秒级）。
-    row = store.find_project(CONN, ref)
-    if row is None:
-        return None
-    return {**entry, "id": int(row["id"])}
+    # ★★ 项目库**没有 project 表**了（2026-12-03）⇒ 不再需要 id：
+    #   一个数据目录只属于一个项目，note/imitation 都不按 project_id 过滤。
+    return entry
 
 
 def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
@@ -552,7 +543,6 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             try:
                 store.log_curate(
                     CONN,
-                    p["id"],
                     "reparse",
                     "graph",
                     str(body.get("reason") or "重新解析（修复图不完整）"),
@@ -580,7 +570,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                     d["parse_state"] = st["state"]
                     d["parse_error"] = st["error"]
                     d["node_count"] = graphdb.counts(it.get("data") or "")["code"]
-                    d["note_count"] = store.note_count(CONN, row["id"])
+                    d["note_count"] = store.note_count(CONN)
                     items.append(d)
                 except Exception:  # noqa: BLE001
                     continue
@@ -625,9 +615,9 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 }
                 projectstore.upsert(entry)
                 _activate(entry)
-                p = store.get_or_create_project(CONN, name, "", ref=entry["ref"])
-                projectstore.set_parse_state(p["ref"], "ok", "")
-                fresh = projectstore.find_project(entry["ref"]) or p
+                # ★ 空白结构没有「解析」这回事，状态直接记 ok（全局库）
+                projectstore.set_parse_state(entry["ref"], "ok", "")
+                fresh = projectstore.find_project(entry["ref"]) or entry
                 return ok({"project": {**dict(fresh), "root": "", "data": entry["data"]}})
 
             if not os.path.isdir(code_root):
@@ -673,8 +663,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             }
             projectstore.upsert(entry)
             _activate(entry)
-            p = store.get_or_create_project(CONN, name, code_root, ref=entry["ref"])
-            return ok({"project": dict(p)})
+            return ok({"project": dict(projectstore.get(entry["ref"]) or entry)})
 
     # ★★★ 卡片盒（D139）：全局 links.json、卡片 id 带项目、可跨项目 ⚠
     #   · 深入 = parent（树，防环）；参见 = 引用（多对多，双向可见）
@@ -825,7 +814,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         entry = projectstore.get(m.group(1)) or {}
         st = _stats(p)
         pstate = projectstore.parse_state_of(p["ref"])["state"]
-        notes = store.note_count(CONN, p["id"])
+        notes = store.note_count(CONN)
         manual = graphdb.manual_ids(ROOT)
         return ok(
             {
@@ -840,7 +829,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 "parsedAt": p["parsed_at"],
                 "manualNodes": len(manual["nodes"]),
                 "manualEdges": len(manual["edges"]),
-                "curateLog": store.curate_history(CONN, p["id"], 30),
+                "curateLog": store.curate_history(CONN, 30),
             }
         )
 
@@ -891,7 +880,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             _graph_ready(p)
             c = graphdb.counts(ROOT)
             # ★★ AI 草稿不算「写过」——口径定义在 store.progress_counts 里
-            pc = store.progress_counts(CONN, p["id"])
+            pc = store.progress_counts(CONN)
             return ok(
                 {"nodes": c["code"] - c["dirs"], "noted": pc["noted"], "summary": pc["summary"]}
             )
@@ -950,7 +939,6 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 #   让孤儿笔记回到刚补的节点上。
                 store.log_curate(
                     CONN,
-                    p["id"],
                     action,
                     str(vid),
                     reason,
@@ -975,7 +963,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 # ★★ vid 变了 ⇒ 笔记 frontmatter 也要改（文件是恢复依据）
                 if new_vid != vid:
                     node = graphdb.get_code(ROOT, new_vid) or {}
-                    for n in store.notes_of(CONN, p["id"], vid):
+                    for n in store.notes_of(CONN, vid):
                         abs_md = os.path.join(ROOT, n["rel_path"])
                         if not os.path.exists(abs_md):
                             continue
@@ -995,7 +983,6 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                         )
                 store.log_curate(
                     CONN,
-                    p["id"],
                     action,
                     str(vid),
                     reason,
@@ -1006,7 +993,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             if action == "remove_node":
                 vid = int(body.get("vid") or 0)
                 n = graphdb.remove_code(ROOT, vid)
-                store.log_curate(CONN, p["id"], action, str(vid), reason, {"edgesRemoved": n})
+                store.log_curate(CONN, action, str(vid), reason, {"edgesRemoved": n})
                 return ok({"removed": vid, "edges": n})
 
             if action == "add_edge":
@@ -1017,7 +1004,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 graphdb.add_rel(ROOT, src, dst, kind)
                 # ★ 标识含全部属性：两点之间可以有不同 kind / line 的多条边
                 eid = f"{src}-{dst}-{kind}-0"
-                store.log_curate(CONN, p["id"], action, eid, reason, {"from": src, "to": dst})
+                store.log_curate(CONN, action, eid, reason, {"from": src, "to": dst})
                 return ok({"id": eid})
 
             if action == "update_edge":
@@ -1026,13 +1013,13 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 kind = str(body.get("type") or "call")
                 graphdb.update_rel(ROOT, src, dst, old_kind, kind, line)
                 eid = f"{src}-{dst}-{kind}-{line}"
-                store.log_curate(CONN, p["id"], action, eid, reason, {"type": kind})
+                store.log_curate(CONN, action, eid, reason, {"type": kind})
                 return ok({"id": eid})
 
             if action == "remove_edge":
                 src, dst, kind, line = _parse_edge_id(body.get("id"))
                 n = graphdb.remove_rel(ROOT, src, dst, kind, line)
-                store.log_curate(CONN, p["id"], action, str(body.get("id")), reason)
+                store.log_curate(CONN, action, str(body.get("id")), reason)
                 return ok({"removed": body.get("id"), "ok": n > 0})
 
             return bad(f"不认识的动作：{action}")
@@ -1070,7 +1057,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         except (TypeError, ValueError):
             return bad("vid 不合法")
         try:
-            items = store.notes_of(CONN, p["id"], vid)
+            items = store.notes_of(CONN, vid)
             return ok(
                 {
                     "items": [
@@ -1414,12 +1401,11 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if not entry:
             return bad("项目不存在", 404)
         data_dir = str(entry["data"])
-        pid = int(p["id"])
         no = int(body.get("no") or 0)
 
         # ── 读一份内容：GET ?no=1
         if method == "GET" and no:
-            row = store.find_imitation(CONN, pid, no)
+            row = store.find_imitation(CONN, no)
             if not row:
                 return bad("仿写不存在", 404)
             ap = os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
@@ -1433,7 +1419,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         # ── 列表：GET [?vid=]
         if method == "GET":
             vid = int(body.get("vid") or 0)
-            return ok({"items": store.imitations_of(CONN, pid, vid or None)})
+            return ok({"items": store.imitations_of(CONN, vid or None)})
 
         # ── 新建：POST {vid, name, text?}
         if method == "POST" and not no:
@@ -1451,7 +1437,6 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             store.insert_imitation(
                 CONN,
                 {
-                    "project_id": pid,
                     "node_vid": vid,
                     "no": new_no,
                     "name": imitation.safe_file_name(name),
@@ -1463,18 +1448,18 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 },
             )
             _log("imitation: created", rel, "vid=", vid)
-            return ok(store.find_imitation(CONN, pid, new_no))
+            return ok(store.find_imitation(CONN, new_no))
 
         # ── 重命名：POST {no, name}（编号不变，只换后半段）
         if method == "POST" and no and body.get("name"):
-            row = store.find_imitation(CONN, pid, no)
+            row = store.find_imitation(CONN, no)
             if not row:
                 return bad("仿写不存在", 404)
             new_name = imitation.safe_file_name(str(body.get("name") or ""))
             if new_name == row["name"]:
                 return ok(row)
             # ⚠ 同一节点内不允许重名（其他节点可以有同名文件 —— 编号不同）
-            siblings = store.imitations_of(CONN, pid, int(row["node_vid"]))
+            siblings = store.imitations_of(CONN, int(row["node_vid"]))
             if any(
                 x["no"] != no and str(x["name"]).lower() == new_name.lower()
                 for x in siblings
@@ -1490,36 +1475,36 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             except OSError as exc:
                 return bad(f"改名失败：{exc}", 500)
             store.update_imitation(
-                CONN, pid, no,
+                CONN, no,
                 name=new_name,
                 rel_path=new_rel,
                 lang=imitation.lang_of(new_name),
                 updated_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
             )
             _log("imitation: renamed", old_rel, "->", new_rel)
-            return ok(store.find_imitation(CONN, pid, no))
+            return ok(store.find_imitation(CONN, no))
 
         # ── 保存：POST {no, text}
         if method == "POST":
-            row = store.find_imitation(CONN, pid, no)
+            row = store.find_imitation(CONN, no)
             if not row:
                 return bad("仿写不存在", 404)
             ap = os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
             size = imitation.write(ap, str(body.get("text") or ""))
             store.update_imitation(
-                CONN, pid, no,
+                CONN, no,
                 size=size, updated_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
             )
             return ok({"no": no, "saved": True, "size": size})
 
         # ── 删除：DELETE ?no=1
         if method == "DELETE":
-            row = store.find_imitation(CONN, pid, no)
+            row = store.find_imitation(CONN, no)
             if row:
                 imitation.delete(
                     os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
                 )
-                store.delete_imitation(CONN, pid, no)
+                store.delete_imitation(CONN, no)
                 _log("imitation: deleted", row.get("rel_path"))
             return ok({"no": no, "deleted": True})
 
@@ -1641,7 +1626,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         p = _project(m.group(1))
         if not p:
             return bad("项目不存在", 404)
-        return ok({**graphdb.manual_ids(ROOT), "log": store.curate_history(CONN, p["id"], 20)})
+        return ok({**graphdb.manual_ids(ROOT), "log": store.curate_history(CONN, 20)})
 
     # ★ 某节点的出入边（改图面板用）
     m = R_EDGES.match(path)
@@ -1661,7 +1646,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if not p:
             return bad("项目不存在", 404)
         vid = int(body.get("vid") or 0)
-        return ok({"vid": vid, "items": store.fields_of(CONN, p["id"], vid)})
+        return ok({"vid": vid, "items": store.fields_of(CONN, vid)})
 
     m = R_NODES.match(path)
     if m:
@@ -1703,7 +1688,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             nv = body.get("node_vid") or body.get("node_id")
             kind = (body.get("kind") or "").strip()
             items = _fill_note_nodes(
-                store.notes_of(CONN, p["id"], int(nv) if nv else None)
+                store.notes_of(CONN, int(nv) if nv else None)
             )
             if kind:
                 items = [n for n in items if n["kind"] == kind]
@@ -1789,7 +1774,6 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 CONN,
                 {
                     "ref": ref,
-                    "project_id": p["id"],
                     "node_vid": node_vid,
                     "kind": meta["kind"],
                     "no": no,
@@ -2039,7 +2023,7 @@ def _learned_notes(project, pack: dict, vid: int) -> list[dict]:
     up = {int(x["vid"]): str(x.get("name") or "") for x in (pack.get("upstream") or [])}
     vids = [int(vid), *down.keys(), *up.keys()]
     try:
-        rows = store.notes_at_vids(CONN, project["id"], vids)
+        rows = store.notes_at_vids(CONN, vids)
     except Exception:  # noqa: BLE001
         return []
 

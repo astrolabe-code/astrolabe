@@ -449,7 +449,7 @@ def _make_tool_executor(project):
             try:
                 refs = [str(h.get("ref") or "") for h in hits]
                 # ★ 裸 SQL 收进 store（core 不再执行 SQL）
-                keep = set(_st().notes_in_project(context.conn(), project["id"], refs))
+                keep = set(_st().notes_by_refs(context.conn(), refs))
                 hits = [h for h in hits if str(h.get("ref") or "") in keep]
             except Exception:  # noqa: BLE001
                 pass
@@ -475,7 +475,7 @@ def _make_tool_executor(project):
             # 笔记 id → 标题（白板的 board[] 存的是笔记 id）
             titles: dict[int, str] = {}
             try:
-                for r in _st().notes_of(context.conn(), project["id"]):
+                for r in _st().notes_of(context.conn()):
                     titles[int(r.get("id") or 0)] = str(r.get("title") or "（无标题）")
             except Exception:  # noqa: BLE001
                 pass
@@ -496,7 +496,7 @@ def _make_tool_executor(project):
             if not node:
                 return err
             try:
-                rows = _st().notes_of(context.conn(), project["id"], int(node.get("vid") or 0))
+                rows = _st().notes_of(context.conn(), int(node.get("vid") or 0))
             except Exception as exc:  # noqa: BLE001
                 return f"读笔记失败：{exc}"
             if not rows:

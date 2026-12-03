@@ -32,25 +32,12 @@ import paths  # noqa: F401 —— ★ 让 `graph.identity` 可导入（手补节
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
-PRAGMA foreign_keys=ON;
 
-CREATE TABLE IF NOT EXISTS project (
-  id          INTEGER PRIMARY KEY,
-  ref         TEXT NOT NULL UNIQUE,
-  name        TEXT NOT NULL,
-  root        TEXT NOT NULL,           -- 代码目录绝对路径
-  created_at  TEXT NOT NULL,
-  parsed_at   TEXT,
-  graph_rev   INTEGER NOT NULL DEFAULT 0,
-  -- ★★ 解析状态：none（还没解析）/ ok（图完整，可以写）/ failed（解析出错，禁止写）⚠
-  parse_state TEXT NOT NULL DEFAULT 'none',
-  parse_error TEXT NOT NULL DEFAULT '',
-  -- ★★ 源码指纹：解析那一刻全部代码文件的 (相对路径,大小,mtime) 摘要
-  --    只用来判断「源码被动过没有」，⛔ 不做任何修复
-  src_fingerprint TEXT NOT NULL DEFAULT '',
-  -- ★ 用户已经确认过的指纹：确认后不再重复弹提示
-  src_ack         TEXT NOT NULL DEFAULT ''
-);
+-- ★★ 这里**没有 project 表**（所有者 2026-12-03）：
+--   「怎么项目表跑到每个源码文件里去了？不应该放在软件的数据目录……
+--     这不是笔记数据，这是这个软件系统的核心呀。」
+--   项目清单只在**全局库**（程序数据目录 / index.db，见 gstore.py）。
+--   ⛔ 不要在这个库里重建它 —— 那会让「拷走源码目录」和「项目清单」重新纠缠。
 
 
 -- ★★ 结构体/类的字段（`HAS_PROPERTY` 那种信息）⚠
@@ -58,19 +45,17 @@ CREATE TABLE IF NOT EXISTS project (
 --   ⇒ 只在节点详情里列出来，图不受影响
 CREATE TABLE IF NOT EXISTS node_field (
   id        INTEGER PRIMARY KEY,
-  project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   owner_vid INTEGER NOT NULL,
   name      TEXT NOT NULL,
   type_text TEXT NOT NULL DEFAULT '',
   line      INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS ix_field_owner ON node_field (project_id, owner_vid);
+CREATE INDEX IF NOT EXISTS ix_field_owner ON node_field (owner_vid);
 
 
 CREATE TABLE IF NOT EXISTS note (
   id          INTEGER PRIMARY KEY,
   ref         TEXT NOT NULL UNIQUE,    -- 短标识（前端路由用）
-  project_id  INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   node_vid    INTEGER NOT NULL,
   kind        TEXT NOT NULL,
   no          INTEGER NOT NULL,        -- 「第几篇」全局递增
@@ -84,7 +69,7 @@ CREATE TABLE IF NOT EXISTS note (
   origin      TEXT NOT NULL DEFAULT 'human'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_note_no ON note (no);
-CREATE INDEX IF NOT EXISTS ix_note_node ON note (project_id, node_vid);
+CREATE INDEX IF NOT EXISTS ix_note_node ON note (node_vid);
 
 -- ★★ 仿写：用户用别的语言重写某个节点。
 --   ⚠ 和 note 一样「**文件是真相、本表是索引**」：
@@ -93,7 +78,6 @@ CREATE INDEX IF NOT EXISTS ix_note_node ON note (project_id, node_vid);
 --     用户改名前缀不动，所以重名不会撞（名下带编号）。
 CREATE TABLE IF NOT EXISTS imitation (
   id          INTEGER PRIMARY KEY,
-  project_id  INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   node_vid    INTEGER NOT NULL,        -- 仿写的是哪个节点
   no          INTEGER NOT NULL,        -- 编号：永不复用，文件名前缀
   name        TEXT NOT NULL,           -- 用户起的名字（含后缀，如 main.go）
@@ -104,7 +88,7 @@ CREATE TABLE IF NOT EXISTS imitation (
   updated_at  TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_imitation_no ON imitation (no);
-CREATE INDEX IF NOT EXISTS ix_imitation_node ON imitation (project_id, node_vid);
+CREATE INDEX IF NOT EXISTS ix_imitation_node ON imitation (node_vid);
 
 -- ★★ 修补日志：谁 / 何时 / 改了什么 / **为什么**（`reason` 必填，见 `curate.py` 口径）
 -- ★ 键值元数据：目前只放 `next_no`（编号单调递增，**永不复用**）
@@ -147,7 +131,6 @@ CREATE TABLE IF NOT EXISTS ai_questions (
 
 CREATE TABLE IF NOT EXISTS curate_log (
   id          INTEGER PRIMARY KEY,
-  project_id  INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   action      TEXT NOT NULL,
   target      TEXT NOT NULL,
   reason      TEXT NOT NULL,
@@ -157,38 +140,19 @@ CREATE TABLE IF NOT EXISTS curate_log (
 """
 
 
-def _ensure_columns(conn: sqlite3.Connection) -> None:
-    """★ 老库补列（`CREATE TABLE IF NOT EXISTS` 不会给已存在的表加列）⚠"""
-    for table, col, ddl in (
-        ("project", "parse_state", "TEXT NOT NULL DEFAULT 'none'"),
-        ("project", "parse_error", "TEXT NOT NULL DEFAULT ''"),
-        ("note", "origin", "TEXT NOT NULL DEFAULT 'human'"),
-        ("project", "src_fingerprint", "TEXT NOT NULL DEFAULT ''"),
-        ("project", "src_ack", "TEXT NOT NULL DEFAULT ''"),
-    ):
-        names = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
-        if col not in names:
-            with conn:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
-
-
-
-
 def connect(data_dir: str) -> sqlite3.Connection:
     """⚠ 参数是**项目的数据目录**（`<项目根>/.astrolabe/`），不是库根"""
     os.makedirs(data_dir, exist_ok=True)
     conn = sqlite3.connect(library.db_path(data_dir))
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
-    _ensure_columns(conn)
     return conn
 
 
 # ---------------------------------------------------------------- 项目
 
 
-def _has_column(conn: sqlite3.Connection, table: str, col: str) -> bool:
-    return any(r[1] == col for r in conn.execute(f"PRAGMA table_info({table})"))
+
 
 
 def _insert_project(
@@ -209,111 +173,6 @@ def _insert_project(
             f"INSERT INTO project ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
             tuple(vals),
         )
-
-
-def get_or_create_project(
-    conn: sqlite3.Connection, name: str, code_root: str, ref: str | None = None
-) -> sqlite3.Row:
-    """取或建本库里的项目行（**每个数据目录只有一个项目**）
-
-    ★ 个人版没有"库"，一个源码目录 = 一个数据目录 = 一个 sqlite。
-      ⇒ 这张表实际上只有一行，"按目录/名字去重"那套逻辑已经不需要了。
-
-    ⚠ `ref` 由调用方给（存在全局清单里），⛔ 这里不再自己编 ——
-      否则清单里的 ref 和库里的 ref 对不上（踩过：TypeError: NoneType）。
-    """
-    row = conn.execute("SELECT * FROM project LIMIT 1").fetchone()
-    if row:
-        return row
-
-    ref = ref or ("p_" + library.project_dir_name(name).lower().replace(" ", "-")[:40])
-    _insert_project(
-        conn, ref, name, os.path.abspath(code_root) if code_root else ""
-    )
-    return conn.execute("SELECT * FROM project WHERE ref = ?", (ref,)).fetchone()
-
-
-def set_parse_state(
-    conn: sqlite3.Connection, project_id: int, state: str, error: str = "", stats: dict | None = None
-) -> None:
-    """★★ 解析状态（**写笔记的门槛**）
-
-    ```\n * ok      图可用 ⇒ 可以写笔记（空白项目建完直接给 ok）
- * failed  解析出错 / 没出节点 ⇒ **禁止写笔记**，只能重新解析
- * none    还没解析过
- ```\n
-    ⚠ 所有者口径（2026-10-29）：
-      「如果解析出错了，就不允许写笔记，只有用户点重新解析后，
-        解析未出错、出图完整后，才允许写笔记。」
-    """
-    with conn:
-        conn.execute(
-            "UPDATE project SET parse_state = ?, parse_error = ?, parsed_at = ? WHERE id = ?",
-            (
-                state,
-                (error or "")[:500],
-                time.strftime("%Y-%m-%dT%H:%M:%S") if state != "none" else None,
-                project_id,
-            ),
-        )
-
-
-def parse_state_of(conn: sqlite3.Connection, project_id: int) -> dict:
-    """解析状态：`{"state": "none|ok|failed", "error": "..."}`。
-
-    ★ 从 `tuple[str, str]` 改成**具名 dict**（所有者 2026-12-02：「就做成字典就行」）：
-      调用方原来写 `st[0]` / `st[1]`，位置一换就静默出错；
-      具名键 `st["state"]` 则不会 —— 而且跨进程也只能传 dict。
-    """
-    row = conn.execute(
-        "SELECT parse_state, parse_error FROM project WHERE id = ?", (int(project_id),)
-    ).fetchone()
-    if row is None:
-        return {"state": "none", "error": ""}
-    return {"state": str(row["parse_state"] or "none"), "error": str(row["parse_error"] or "")}
-
-
-def create_blank_project(conn: sqlite3.Connection, root: str, name: str) -> sqlite3.Row:
-    """★★ 空白项目 —— **不用源码，就是写节点**（`B184`）⚠
-
-    ```\n * 用途：把「锚定结构」这件事用到非代码主题上（小说人物 / 论文概念 / 业务模块…）
- * root 留空串 ⇒ 表示"没有源码"，解析端点会拒绝解析它
- * 节点与连线全靠手补（`curate` 的 add_node / add_edge）
- * ```\n
-    ⚠ 空白项目**不去重**（每次都新建一本）：没有目录可当身份，用户可能就是想要两张板。
-    """
-    base = (name or "新结构").strip() or "新结构"
-    nm = base
-    i = 1
-    # ⚠ 只按 name 去重：`dir` 已废弃，⛔ 不能再拿它当身份
-    while conn.execute("SELECT 1 FROM project WHERE name = ?", (nm,)).fetchone():
-        nm = f"{base}{i}"
-        i += 1
-
-    ref = "b_" + library.project_dir_name(nm).lower().replace(" ", "-")[:40]
-    base_ref, j = ref, 1
-    while conn.execute("SELECT 1 FROM project WHERE ref = ?", (ref,)).fetchone():
-        j += 1
-        ref = f"{base_ref}-{j}"
-
-    _insert_project(conn, ref, nm, "")
-    return conn.execute("SELECT * FROM project WHERE ref = ?", (ref,)).fetchone()
-
-
-def list_projects(conn: sqlite3.Connection) -> list[dict]:
-    rows = conn.execute(
-        """SELECT p.*,
-                  (SELECT COUNT(*) FROM note t WHERE t.project_id = p.id) AS note_count
-           FROM project p ORDER BY p.created_at DESC"""
-    ).fetchall()
-    return [dict(r) for r in rows]
-
-
-def find_project(conn: sqlite3.Connection, ref: str) -> sqlite3.Row | None:
-    return conn.execute("SELECT * FROM project WHERE ref = ?", (ref,)).fetchone()
-
-
-# ---------------------------------------------------------------- 图
 
 
 def next_no(conn: sqlite3.Connection) -> int:
@@ -343,22 +202,18 @@ def next_no(conn: sqlite3.Connection) -> int:
 #   拆 db 进程时，core 侧要能**只通过接口**拿到所有数据，
 #   任何散在 main.py 里的 `CONN.execute` 都会变成跨进程调用的破口。
 
-def notes_in_project(
-    conn: sqlite3.Connection, pid: int, refs: list[str]
-) -> list[str]:
-    """给定的笔记 ref 里，**哪些属于这个项目**。
+def notes_by_refs(conn: sqlite3.Connection, refs: list[str]) -> list[str]:
+    """给定的 ref 里，**哪些真的在索引里**（全文检索命中后的校验）。
 
-    ★ 全文检索是跨项目的（FTS 表不按项目分区），命中后要按 project_id 过滤 ——
-      这段逻辑原来写在 `ai_core/tools.py` 里当裸 SQL，
-      拆 db 进程后 core 不能再执行 SQL，所以收进来。
+    ★ 一个库只属于一个项目 ⇒ 不再需要 project_id 过滤。
+    ⚠ 曾经叫 notes_in_project(conn, pid, refs)：pid 已经不存在，故改名。
     """
     items = [str(r) for r in (refs or []) if str(r).strip()]
     if not items:
         return []
     marks = ",".join("?" * len(items))
     rows = conn.execute(
-        f"SELECT ref FROM note WHERE project_id = ? AND ref IN ({marks})",
-        (int(pid), *items),
+        f"SELECT ref FROM note WHERE ref IN ({marks})", tuple(items)
     ).fetchall()
     return [str(r["ref"]) for r in rows]
 
@@ -379,64 +234,30 @@ def disconnect(conn: sqlite3.Connection | None) -> bool:
         return False
 
 
-def peek_root(data_dir: str) -> str | None:
-    """**只读**看一眼 `index.db` 里记录的源码目录（⛔ 不建表、不写任何东西）。
+def notes_by_kind(conn: sqlite3.Connection) -> dict[str, int]:
+    """每类笔记各几篇（`{kind: count}`）。
 
-    ★ 用于「这个数据目录是不是我们的」判断 ——
-      宁可多问一句，也不要往别人的目录里写东西。
-    ★ 所以这里不能走 `connect()`：那会 makedirs + executescript。
+    ★ 一个数据目录只属于一个项目 ⇒ 不再需要 pid 过滤。
     """
-    db = os.path.join(data_dir, "index.db")
-    if not os.path.isfile(db):
-        return None
-    try:
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        try:
-            row = c.execute("SELECT root FROM project LIMIT 1").fetchone()
-        finally:
-            c.close()
-    except Exception:  # noqa: BLE001 —— 打不开/不是我们的结构
-        return None
-    if not row:
-        return None
-    return str(row[0] or "")
-
-
-def has_project_row(conn: sqlite3.Connection) -> bool:
-    """库里有没有项目行。
-
-    ★ `_activate()` 用它判断「这个库是空的（索引丢了/刚建）」——
-      ⛔ 不要在外面写裸 SQL：拆 db 进程后 core 里不该再出现 `CONN.execute`。
-    """
-    return conn.execute("SELECT 1 FROM project LIMIT 1").fetchone() is not None
-
-
-def notes_by_kind(conn: sqlite3.Connection, pid: int) -> dict[str, int]:
-    """每类笔记各几篇（`{kind: count}`）。"""
     return {
         str(r["kind"]): int(r["c"])
         for r in conn.execute(
-            "SELECT kind, COUNT(*) AS c FROM note WHERE project_id = ? GROUP BY kind",
-            (int(pid),),
+            "SELECT kind, COUNT(*) AS c FROM note GROUP BY kind"
         ).fetchall()
     }
 
 
-def summarized_node_count(conn: sqlite3.Connection, pid: int) -> int:
+def summarized_node_count(conn: sqlite3.Connection) -> int:
     """**写过小结**的节点数（同一节点多篇小结只算一次）。"""
     row = conn.execute(
-        "SELECT COUNT(DISTINCT node_vid) AS c FROM note "
-        "WHERE project_id = ? AND kind = 'summary'",
-        (int(pid),),
+        "SELECT COUNT(DISTINCT node_vid) AS c FROM note WHERE kind = 'summary'"
     ).fetchone()
     return int(row["c"] if row else 0)
 
 
-def note_count(conn: sqlite3.Connection, pid: int) -> int:
-    """某个项目的笔记篇数。"""
-    row = conn.execute(
-        "SELECT COUNT(*) AS c FROM note WHERE project_id = ?", (int(pid),)
-    ).fetchone()
+def note_count(conn: sqlite3.Connection) -> int:
+    """这个库里的笔记篇数。"""
+    row = conn.execute("SELECT COUNT(*) AS c FROM note").fetchone()
     return int(row["c"] if row else 0)
 
 
@@ -446,7 +267,7 @@ def all_note_count(conn: sqlite3.Connection) -> int:
     return int(row["c"] if row else 0)
 
 
-def progress_counts(conn: sqlite3.Connection, pid: int) -> dict:
+def progress_counts(conn: sqlite3.Connection) -> dict:
     """写作进度：`{noted, summary}`（都按**节点数**去重）。
 
     ★★ AI 草稿不算「写过」—— 它需要作者确认（改成 human / ai-edited）。
@@ -454,13 +275,11 @@ def progress_counts(conn: sqlite3.Connection, pid: int) -> dict:
     """
     not_draft = " AND COALESCE(origin, 'human') <> 'ai-draft'"
     noted = conn.execute(
-        "SELECT COUNT(DISTINCT node_vid) AS c FROM note WHERE project_id = ?" + not_draft,
-        (int(pid),),
+        "SELECT COUNT(DISTINCT node_vid) AS c FROM note WHERE 1=1" + not_draft
     ).fetchone()
     summary = conn.execute(
         "SELECT COUNT(DISTINCT node_vid) AS c FROM note "
-        "WHERE project_id = ? AND kind = 'summary'" + not_draft,
-        (int(pid),),
+        "WHERE kind = 'summary'" + not_draft
     ).fetchone()
     return {
         "noted": int(noted["c"] if noted else 0),
@@ -468,23 +287,27 @@ def progress_counts(conn: sqlite3.Connection, pid: int) -> dict:
     }
 
 
-def fields_of(conn: sqlite3.Connection, pid: int, vid: int) -> list[dict]:
+def fields_of(conn: sqlite3.Connection, vid: int) -> list[dict]:
     """某个节点下的字段/成员（改图面板用）。"""
     rows = conn.execute(
         """SELECT name, type_text, line FROM node_field
-           WHERE project_id = ? AND owner_vid = ? ORDER BY line, id""",
-        (int(pid), int(vid)),
+           WHERE owner_vid = ? ORDER BY line, id""",
+        (int(vid),),
     ).fetchall()
     return [dict(r) for r in rows]
 
 
-def notes_of(conn: sqlite3.Connection, project_id: int, node_vid: int | None = None) -> list[dict]:
+def notes_of(conn: sqlite3.Connection, node_vid: int | None = None) -> list[dict]:
+    """列出笔记（可按节点过滤）。
+
+    ★ 一个库只属于一个项目 ⇒ 不再需要 project_id 过滤。
+    """
     sql = """SELECT n.*, '' AS node_name, '' AS file_path,
                     0 AS line
-             FROM note n              WHERE n.project_id = ?"""
-    args: list = [project_id]
+             FROM note n"""
+    args: list = []
     if node_vid is not None:
-        sql += " AND n.node_vid = ?"
+        sql += " WHERE n.node_vid = ?"
         args.append(node_vid)
     sql += " ORDER BY n.no"
     return [dict(r) for r in conn.execute(sql, args).fetchall()]
@@ -492,7 +315,7 @@ def notes_of(conn: sqlite3.Connection, project_id: int, node_vid: int | None = N
 
 def insert_note(conn: sqlite3.Connection, row: dict) -> None:
     cols = (
-        "ref", "project_id", "node_vid", "kind", "no", "title",
+        "ref", "node_vid", "kind", "no", "title",
         "rel_path", "mtime", "size", "created_at", "origin",
     )
     with conn:
@@ -552,30 +375,34 @@ def next_imitation_no(conn: sqlite3.Connection) -> int:
 
 
 def imitations_of(
-    conn: sqlite3.Connection, project_id: int, node_vid: int | None = None
+    conn: sqlite3.Connection, node_vid: int | None = None
 ) -> list[dict]:
-    sql = "SELECT * FROM imitation WHERE project_id = ?"
-    args: list = [project_id]
+    """列出仿写（可按节点过滤）。
+
+    ★ 一个库只属于一个项目 ⇒ 不再需要 project_id 过滤。
+    """
+    sql = "SELECT * FROM imitation"
+    args: list = []
     if node_vid is not None:
-        sql += " AND node_vid = ?"
+        sql += " WHERE node_vid = ?"
         args.append(node_vid)
     sql += " ORDER BY no"
     return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
 
 def find_imitation(
-    conn: sqlite3.Connection, project_id: int, no: int
+    conn: sqlite3.Connection, no: int
 ) -> dict | None:
     r = conn.execute(
-        "SELECT * FROM imitation WHERE project_id = ? AND no = ?",
-        (project_id, int(no)),
+        "SELECT * FROM imitation WHERE no = ?",
+        (int(no),),
     ).fetchone()
     return dict(r) if r else None
 
 
 def insert_imitation(conn: sqlite3.Connection, row: dict) -> None:
     cols = (
-        "project_id", "node_vid", "no", "name", "rel_path",
+        "node_vid", "no", "name", "rel_path",
         "lang", "size", "created_at", "updated_at",
     )
     with conn:
@@ -585,23 +412,20 @@ def insert_imitation(conn: sqlite3.Connection, row: dict) -> None:
         )
 
 
-def update_imitation(conn: sqlite3.Connection, project_id: int, no: int, **fields) -> None:
+def update_imitation(conn: sqlite3.Connection, no: int, **fields) -> None:
     if not fields:
         return
     sets = ", ".join(f"{k} = ?" for k in fields)
     with conn:
         conn.execute(
-            f"UPDATE imitation SET {sets} WHERE project_id = ? AND no = ?",
-            (*fields.values(), project_id, int(no)),
+            f"UPDATE imitation SET {sets} WHERE no = ?",
+            (*fields.values(), int(no)),
         )
 
 
-def delete_imitation(conn: sqlite3.Connection, project_id: int, no: int) -> None:
+def delete_imitation(conn: sqlite3.Connection, no: int) -> None:
     with conn:
-        conn.execute(
-            "DELETE FROM imitation WHERE project_id = ? AND no = ?",
-            (project_id, int(no)),
-        )
+        conn.execute("DELETE FROM imitation WHERE no = ?", (int(no),))
 
 
 CURATE_ACTIONS = (
@@ -617,7 +441,6 @@ CURATE_ACTIONS = (
 
 def log_curate(
     conn: sqlite3.Connection,
-    project_id: int,
     action: str,
     target: str,
     reason: str,
@@ -635,9 +458,8 @@ def log_curate(
         raise ValueError("reason 必填")
     with conn:
         conn.execute(
-            "INSERT INTO curate_log (project_id, action, target, reason, detail, at) VALUES (?,?,?,?,?,?)",
+            "INSERT INTO curate_log (action, target, reason, detail, at) VALUES (?,?,?,?,?)",
             (
-                project_id,
                 action,
                 target,
                 reason.strip(),
@@ -647,14 +469,14 @@ def log_curate(
         )
 
 
-def curate_history(conn: sqlite3.Connection, project_id: int, limit: int = 50) -> list[dict]:
+def curate_history(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
     rows = conn.execute(
-        "SELECT * FROM curate_log WHERE project_id = ? ORDER BY id DESC LIMIT ?",
-        (project_id, limit),
+        "SELECT * FROM curate_log ORDER BY id DESC LIMIT ?", (int(limit),)
     ).fetchall()
     return [dict(r) for r in rows]
 
 
+# ★ FTS 可用性缓存（按连接 id 记；连不上的库不要每次搜索都试一遍）
 _FTS_OK: dict[int, bool] = {}
 
 
@@ -779,39 +601,6 @@ def source_fingerprint(root: str) -> str:
     return h.hexdigest()
 
 
-def set_source_fingerprint(conn: sqlite3.Connection, project_id: int, fp: str) -> None:
-    with conn:
-        conn.execute("UPDATE project SET src_fingerprint = ? WHERE id = ?", (fp, int(project_id)))
-
-
-def ack_source(conn: sqlite3.Connection, project_id: int, fp: str) -> None:
-    """用户点「知道了」：记住这个指纹，之后不再为此弹提示。"""
-    with conn:
-        conn.execute("UPDATE project SET src_ack = ? WHERE id = ?", (fp, int(project_id)))
-
-
-def source_changed(conn: sqlite3.Connection, project: dict) -> bool:
-    """源码改动检测：与解析时的指纹、或用户确认过的指纹都不同 ⇒ True。
-
-    ⚠ 还没解析过（指纹为空）时返回 False —— 没有基线就无从比较。
-    """
-    row = conn.execute(
-        "SELECT src_fingerprint, src_ack FROM project WHERE id = ?", (int(project["id"]),)
-    ).fetchone()
-    saved = str(row["src_fingerprint"] or "") if row else ""
-    ack = str(row["src_ack"] or "") if row else ""
-    if not saved:
-        return False
-    try:
-        cur = source_fingerprint(project["root"])
-    except Exception:  # noqa: BLE001 —— 目录不可读时不要因为「检测」把项目页搞挂
-        return False
-    return cur != saved and cur != ack
-
-
-# ---------------------------------------------------------------- AI 思考题缓存
-
-
 def get_ai_questions(conn: sqlite3.Connection, vid: int, provider: str, model: str) -> str:
     """命中返回 JSON 字符串，否则空串。"""
     r = conn.execute(
@@ -841,16 +630,19 @@ def put_ai_questions(
 
 
 def notes_at_vids(
-    conn: sqlite3.Connection, project_id: int, vids: list[int]
-) -> list[dict]:
-    """一次查出这批节点上的笔记（⚠ 不逐节点查 —— 那是 N 次往返）。"""
-    ids = [int(v) for v in vids if int(v)]
+    conn: sqlite3.Connection, vids: list[int]
+) -> dict[int, list[dict]]:
+    """按 vid 批量取笔记（图节点上显示笔记数用）。"""
+    ids = [int(v) for v in (vids or []) if int(v)]
     if not ids:
-        return []
+        return {}
     ph = ",".join("?" * len(ids))
     rows = conn.execute(
-        f"SELECT ref, node_vid, kind, title, rel_path, created_at, origin FROM note "
-        f"WHERE project_id = ? AND node_vid IN ({ph})",
-        (int(project_id), *ids),
+        f"SELECT * FROM note WHERE node_vid IN ({ph}) ORDER BY no", tuple(ids)
     ).fetchall()
-    return [dict(r) for r in rows]
+    out: dict[int, list[dict]] = {}
+    for r in rows:
+        out.setdefault(int(r["node_vid"]), []).append(dict(r))
+    return out
+
+

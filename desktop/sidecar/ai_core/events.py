@@ -11,10 +11,20 @@
 
 
 import ai_core.client as ai
-import graphdb
-import source
 from ai_core import context
 from ai_core.log import _log
+
+
+# ★ 数据模块一律从 context 取（core 注入 db_client 的代理）——
+#   ⛔ 不要直接 import graphdb / source：
+#      graphdb.get_code 内部会 `_open(root)` —— 在 core 里再开一次图库，
+#      就和 db worker 抢同一个 LadybugDB 文件了。
+def _gdb():
+    return context.db("graphdb")
+
+
+def _src():
+    return context.db("source")
 # ★★ 问答和出题都走 chat_with_tools，都需要工具集与执行器。
 #   ⛔ 上一轮删死代码时误删了这条 import —— 表现为「NameError: READ_TOOLS」。
 from ai_core.tools import READ_TOOLS, _make_tool_executor, node_snippet
@@ -29,7 +39,7 @@ def _snippet_of(project, node: dict) -> tuple[str, str]:
     """
     lang = ""
     try:
-        lang = str(source.read(project["root"], node.get("rel_path") or "").get("lang") or "")
+        lang = str(_src().read(project["root"], node.get("rel_path") or "").get("lang") or "")
     except Exception:  # noqa: BLE001
         pass
     return node_snippet(project["root"], node, 120, 0), lang
@@ -42,7 +52,7 @@ def _ask_events(project, vid: int, question: str, system: str = "ask"):
     ★ 上下文与草稿**逐字相同** ⇒ 先跑过草稿的项目再问，能命中前缀缓存。
     ⛔ 不缓存回答：问题的组合太多，缓存命中率极低，存了只是占地方。
     """
-    node = graphdb.get_code(context.root(), vid)
+    node = _gdb().get_code(context.root(), vid)
     if not node:
         _log("questions: node NOT FOUND vid=", vid)
         raise ValueError("节点不存在")

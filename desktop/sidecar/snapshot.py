@@ -159,11 +159,9 @@ def build(data_dir: str, root: str) -> dict:
     stats = {"files": 0, "text": 0, "binary": 0, "skipped": 0, "bytes": 0}
 
     try:
-        # ★ 幂等：重导一次先清干净（项目定死，不会中途重导）
-        with conn:
-            conn.execute("DELETE FROM src_file")
-            conn.execute("DELETE FROM src_fts")
-
+        # ★★ 先扫描磁盘、全部攒在内存里（不碰 DB）——
+        #   这样后面的 DELETE + INSERT 可以在**同一个事务**里完成，
+        #   中途失败 ⇒ 整个回滚，不会出现「旧的清了、新的没写进去」。
         rows: list[tuple] = []
         fts: list[tuple] = []
 
@@ -211,6 +209,10 @@ def build(data_dir: str, root: str) -> dict:
                 stats["files"] += 1
 
         with conn:
+            # ★ 和下面的 INSERT 同一事务（幂等：重导一次先清干净）
+            conn.execute("DELETE FROM src_file")
+            conn.execute("DELETE FROM src_fts")
+
             conn.executemany(
                 "INSERT OR REPLACE INTO src_file "
                 "(path, kind, text, blob, lang, lines, size, mime, sha256, skip_reason) "

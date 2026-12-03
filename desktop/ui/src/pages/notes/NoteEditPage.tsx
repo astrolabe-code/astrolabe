@@ -316,14 +316,6 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   }
 
   const scheduleGhost = () => {
-    // ★★ 嵌入右栏时**不请求补全**（所有者 2026-12-03：一编辑就卡死）
-    //   根因不是补全的显示机制（那套已修好）：完整链路是
-    //     打字 → 800ms → aiComplete → **core 主循环同步等 1-3 秒**
-    //     → 期间自动保存 / 其他请求全部排队 ⇒ 表现为页面卡死。
-    //   右栏是窄栏 + 自动保存的高频场景，补全收益低；
-    //   ⛔ 独立写作页保留补全（那里是主动保存，不在右栏 tab 里）。
-    //   要恢复右栏补全，得先把 core 的非流式请求也线程池化（另一轮改动）。
-    if (isEmbedded) return
     window.clearTimeout(ghostTimer.current)
     ghostTimer.current = window.setTimeout(() => void runGhost(), 800)
   }

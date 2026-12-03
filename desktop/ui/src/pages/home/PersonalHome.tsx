@@ -157,7 +157,7 @@ export default function PersonalHome() {
   const startParse = async (
     force = false,
     ref0?: string,
-    extra?: { adopt?: boolean; dataDir?: string },
+    extra?: { adopt?: boolean },
   ) => {
     if (!picked && !ref0) return
     setErr('')
@@ -173,7 +173,8 @@ export default function PersonalHome() {
             path: picked,
             name,
             ...(extra?.adopt ? { adopt: true } : {}),
-            ...(extra?.dataDir ? { data_dir: extra.dataDir } : {}),
+            // ★ 数据目录**强制**在源码目录下（`.astrolabe/`，和 Obsidian 的 `.obsidian/` 一样），
+            //   ⛔ 不再传 data_dir —— 放到别处会导致「拷走源码目录带不走笔记」。
           }),
         })
         const cj = await cr.json()
@@ -344,8 +345,8 @@ export default function PersonalHome() {
                 {conflict.path}
               </div>
               <div className="faint" style={{ marginTop: 6 }}>
-                它看起来不是本程序为这个仓库建的。要么接管它（里面的笔记会出现在这里），
-                要么把笔记放到别的地方去。
+                它看起来不是本程序为这个仓库建的。可以接管它（里面的笔记会出现在这里），
+                或者取消、换一个源码目录。
               </div>
               <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
                 <button
@@ -358,22 +359,6 @@ export default function PersonalHome() {
                   style={{ ...primary, fontSize: 12.5, padding: '7px 14px' }}
                 >
                   用这个目录里的数据
-                </button>
-                <button
-                  type="button"
-                  disabled={parsing}
-                  onClick={async () => {
-                    const api = (
-                      window as unknown as { astrolabe?: { pickDirectory: () => Promise<string | null> } }
-                    ).astrolabe
-                    const dir = await api?.pickDirectory?.()
-                    if (!dir) return
-                    setConflict(null)
-                    void startParse(false, undefined, { dataDir: dir })
-                  }}
-                  style={{ ...secondary, fontSize: 12.5, padding: '7px 14px' }}
-                >
-                  笔记放到别处…
                 </button>
                 <button
                   type="button"

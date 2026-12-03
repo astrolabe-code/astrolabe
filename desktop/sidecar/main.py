@@ -341,26 +341,6 @@ R_BOARD = re.compile(r"^/api/projects/([^/]+)/board/([^/]+)/$")
 R_BOARDS = re.compile(r"^/api/projects/([^/]+)/boards/$")
 
 
-def _data_dir_is_ours(data_dir: str, code_root: str) -> bool:
-    """★ 那个 `.astrolabe/` 是不是**本程序为这个仓库**建的 ⚠
-
-    ```\n * 有 index.db 且里面 project.root == 当前源码目录 ⇒ 是我们的 ⇒ 直接打开
- * 没有 index.db / root 对不上 / 打不开          ⇒ 不是（或认不出）⇒ 要问用户
- ```\n
-    ⚠ 宁可多问一句，也不要往别人的数据目录里写东西。
-    """
-    # ★★ 项目库已经**没有 project 表**（2026-12-03）⇒ 不能再从它读 root。
-    #   改查全局库：这个数据目录是否登记在册、且对应的是当前源码目录。
-    #   ⚠ 全局库丢失时这里返回 False ⇒ 走「问用户是否接管」，不会写坏别人的目录。
-    target = os.path.abspath(data_dir)
-    for it in projectstore.list_all():
-        if os.path.abspath(str(it.get("data") or "")) == target:
-            return os.path.abspath(str(it.get("root") or "")) == os.path.abspath(
-                code_root
-            )
-    return False
-
-
 def _open_project(ref: str):
     """打开项目（`_activate`），把失败原因**原样带出来**。
 
@@ -643,15 +623,15 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 os.makedirs(home, exist_ok=True)
                 data_dir = library.data_subdir(home)
 
-                # 那个 .astrolabe 不是我们的 ⇒ 问用户（和源码项目同一套规则）
+                # ★ 和源码项目同一套规则：目录里已有 `.astrolabe/` ⇒ 问用户是否接管
+                #   （全局库里有记录的项目在前面就复用了，走到这里说明它没有登记）
                 if os.path.isdir(data_dir) and not body.get("adopt"):
-                    if not _data_dir_is_ours(data_dir, ""):
-                        return 409, {
-                            "ok": False,
-                            "code": "data_exists",
-                            "path": data_dir,
-                            "error": "这个目录里已经有一个 .astrolabe/ 了，看起来不是本程序建的",
-                        }
+                    return 409, {
+                        "ok": False,
+                        "code": "data_exists",
+                        "path": data_dir,
+                        "error": "这个目录里已经有一个 .astrolabe/ 了，要接管它里面的数据吗？",
+                    }
 
                 name = projectstore.unique_name(str(body.get("name") or "新结构"))
                 # ★★ 顺序：**先把磁盘建好，最后写记录**（所有者 2026-12-03：
@@ -695,25 +675,24 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                     _activate(it)
                     return ok({"project": dict(projectstore.find_project(it["ref"]))})
 
-            # ★★★ 建之前先看：源码目录里**已经有个 `.astrolabe/`** ⇒ 必须问用户 ⚠
-            #   （所有者 2026-10-30：「建的时候还是要查一下……提示用户覆盖还是换个地方」）
-            data_dir = str(body.get("data_dir") or "").strip()
-            if data_dir:
-                data_dir = os.path.abspath(data_dir)
-            else:
-                data_dir = library.data_subdir(code_root)
-                if os.path.isdir(data_dir) and not body.get("adopt"):
-                    ours = _data_dir_is_ours(data_dir, code_root)
-                    if not ours:
-                        return 409, {
-                            "ok": False,
-                            "code": "data_exists",
-                            "path": data_dir,
-                            "error": (
-                                "这个源码目录里已经有一个 .astrolabe/ 了，"
-                                "但看起来不是本程序为这个仓库建的 —— 要接管它，还是换个地方放笔记？"
-                            ),
-                        }
+            # ★★★ 数据目录**强制**在源码目录下（所有者 2026-12-03）：
+            #   「先强制数据目录在源码目录下吧。obsidian 的插件之类的目录都是这样做的。」
+            #
+            #   `<源码目录>/.astrolabe/` —— 和 Obsidian 的 `.obsidian/` 一样：
+            #   拷走 / 移动 / 换机器时，笔记、图、仿写全部跟着走，不会脱节。
+            #   ⛔ 不再接受 `body["data_dir"]`（曾经允许放到别处，代价是
+            #      「拷走源码目录却带不走笔记」，换机器后还会自愈成一个空目录）。
+            data_dir = library.data_subdir(code_root)
+            if os.path.isdir(data_dir) and not body.get("adopt"):
+                return 409, {
+                    "ok": False,
+                    "code": "data_exists",
+                    "path": data_dir,
+                    "error": (
+                        "这个源码目录里已经有一个 .astrolabe/ 了，"
+                        "但看起来不是本程序为这个仓库建的 —— 要接管它里面的数据吗？"
+                    ),
+                }
 
             name = projectstore.unique_name(
                 str(body.get("name") or os.path.basename(code_root.rstrip("/\\")) or "未命名")

@@ -175,8 +175,11 @@ class GstoreAPI:
     def unique_name(self, *args, **kwargs):
         return _call("gstore", "unique_name", args, kwargs)
 
-    def unique_ref(self, *args, **kwargs):
-        return _call("gstore", "unique_ref", args, kwargs)
+    def new_ref(self, *args, **kwargs):
+        return _call("gstore", "new_ref", args, kwargs)
+
+    def create(self, *args, **kwargs):
+        return _call("gstore", "create", args, kwargs)
 
     def upsert(self, *args, **kwargs):
         return _call("gstore", "upsert", args, kwargs)

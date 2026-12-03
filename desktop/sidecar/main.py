@@ -349,8 +349,16 @@ def _data_dir_is_ours(data_dir: str, code_root: str) -> bool:
  ```\n
     ⚠ 宁可多问一句，也不要往别人的数据目录里写东西。
     """
-    root = store.peek_root(data_dir)   # ★ 只读探测，收在 store 里
-    return bool(root) and os.path.abspath(root) == os.path.abspath(code_root)
+    # ★★ 项目库已经**没有 project 表**（2026-12-03）⇒ 不能再从它读 root。
+    #   改查全局库：这个数据目录是否登记在册、且对应的是当前源码目录。
+    #   ⚠ 全局库丢失时这里返回 False ⇒ 走「问用户是否接管」，不会写坏别人的目录。
+    target = os.path.abspath(data_dir)
+    for it in projectstore.list_all():
+        if os.path.abspath(str(it.get("data") or "")) == target:
+            return os.path.abspath(str(it.get("root") or "")) == os.path.abspath(
+                code_root
+            )
+    return False
 
 
 def _split_query(path: str) -> tuple[str, dict]:
@@ -569,7 +577,12 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                     st = projectstore.parse_state_of(row["ref"])
                     d["parse_state"] = st["state"]
                     d["parse_error"] = st["error"]
-                    d["node_count"] = graphdb.counts(it.get("data") or "")["code"]
+                    # ★★ 图库打不开（缺 ladybug / 文件损坏）只影响这个数字，
+                    #   ⛔ 不能让整个项目从列表里消失 —— 那会让用户以为项目丢了。
+                    try:
+                        d["node_count"] = graphdb.counts(it.get("data") or "")["code"]
+                    except Exception:  # noqa: BLE001
+                        d["node_count"] = 0
                     d["note_count"] = store.note_count(CONN)
                     items.append(d)
                 except Exception:  # noqa: BLE001
@@ -606,15 +619,32 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                         }
 
                 name = projectstore.unique_name(str(body.get("name") or "新结构"))
-                entry = {
-                    "ref": projectstore.unique_ref("b_" + name.lower().replace(" ", "-")[:40]),
-                    "name": name,
-                    "root": "",
-                    "data": library.ensure_dir_at(data_dir),
-                    "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                }
-                projectstore.upsert(entry)
-                _activate(entry)
+                # ★★ 顺序：**先把磁盘建好，最后写记录**（所有者 2026-12-03：
+                #   「万一插入项目数据到一半，就因为某种原因，失败了，怎么办？」）
+                #   反过来的话，中途失败会留下「记录在、数据没了」的幽灵项目。
+                #   现在最坏情况是「磁盘多个孤儿目录」—— 下次建项目会被
+                #   `data_exists` 检测到并询问是否接管，可以自愈。
+                data_home = library.ensure_dir_at(data_dir)
+                try:
+                    _probe = store.connect(data_home)   # 建表 + 验证可写
+                    store.disconnect(_probe)
+                except Exception as exc:  # noqa: BLE001
+                    return bad(f"创建数据目录失败：{exc}", 500)
+
+                entry = projectstore.create(
+                    {
+                        "name": name,
+                        "root": "",
+                        "data": data_home,
+                        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    },
+                    "b_",
+                )
+                try:
+                    _activate(entry)
+                except Exception as exc:  # noqa: BLE001
+                    # 记录已经落库 ⇒ 项目存在；激活失败只影响索引，可重试
+                    _log("create(blank): activate failed:", exc)
                 # ★ 空白结构没有「解析」这回事，状态直接记 ok（全局库）
                 projectstore.set_parse_state(entry["ref"], "ok", "")
                 fresh = projectstore.find_project(entry["ref"]) or entry
@@ -653,16 +683,29 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             name = projectstore.unique_name(
                 str(body.get("name") or os.path.basename(code_root.rstrip("/\\")) or "未命名")
             )
-            entry = {
-                "ref": projectstore.unique_ref("p_" + name.lower().replace(" ", "-")[:40]),
-                "name": name,
-                "root": code_root,
-                # ★★ 数据就放在源码目录里的 `.astrolabe/`（⛔ 不占 `data/`）
-                "data": library.ensure_dir_at(data_dir),
-                "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            }
-            projectstore.upsert(entry)
-            _activate(entry)
+            # ★★ 顺序：先磁盘、再记录、最后激活（同空白结构）
+            data_home = library.ensure_dir_at(data_dir)
+            try:
+                _probe = store.connect(data_home)
+                store.disconnect(_probe)
+            except Exception as exc:  # noqa: BLE001
+                return bad(f"创建数据目录失败：{exc}", 500)
+
+            entry = projectstore.create(
+                {
+                    "name": name,
+                    "root": code_root,
+                    # ★★ 数据就放在源码目录里的 `.astrolabe/`（⛔ 不占 `data/`）
+                    "data": data_home,
+                    "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                },
+                "p_",
+            )
+            try:
+                _activate(entry)
+            except Exception as exc:  # noqa: BLE001
+                # 记录已落库 ⇒ 项目存在；激活失败只影响索引，用户可重新解析
+                _log("create(project): activate failed:", exc)
             return ok({"project": dict(projectstore.get(entry["ref"]) or entry)})
 
     # ★★★ 卡片盒（D139）：全局 links.json、卡片 id 带项目、可跨项目 ⚠

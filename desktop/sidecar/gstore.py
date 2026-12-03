@@ -50,6 +50,7 @@ B/.astrolabe/index.db → project.root = /path/B
 from __future__ import annotations
 
 import os
+import secrets
 import sqlite3
 import threading
 
@@ -276,12 +277,50 @@ def unique_name(base: str) -> str:
     return f"{base}{i}"
 
 
-def unique_ref(base: str) -> str:
-    base = (base or "p").strip() or "p"
-    taken = {str(x.get("ref") or "") for x in list_all()}
-    if base not in taken:
-        return base
-    i = 1
-    while f"{base}{i}" in taken:
-        i += 1
-    return f"{base}{i}"
+#: 项目标识的字符集（小写字母 + 数字：URL 安全、文件系统安全、无大小写歧义）
+_REF_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+#: 12 位 base36 ≈ 4.7e18 种组合 —— 和 B 站 BV 号（9 位 base58 ≈ 7.4e15）同级
+_REF_LEN = 12
+
+
+def new_ref(prefix: str = "p_") -> str:
+    """生成一个项目标识（**只生成，不保证唯一** —— 唯一性由 `create()` 兜底）。
+
+    ★ 为什么不做「先查后插」：查与插是两步，理论上留了窗口。
+      B 站也是随机发 id，唯一性靠发放时的约束，而不是靠「先看看有没有」。
+
+    ★ 位数：12 位 base36 ≈ 4.7e18。按 10 万项目算，
+      碰撞概率 ≈ n²/(2N) ≈ 1.1e-9 —— 且 `create()` 撞了会自动重试。
+    """
+    return prefix + "".join(secrets.choice(_REF_ALPHABET) for _ in range(_REF_LEN))
+
+
+def create(entry: dict, prefix: str = "p_") -> dict:
+    """★ 创建项目：生成 ref → **原子插入** → 冲突自动重试。
+
+    所有者 2026-12-03：「你这插入是原子的吗？万一插入项目数据到一半，
+    就因为某种原因，失败了，怎么办？」
+
+    ★ 本函数只保证**这一行**的原子性（SQLite 单条 INSERT + 事务）。
+      跨存储的原子性由调用方保证：**先把磁盘上的目录/库建好，最后调这里**
+      （见 `main.py` 建项目那段）—— 顺序反了就会出现「记录在、数据没了」的幽灵项目。
+    """
+    name = str(entry.get("name") or "")
+    root = str(entry.get("root") or "")
+    data = str(entry.get("data") or "")
+    created_at = str(entry.get("created_at") or "")
+
+    for _ in range(20):
+        ref = new_ref(prefix)
+        try:
+            with conn() as c:
+                c.execute(
+                    "INSERT INTO project (ref, name, root, data, created_at) "
+                    "VALUES (?,?,?,?,?)",
+                    (ref, name, root, data, created_at),
+                )
+            return get(ref) or {"ref": ref}
+        except sqlite3.IntegrityError:
+            # ref 撞了（`UNIQUE` 约束）⇒ 换一个再试
+            continue
+    raise RuntimeError("创建项目失败：连续 20 次 ref 碰撞（随机源异常？）")

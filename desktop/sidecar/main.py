@@ -35,6 +35,7 @@ import sys
 import time
 import threading
 import queue
+from concurrent.futures import ThreadPoolExecutor
 import urllib.parse
 
 import autotitle
@@ -78,6 +79,13 @@ VERSION = "0.3.0"
 #   ROOT 现在的含义 = **当前项目的数据目录**（不是库根）。
 ROOT = ""
 CONN = None
+
+# ★★ 保护「当前项目上下文」的锁：_project() 切全局 ROOT/CONN，
+#   db worker 也只有一个 _CONN —— 并发请求必须串行过这段。
+#   但**慢的 AI 调用不持锁**（见 _is_lock_free_ai），
+#   否则补全 1-3 秒会把保存请求全堵住（页面卡死的根因）。
+#   RLock：complete/title handler 内部还要再进一次。
+_db_lock = threading.RLock()
 def _data_dir() -> str:
     """全局数据目录（exe 旁的 data/）：只放项目清单和空白结构的数据"""
     return library.data_dir()
@@ -251,6 +259,22 @@ def bad(msg: str, code: int = 400) -> tuple[int, dict]:
 # ★ AI 全部搬到独立进程：它不碰任何数据库，崩了也只是少了 AI 功能。
 #   core 只负责「查上下文 → 交给 worker → 拿结果」，⛔ 不再自己调 LLM。
 _AI_WORKER = worker_host.Worker("ai")
+
+# ★ 这些 AI 请求要么不碰数据库（probe/models/config/cancel），
+#   要么在 handler 内部**只在查上下文时短暂持锁**（complete/title）。
+#   主循环不能整体给它们持锁 —— 慢 AI 调用必须留在锁外。
+def _is_lock_free_ai(path: str) -> bool:
+    return any(
+        r.match(path)
+        for r in (
+            R_AICOMPLETE, R_AITITLE, R_AIPROBE,
+            R_AIMODELS, R_AICFG, R_AICANCEL,
+        )
+    )
+
+
+# ★ 非流式请求的线程池：主循环只负责读 stdin 和分派，⛔ 不再同步等 handle
+_REQ_POOL = ThreadPoolExecutor(max_workers=8)
 # ★ 解析耗时不可控（大项目几十秒）⇒ 超时放宽到 15 分钟
 _PARSER_WORKER = worker_host.Worker("parser", timeout=900)
 # ★ 图算法（Louvain）：纯计算，慢但不会几分钟 ⇒ 2 分钟够
@@ -356,7 +380,7 @@ def _project(ref: str):
     return row
 
 
-def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
+def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
     # ★ 换库要改这两个全局量 ⇒ global 声明必须放在函数最前面（Python 规则）
     global ROOT, CONN
     body = dict(body or {})
@@ -1199,15 +1223,17 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
     # ★★ 起标题：正文够，不读图（省一截 token）
     m = R_AITITLE.match(path)
     if m:
-        p = _project(m.group(1))
-        if not p:
-            return bad("项目不存在", 404)
-        if method != "POST":
-            return bad("不支持的方法", 405)
-        try:
+        with _db_lock:
+            p = _project(m.group(1))
+            if not p:
+                return bad("项目不存在", 404)
+            if method != "POST":
+                return bad("不支持的方法", 405)
             text = str(body.get("body") or "").strip()
             if not text:
                 return bad("正文为空")
+        # ★ 锁外调 AI（和 complete 同理）
+        try:
             return ok(
                 _AI_WORKER.request(
                     "title", {"body": text, "kind": str(body.get("kind") or "")}
@@ -1548,39 +1574,43 @@ def handle(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
       # ★★ 行内补全（非流式）：短文本，一次返回
     m = R_AICOMPLETE.match(path)
     if m:
-        p = _project(m.group(1))
-        if not p:
-            return bad("项目不存在", 404)
-        if method != "POST":
-            return bad("不支持的方法", 405)
+        # ★★ 只在**查上下文**时持锁（毫秒级），AI 调用留在锁外 ——
+        #   否则一次补全 1-3 秒会把保存请求全堵住。
+        with _db_lock:
+            p = _project(m.group(1))
+            if not p:
+                return bad("项目不存在", 404)
+            if method != "POST":
+                return bad("不支持的方法", 405)
+            try:
+                _graph_ready(p)
+                vid = int(body.get("vid") or 0)
+                if not vid:
+                    return bad("缺少 vid")
+                before = str(body.get("before") or "")
+                if not before.strip():
+                    return bad("还没有可续写的内容")
+                # 上下文由 core 查好（worker 不碰库），再交给 AI 进程
+                node = graphdb.get_code(ROOT, vid)
+                if not node:
+                    return bad("节点不存在", 404)
+                snippet, lang, up, down, _samples = _node_context(p, node)
+                ctx = {
+                    "node": node,
+                    "snippet": snippet,
+                    "lang": lang,
+                    "up": up,
+                    "down": down,
+                    "doc": str(body.get("doc") or ""),
+                    "before": before,
+                    "kind": str(body.get("kind") or ""),
+                }
+            except Exception as exc:  # noqa: BLE001
+                return bad(f"补全失败：{ai.redact(exc)}", 500)
+
+        # ★ 锁外：等 LLM 1-3 秒，期间别的请求照常处理
         try:
-            _graph_ready(p)
-            vid = int(body.get("vid") or 0)
-            if not vid:
-                return bad("缺少 vid")
-            before = str(body.get("before") or "")
-            if not before.strip():
-                return bad("还没有可续写的内容")
-            # ★ 上下文由 core 查好（worker 不碰库），再交给 AI 进程
-            node = graphdb.get_code(ROOT, vid)
-            if not node:
-                return bad("节点不存在", 404)
-            snippet, lang, up, down, _samples = _node_context(p, node)
-            return ok(
-                _AI_WORKER.request(
-                    "complete",
-                    {
-                        "node": node,
-                        "snippet": snippet,
-                        "lang": lang,
-                        "up": up,
-                        "down": down,
-                        "doc": str(body.get("doc") or ""),
-                        "before": before,
-                        "kind": str(body.get("kind") or ""),
-                    },
-                )
-            )
+            return ok(_AI_WORKER.request("complete", ctx))
         except Exception as exc:  # noqa: BLE001
             return bad(f"补全失败：{ai.redact(exc)}", 500)
 
@@ -2194,12 +2224,27 @@ def main() -> None:
             ).start()
             continue
 
-        try:
-            status, payload = handle(method, path, req.get("body"))
-        except Exception as exc:  # noqa: BLE001 —— 边车不能因为一个请求死掉
-            status, payload = 500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        # ★★ 非流式请求也丢线程池：主循环立刻回去读下一条 stdin。
+        #   之前同步等 handle（complete 1-3 秒）⇒ 期间保存请求进不来 ⇒ 界面卡死。
+        def _run_regular(
+            _rid=rid, _method=method, _path=path, _body=req.get("body")
+        ) -> None:
+            try:
+                if _is_lock_free_ai(_path):
+                    # AI 请求：handler 自己只在查上下文时短暂持锁
+                    status, payload = _handle_no_lock(_method, _path, _body)
+                else:
+                    # 普通请求：整体持锁（都是毫秒级，串行不影响体验）
+                    with _db_lock:
+                        status, payload = _handle_no_lock(_method, _path, _body)
+            except Exception as exc:  # noqa: BLE001 —— 边车不能因为一个请求死掉
+                status, payload = 500, {
+                    "ok": False,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+            _write_json({"id": _rid, "status": status, "body": payload})
 
-        _write_json({"id": rid, "status": status, "body": payload})
+        _REQ_POOL.submit(_run_regular)
 
 
 if __name__ == "__main__":

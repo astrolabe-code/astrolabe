@@ -5,6 +5,7 @@
  * ⛔ 不再用图标栏切换「代码/笔记」（用户：一眼就能看出来，没必要）。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { Note, NoteKind } from '../../api/types'
 import type { FileTreeData, FileTreeNode } from '../../api/code'
@@ -109,6 +110,7 @@ export default function Explorer({
   /** ★ 当前节点的仿写文件（后端返回；编号由后端分配） */
   const [imits, setImits] = useState<ImitationMeta[]>([])
   const [imitErr, setImitErr] = useState('')
+  const qc = useQueryClient()
   /**
    * ★ 仿写区右键菜单。
    *   · 空白处右键 ⇒ 只有「新建文件」
@@ -574,8 +576,18 @@ export default function Explorer({
                       })
                       const title = String(r?.title || '').trim()
                       if (!title) return
-                      await personalApi.updateNote(t.ref, { title })
-                      notesQ.refetch()
+                      const saved = await personalApi.updateNote(t.ref, { title })
+                      // ★★ 就地更新列表那一条（⛔ 不整体重拉）
+                      const meta = (saved as { note?: typeof t })?.note
+                      qc.setQueriesData<typeof notesQ.data>(
+                        { queryKey: ['notes'] },
+                        (list) =>
+                          Array.isArray(list)
+                            ? list.map((n) =>
+                                n.ref === t.ref ? { ...n, ...(meta || { title }) } : n,
+                              )
+                            : list,
+                      )
                     } catch (e) {
                       setImitErr(String((e as Error)?.message || e))
                     }

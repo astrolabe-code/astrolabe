@@ -27,15 +27,43 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ai_core.client as ai  # noqa: E402
+from ai_core.client import CancelledError  # noqa: E402
 import worker_host  # noqa: E402
 from ai_core.provider import reset_clients  # noqa: E402
 
 
 # ────────────────────────────── handlers ──────────────────────────────
+# ★★ VS Code 的「新请求取消旧请求」（inlineCompletionsSource.ts:179）：
+#   `this._updateOperation.clear()` → 新的 CancellationTokenSource → 旧的取消。
+#   这里按**类型**各保留一个在飞调用：新请求进来 set 掉旧 Event，
+#   LLM 读取循环每 0.2 秒检查一次并退出。
+#   ⇒ 服务商挂了，用户继续打字只会让旧调用被取消，不会堆积。
+_cancel_lock = threading.Lock()
+_inflight: dict[str, threading.Event] = {}
+
+
+def _begin(kind: str, deadline_s: float) -> tuple[threading.Event, float]:
+    """登记新调用，取消同类型旧调用。"""
+    ev = threading.Event()
+    with _cancel_lock:
+        old = _inflight.get(kind)
+        if old is not None:
+            old.set()
+        _inflight[kind] = ev
+    return ev, deadline_s
+
+
+def _end(kind: str, ev: threading.Event) -> None:
+    with _cancel_lock:
+        if _inflight.get(kind) is ev:
+            _inflight.pop(kind, None)
+
+
 def op_complete(args: dict) -> dict:
     """行内补全。上下文（node/snippet/上下游）全由 core 传进来。"""
     before = str(args.get("before") or "")
@@ -49,9 +77,18 @@ def op_complete(args: dict) -> dict:
         before,
         str(args.get("kind") or ""),
     )
-    # ★ 生成允许它写够，但只回「一眼能看完」的开头
+    # ★ 新请求取消旧请求；补全 10 秒内没出结果就算了（VS Code：用户无感）
+    ev, deadline = _begin("complete", 10.0)
+    try:
+        text = ai.chat_once(messages, max_tokens=60, deadline_s=deadline, cancel=ev)
+    except CancelledError:
+        return {"text": ""}          # 被新请求取代 ⇒ 静默
+    except Exception:
+        return {"text": ""}          # AI 挂了 ⇒ 只是没有补全，⛔ 不报错给用户
+    finally:
+        _end("complete", ev)
     # ★ after=作者已写的尾部：模型常把它抄一遍，由 brief 剥掉
-    return {"text": ai.brief(ai.chat_once(messages, max_tokens=60), after=before[-30:])}
+    return {"text": ai.brief(text, after=before[-30:])}
 
 
 def op_title(args: dict) -> dict:
@@ -59,7 +96,16 @@ def op_title(args: dict) -> dict:
     if not text:
         raise ValueError("正文为空")
     messages = ai.build_title_messages(text, str(args.get("kind") or ""))
-    return {"title": ai.clean_title(ai.chat_once(messages, max_tokens=40))}
+    ev, deadline = _begin("title", 15.0)
+    try:
+        raw = ai.chat_once(messages, max_tokens=40, deadline_s=deadline, cancel=ev)
+    except CancelledError:
+        return {"title": ""}          # 被新请求取代
+    except Exception:
+        return {"title": ""}          # AI 挂了 ⇒ 调用方用「未命名」兜底
+    finally:
+        _end("title", ev)
+    return {"title": ai.clean_title(raw)}
 
 
 def op_probe(args: dict) -> dict:

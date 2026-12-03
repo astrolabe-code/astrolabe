@@ -895,13 +895,24 @@ def brief(text: str, limit: int = 24, after: str = "") -> str:
     return head.rstrip()
 
 
-def chat_once(messages: list[dict], max_tokens: int = 120) -> str:
-    """一次性拿完整文本（补全用）：内部仍走 stream_chat，但把片段拼起来。
+def chat_once(
+    messages: list[dict],
+    max_tokens: int = 120,
+    *,
+    deadline_s: float = 120,
+    cancel: threading.Event | None = None,
+) -> str:
+    """一次性拿完整文本（补全 / 起标题用）：内部仍走 stream_chat，把片段拼起来。
 
     ★ 补全只要十几个字，流式反而闪；调用方拿到整段直接显示成浅色提示。
+    ★★ `deadline_s` / `cancel` 暴露给调用方（2026-12-03）：
+       VS Code 的做法是「新请求取消旧请求」—— 补全这种短任务
+       不该一口气挂 120 秒占住 worker 槽位。
     """
     parts: list[str] = []
-    for evt in stream_chat(messages, max_tokens=max_tokens):
+    for evt in stream_chat(
+        messages, max_tokens=max_tokens, deadline_s=deadline_s, cancel=cancel
+    ):
         if evt.get("event") == "delta":
             parts.append(str(evt.get("text") or ""))
     return "".join(parts).strip()

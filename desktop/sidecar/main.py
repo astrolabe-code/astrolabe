@@ -33,6 +33,8 @@ import re
 import shutil
 import sys
 import time
+import threading
+import queue
 import urllib.parse
 
 import autotitle
@@ -2086,12 +2088,34 @@ def _stream_events(method: str, path: str, body) -> "object":
     raise ValueError(f"不是流式路由：{path}")
 
 
+# ★★ stdout 是全进程唯一的协议通道，必须串行写（否则两行 JSON 交错）。
+#
+# ⛔ 不能直接用锁包住 sys.stdout.write()：管道缓冲区满时 write 会阻塞，
+#   锁就一直被流式线程占着 —— 主循环的响应也进不来（实测 ping 卡 1 秒）。
+# ⇒ 改成单写者线程：调用方只往队列里放对象（永不阻塞），
+#   真正的 write/flush 由一个专门的线程做，它阻塞也只挡自己。
+_out_queue: "queue.Queue[dict]" = queue.Queue()
+
+
+def _stdout_writer() -> None:
+    while True:
+        obj = _out_queue.get()
+        try:
+            sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+        except Exception:  # noqa: BLE001 —— 壳断了就别让写线程炸掉
+            pass
+
+
+def _write_json(obj: dict) -> None:
+    _out_queue.put(obj)
+
+
 def _run_stream(rid, method: str, path: str, body) -> None:
     """把生成器的事件逐条写到 stdout；⛔ 任何异常都转成 error 事件，不带 key。"""
 
     def emit(obj: dict) -> None:
-        sys.stdout.write(json.dumps({"id": rid, **obj}, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+        _write_json({"id": rid, **obj})
 
     try:
         for evt in _stream_events(method, path, body):
@@ -2122,6 +2146,9 @@ def main() -> None:
 
     init()
 
+    # ★ 唯一的 stdout 写者（见 _stdout_writer 的说明）
+    threading.Thread(target=_stdout_writer, daemon=True, name="stdout-writer").start()
+
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -2136,17 +2163,25 @@ def main() -> None:
         method = str(req.get("method") or "GET")
         path = str(req.get("path") or "/")
         if _is_stream(path):
-            try:
-                _run_stream(rid, method, path, req.get("body"))
-            except Exception as exc:  # noqa: BLE001 —— 兜底，别让循环死掉
-                sys.stdout.write(
-                    json.dumps(
-                        {"id": rid, "event": "error", "message": ai.redact(str(exc))},
-                        ensure_ascii=False,
+            # ★★ 流式问答最长 180 秒：⛔ 绝不能在主循环里同步跑完，
+            #   否则这段时间 core 读不到下一条 stdin ——
+            #   「边问边写」时连补全请求都转发不出去（原始体验问题）。
+            #   放到独立线程里，主循环继续读、继续调度。
+            def _stream_thread(_rid=rid, _method=method, _path=path, _body=req.get("body")):
+                try:
+                    _run_stream(_rid, _method, _path, _body)
+                except Exception as exc:  # noqa: BLE001 —— 兜底，别让线程死掉
+                    _write_json(
+                        {
+                            "id": _rid,
+                            "event": "error",
+                            "message": ai.redact(str(exc)),
+                        }
                     )
-                    + "\n"
-                )
-                sys.stdout.flush()
+
+            threading.Thread(
+                target=_stream_thread, daemon=True, name=f"stream-{rid}"
+            ).start()
             continue
 
         try:
@@ -2154,8 +2189,7 @@ def main() -> None:
         except Exception as exc:  # noqa: BLE001 —— 边车不能因为一个请求死掉
             status, payload = 500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-        sys.stdout.write(json.dumps({"id": rid, "status": status, "body": payload}) + "\n")
-        sys.stdout.flush()
+        _write_json({"id": rid, "status": status, "body": payload})
 
 
 if __name__ == "__main__":

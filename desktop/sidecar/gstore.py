@@ -80,7 +80,13 @@ CREATE TABLE IF NOT EXISTS project (
   parse_error TEXT NOT NULL DEFAULT '',
   -- ★ 源码指纹：判断「源码被动过没有」，⛔ 不做任何修复
   src_fingerprint TEXT NOT NULL DEFAULT '',
-  src_ack         TEXT NOT NULL DEFAULT ''
+  src_ack         TEXT NOT NULL DEFAULT '',
+  -- ★★ 统计缓存（所有者 2026-12-03：「不要一上来就检查所有数据库文件，
+  --   要是有成千上百个项目，那打开软件的瞬间，要做多少次数据库操作？」）
+  --   ⚠ 这只是**缓存**：点进项目时会重新算一遍并写回，所以可能短暂偏旧。
+  --   ⛔ 列表接口绝不能为了这两个数字去打开每个项目的 index.db / graph.lbug。
+  note_count      INTEGER NOT NULL DEFAULT 0,
+  node_count      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_gproject_root ON project (root);
 """
@@ -101,9 +107,28 @@ def conn() -> sqlite3.Connection:
     c = sqlite3.connect(path())
     c.row_factory = sqlite3.Row
     c.executescript(SCHEMA)
+    _ensure_columns(c)
     _conn = c
     _migrate_from_json(c)
     return c
+
+
+def _ensure_columns(c: sqlite3.Connection) -> None:
+    """补上后加的列（`CREATE TABLE IF NOT EXISTS` 不会给已存在的表加列）。
+
+    ⚠ 这不是「数据迁移」—— 只是让老库也能用新版（列的默认值本身就有意义）。
+    """
+    cols = {r[1] for r in c.execute("PRAGMA table_info(project)")}
+    added = False
+    for name, ddl in (
+        ("note_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("node_count", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if name not in cols:
+            c.execute(f"ALTER TABLE project ADD COLUMN {name} {ddl}")
+            added = True
+    if added:
+        c.commit()
 
 
 def close() -> None:
@@ -281,6 +306,26 @@ def unique_name(base: str) -> str:
 _REF_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 #: 12 位 base36 ≈ 4.7e18 种组合 —— 和 B 站 BV 号（9 位 base58 ≈ 7.4e15）同级
 _REF_LEN = 12
+
+
+def set_counts(ref: str, note_count: int | None = None, node_count: int | None = None) -> None:
+    """更新统计**缓存**（列表用，⛔ 不是真相）。
+
+    ★ 真相在各项目的 index.db / graph.lbug 里；这里只是为了
+      让「项目列表」不必为每个项目打开数据库。
+    """
+    sets, vals = [], []
+    if note_count is not None:
+        sets.append("note_count = ?")
+        vals.append(int(note_count))
+    if node_count is not None:
+        sets.append("node_count = ?")
+        vals.append(int(node_count))
+    if not sets:
+        return
+    vals.append(str(ref))
+    with conn() as c:
+        c.execute(f"UPDATE project SET {', '.join(sets)} WHERE ref = ?", tuple(vals))
 
 
 def new_ref(prefix: str = "p_") -> str:

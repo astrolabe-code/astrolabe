@@ -361,6 +361,34 @@ def _data_dir_is_ours(data_dir: str, code_root: str) -> bool:
     return False
 
 
+def _open_project(ref: str):
+    """打开项目（`_activate`），把失败原因**原样带出来**。
+
+    ★ 所有者 2026-12-03：「只有用户点击相应目录时，才去查相应的源码目录里的
+      数据库，出错了，就弹出弹窗说明什么地方有问题，没有就打开。」
+
+    ⇒ 返回 `(entry, error)`：
+      · `error is None` ⇒ 打开成功；
+      · `error` = `{"code", "error", "path"}` ⇒ 前端据此弹窗（说明是目录没了、
+        还是库损坏、还是别的）。
+
+    ⛔ 不要把它用在整个列表上 —— 列表只读全局库（见 GET /api/projects/）。
+    """
+    entry = projectstore.get(ref)
+    if not entry:
+        return None, {"code": "not_found", "error": "项目不存在"}
+    data_dir = str(entry.get("data") or "")
+    try:
+        _activate(entry)
+    except Exception as exc:  # noqa: BLE001
+        return None, {
+            "code": "unavailable",
+            "error": f"打不开项目数据（{data_dir}）：{type(exc).__name__}: {exc}",
+            "path": data_dir,
+        }
+    return entry, None
+
+
 def _split_query(path: str) -> tuple[str, dict]:
     """拆出 query（⚠ 边车拿到的是 `/api/x/?a=1` 这种完整路径）"""
     if "?" not in path:
@@ -532,6 +560,11 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             projectstore.set_parse_state(p["ref"], "failed", msg, st)
             return bad(msg, 422)
         projectstore.set_parse_state(p["ref"], "ok", "", st)
+        # ★ 同步统计缓存（列表要用，⛔ 列表不该为此再开图库）
+        try:
+            projectstore.set_counts(p["ref"], node_count=int(st.get("nodes") or 0))
+        except Exception:  # noqa: BLE001
+            pass
         # ★ 记下此刻源码的指纹：以后只用来判断「源码被动过没有」，
         #   ⛔ 不触发重新解析、⛔ 不改图 —— 图由用户手工维护
         try:
@@ -563,30 +596,32 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     # ------------------------------------------------ 项目
     if path == "/api/projects/":
         if method == "GET":
-            # ★ 清单 + 每个项目自己的统计（各开各的 DB）
-            items = []
-            for it in projectstore.list_all():
-                try:
-                    _activate(it)
-                    row = projectstore.find_project(it["ref"])
-                    if row is None:
-                        continue
-                    d = dict(row)
-                    d["root"] = it.get("root") or ""
-                    d["data"] = it.get("data") or ""
-                    st = projectstore.parse_state_of(row["ref"])
-                    d["parse_state"] = st["state"]
-                    d["parse_error"] = st["error"]
-                    # ★★ 图库打不开（缺 ladybug / 文件损坏）只影响这个数字，
-                    #   ⛔ 不能让整个项目从列表里消失 —— 那会让用户以为项目丢了。
-                    try:
-                        d["node_count"] = graphdb.counts(it.get("data") or "")["code"]
-                    except Exception:  # noqa: BLE001
-                        d["node_count"] = 0
-                    d["note_count"] = store.note_count(CONN)
-                    items.append(d)
-                except Exception:  # noqa: BLE001
-                    continue
+            # ★★ 列表**只读全局库**（所有者 2026-12-03）：
+            #   「全局目录表里有的项目就展示，不用去检查相应的源码目录……
+            #     要是有成千上百个项目，那打开软件的瞬间，要做多少次数据库操作？」
+            #
+            #   ⛔ 这里绝不能 `_activate()` / `graphdb.counts()` ——
+            #      那会为每个项目打开 SQLite + LadybugDB，100 个项目就是 200 次开库。
+            #   ✅ 统计用全局库里的缓存（`note_count` / `node_count`），
+            #      点进项目时重新计算并写回（见 GET /api/projects/<ref>/）。
+            #
+            #   ⚠ 项目库坏了也不会影响列表 —— 只有点进去才发现，
+            #      那时会给出明确错误（前端弹窗）。
+            items = [
+                {
+                    "ref": it.get("ref") or "",
+                    "name": it.get("name") or "",
+                    "root": it.get("root") or "",
+                    "data": it.get("data") or "",
+                    "created_at": it.get("created_at") or "",
+                    "parsed_at": it.get("parsed_at"),
+                    "parse_state": it.get("parse_state") or "none",
+                    "parse_error": it.get("parse_error") or "",
+                    "note_count": int(it.get("note_count") or 0),
+                    "node_count": int(it.get("node_count") or 0),
+                }
+                for it in projectstore.list_all()
+            ]
             return ok({"items": items})
 
         if method == "POST":
@@ -892,16 +927,24 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
 
     m = R_PROJECT.match(path)
     if m:
-        p = _project(m.group(1))
-        if not p:
-            return bad("项目不存在", 404)
         if method == "DELETE":
+            # ★ 删除**不需要打开项目库**：只从全局清单里移走即可
             entry = projectstore.get(m.group(1)) or {}
+            if not entry:
+                return bad("项目不存在", 404)
             projectstore.remove(m.group(1))
             # ⚠ 只从清单里移走，笔记和索引**原样留在磁盘上**（绝不代用户删数据）
-            return ok({"removed": m.group(1), "kept": entry.get("data") or ROOT})
+            return ok({"removed": m.group(1), "kept": entry.get("data") or ""})
 
         if method == "GET":
+            # ★★ 用户点进项目 ⇒ 这时才打开它的数据库；失败给出**具体原因**
+            p, err = _open_project(m.group(1))
+            if err is not None:
+                return (404 if err["code"] == "not_found" else 500), {
+                    "ok": False,
+                    **err,
+                }
+            assert p is not None
             st = projectstore.parse_state_of(p["ref"])
             d = dict(p)
             d["parse_state"] = st["state"]
@@ -911,7 +954,25 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 d["source_stale"] = projectstore.source_changed(p["ref"], p["root"])
             except Exception:  # noqa: BLE001
                 d["source_stale"] = False
-            return ok({"project": d, "stats": _stats(p)})
+            try:
+                stats = _stats(p)
+            except Exception as exc:  # noqa: BLE001
+                return 500, {
+                    "ok": False,
+                    "code": "graph_unavailable",
+                    "error": f"图库打不开：{type(exc).__name__}: {exc}",
+                    "path": str(p.get("data") or ""),
+                }
+            # ★ 顺手把统计写回全局库缓存（下次列表直接读，不必再开库）
+            try:
+                projectstore.set_counts(
+                    p["ref"],
+                    note_count=store.note_count(CONN),
+                    node_count=int(stats.get("nodes") or 0),
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            return ok({"project": d, "stats": stats})
 
     # ★ 写作进度：个人版没有"读者"，所以只有作者视角这一个数字
     m = R_WPROG.match(path)
@@ -1828,6 +1889,13 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                     "origin": meta["origin"],
                 },
             )
+            # ★ 同步统计缓存（列表要用）
+            try:
+                projectstore.set_counts(
+                    p["ref"], note_count=store.note_count(CONN)
+                )
+            except Exception:  # noqa: BLE001
+                pass
             return ok({"note": {**store.find_note(CONN, ref), "node_name": node["name"]}})
 
     m = R_NOTE.match(path)
@@ -1935,6 +2003,14 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                     pass
             store.delete_note(CONN, ref)
             store.fts_remove(CONN, ref)
+            # ★ 同步统计缓存
+            try:
+                if owner and owner.get("ref"):
+                    projectstore.set_counts(
+                        owner["ref"], note_count=store.note_count(CONN)
+                    )
+            except Exception:  # noqa: BLE001
+                pass
             return ok({"deleted": ref})
 
     return bad(f"未实现：{method} {path}", 404)

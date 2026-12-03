@@ -91,7 +91,10 @@ HANDLERS = {
 def main() -> None:
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    worker_host.serve(HANDLERS)
+    # ★ AI 是 IO 密集（等网络）：core 已线程化，这里不并发就会变成新瓶颈
+    #   —— complete 和 title 会在同一个 worker 里互相排队。
+    #   ⚠ openai SDK 的 client 池本身有锁，多线程共用安全。
+    worker_host.serve(HANDLERS, workers=4)
 
 
 if __name__ == "__main__":

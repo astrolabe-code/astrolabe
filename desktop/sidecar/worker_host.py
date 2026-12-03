@@ -51,6 +51,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 # 单个请求的默认上限：LLM 慢，给足；解析另设更长的
 DEFAULT_TIMEOUT = 180.0
@@ -94,6 +95,9 @@ class Worker:
         self._pending: dict[int, queue.Queue] = {}
         self._next_id = 0
         self._closed = False
+        # ★★ core 线程化后，多个线程会同时往同一个 worker 的 stdin 写请求帧。
+        #   `write + flush` 必须整体串行，否则两行 JSON 会交错 ⇒ 协议坏掉。
+        self._write_lock = threading.Lock()
 
     # ────────────────────────── 进程生命周期 ──────────────────────────
     def _ensure(self) -> subprocess.Popen:
@@ -176,8 +180,10 @@ class Worker:
         payload = {"id": rid, "op": op, "args": args or {}}
         try:
             assert proc.stdin is not None
-            proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
-            proc.stdin.flush()
+            # ★ 和 worker 侧的 stdout 单写者同理：多调用方必须串行写
+            with self._write_lock:
+                proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                proc.stdin.flush()
         except Exception as exc:  # noqa: BLE001
             with self._lock:
                 self._pending.pop(rid, None)
@@ -213,8 +219,10 @@ class Worker:
         payload = {"id": rid, "op": op, "args": args or {}}
         try:
             assert proc.stdin is not None
-            proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
-            proc.stdin.flush()
+            # ★ 和 worker 侧的 stdout 单写者同理：多调用方必须串行写
+            with self._write_lock:
+                proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                proc.stdin.flush()
         except Exception as exc:  # noqa: BLE001
             with self._lock:
                 self._pending.pop(rid, None)
@@ -262,8 +270,15 @@ class Worker:
 
 
 # ---------------------------------------------------------------- worker 侧
-def serve(handlers: dict) -> None:
+def serve(handlers: dict, workers: int = 1) -> None:
     """worker 进程的主循环：读一行 → 调 handler → 写回结果。
+
+    ★ `workers` 控制并发度：
+      · 1（默认）= 串行 —— **db worker 必须如此**（它持有单个 `_CONN`）；
+      · >1 = 线程池 —— 给 **IO 密集型** worker（ai 等网络调用）用，
+        否则 core 加了线程之后，worker 自己变成新瓶颈
+        （complete 和 title 会在一个 worker 里互相排队）。
+      · CPU 密集（parser / recommend）别开大：GIL 下没收益，还抢缓存。
 
     `handlers[op]` 的签名：
       · 普通：`fn(args: dict) -> dict`
@@ -279,23 +294,14 @@ def serve(handlers: dict) -> None:
             sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
             sys.stdout.flush()
 
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-        except ValueError:
-            print(f"[worker] bad json: {line[:200]}", file=sys.stderr, flush=True)
-            continue
-
+    def handle_one(req: dict) -> None:
         rid = req.get("id")
         op = str(req.get("op") or "")
         args = req.get("args") or {}
         fn = handlers.get(op)
         if fn is None:
             write({"id": rid, "ok": False, "error": f"未知操作：{op}"})
-            continue
+            return
 
         try:
             if getattr(fn, "streaming", False):
@@ -318,3 +324,23 @@ def serve(handlers: dict) -> None:
                     "type": type(exc).__name__,
                 }
             )
+
+    pool = ThreadPoolExecutor(max_workers=max(1, workers)) if workers > 1 else None
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except ValueError:
+                print(f"[worker] bad json: {line[:200]}", file=sys.stderr, flush=True)
+                continue
+            if pool is not None:
+                pool.submit(handle_one, req)
+            else:
+                handle_one(req)
+    finally:
+        # stdin 断了之后等已在飞的请求收尾，⛔ 不丢响应
+        if pool is not None:
+            pool.shutdown(wait=True)

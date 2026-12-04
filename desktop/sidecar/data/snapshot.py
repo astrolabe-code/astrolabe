@@ -194,11 +194,15 @@ def commit(data_dir: str, stats: dict | None = None) -> dict:
         "INSERT OR REPLACE INTO meta (key,value) VALUES ('imported_at',?)",
         (time.strftime("%Y-%m-%dT%H:%M:%S"),),
     )
-    for k in ("file_count", "total_bytes"):
-        if k in stats:
-            _TX_CONN.execute(
-                "INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)", (k, str(stats[k]))
-            )
+    # ★ 扫描统计用 files / bytes；meta 对外口径用 file_count / total_bytes
+    meta_values = {
+        "file_count": stats.get("file_count", stats.get("files", 0)),
+        "total_bytes": stats.get("total_bytes", stats.get("bytes", 0)),
+    }
+    for k, v in meta_values.items():
+        _TX_CONN.execute(
+            "INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)", (k, str(v))
+        )
     _TX_CONN.commit()
     _TX_CONN.close()
     _TX_CONN = None

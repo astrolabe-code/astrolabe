@@ -415,6 +415,34 @@ def _freeze_source(data_dir: str, root: str, cancel: threading.Event) -> dict:
     return {"cancelled": cancelled, **stats}
 
 
+def _parse_frozen_source(data_dir: str, max_seconds=None) -> dict:
+    """★ core 中转解析所需源码：parser 不读 DB，只向 core 要数据。"""
+    args = {"data_dir": data_dir}
+    if max_seconds is not None:
+        args["max_seconds"] = max_seconds
+
+    result: dict = {}
+    for evt in _PARSER_WORKER.stream("parse", args, timeout=900):
+        if evt.get("event") == "source_request":
+            request_id = str(evt.get("request_id") or "")
+            op = str(evt.get("op") or "")
+            try:
+                if op == "list_paths":
+                    value = db.snapshot.list_paths(data_dir)
+                elif op == "read_text":
+                    value = db.snapshot.read_text(data_dir, str(evt.get("path") or ""))
+                else:
+                    raise ValueError(f"未知 source_request：{op}")
+                reply = {"request_id": request_id, "result": value}
+            except Exception as exc:  # noqa: BLE001
+                reply = {"request_id": request_id, "error": str(exc)}
+            _PARSER_WORKER.request("source_result", reply)
+            continue
+        if evt.get("event") == "result":
+            result = dict(evt.get("data") or {})
+    return result
+
+
 def _project(ref: str):
     """按 ref 找到项目并把上下文切过去（数据跟着项目走）。
 
@@ -577,7 +605,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         # ★★ GitHub 模式：只把 data_dir 给 parser，
         #   它自己向 db worker 列目录 + 逐个取文件 —— ⛔ 不再导出临时目录
         try:
-            res = _PARSER_WORKER.request("parse", {"data_dir": data})
+            res = _parse_frozen_source(data)
         except Exception as exc:  # noqa: BLE001
             msg = str(exc)
             code = 501 if "解析器不可用" in msg else 500

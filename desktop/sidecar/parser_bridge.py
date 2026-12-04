@@ -26,13 +26,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import os
-import sys
 
 
-import filefilter  # noqa: E402
 from codeparser.imports import resolve_imports  # noqa: E402
 from codeparser.postpass import reparent_contains  # noqa: E402
-from codeparser.scanner import scan_and_parse  # noqa: E402
 from graph import identity  # noqa: E402
 
 _UNRESOLVED = "unresolved#"
@@ -171,33 +168,6 @@ def _resolve(
         return vids[0] if len(vids) == 1 else None
 
     return None
-
-
-def parse_project(
-    root: str,
-    max_files: int = 20000,
-    max_seconds: float | None = 120.0,
-    max_total_bytes: int = 256 << 20,
-) -> dict:
-    """解析一个代码目录 ⇒ {nodes, edges, stats}
-
-    ⚠ 节点、边的字段名与 `store.replace_graph` 对齐；调用方只管落库。
-    """
-    # ★★★ 文件过滤（移植所有者那份 `ignore.py` + `code_scanner.py`）⚠
-    #   · 默认忽略 + 仓库 .gitignore + 隐藏项 + 软链/硬链 + 300KB 上限 + 扩展名白名单
-    #   · ⛔ 不改变节点身份（vid 只由 kind|file|name|line|line_end 决定）
-    accept_dir, accept_file = filefilter.make_acceptors(root)
-    result, scan = scan_and_parse(
-        root,
-        max_files=max_files,
-        accept_dir=accept_dir,
-        accept_file=accept_file,
-        # ★ 硬预算：恶意仓库（几十万文件 / GB 单文件 / 深层嵌套）必须能被中断 ⚠
-        max_seconds=max_seconds,
-        max_total_bytes=max_total_bytes,
-    )
-
-    return _finalize(result, scan)
 
 
 def parse_sources(

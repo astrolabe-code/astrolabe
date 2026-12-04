@@ -32,7 +32,6 @@ core 线程                          db worker
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import mimetypes
 import os
@@ -105,9 +104,8 @@ def scan_source_dir(
             stats["text"] += 1
             stats["bytes"] += len(raw)
         elif kind == "binary":
-            # ★ IPC 直接传 bytes 会炸 —— base64 编码（db worker 解码后存 BLOB）
-            blob_b64 = base64.b64encode(blob).decode("ascii") if blob else None
-            batch.append(_row(rel, kind, None, blob_b64, "", 0, len(raw), mime, sha, ""))
+            # ★ msgpack 原生支持 bytes —— 直接传原始字节，⛔ 不再 base64 膨胀
+            batch.append(_row(rel, kind, None, blob, "", 0, len(raw), mime, sha, ""))
             stats["binary"] += 1
             stats["bytes"] += len(raw)
         else:

@@ -269,6 +269,10 @@ class SnapshotAPI:
         return _call("snapshot", "rollback", args, kwargs)
 
 
+    def read_text_batch(self, *args, **kwargs):
+        return _call("snapshot", "read_text_batch", args, kwargs)
+
+
 
 class StoreAPI:
     """`store` 的跨进程接口（每个方法 = 一次 IPC 调用）。

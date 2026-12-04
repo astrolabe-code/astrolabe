@@ -417,7 +417,8 @@ def _freeze_source(data_dir: str, root: str, cancel: threading.Event) -> dict:
 
 def _parse_frozen_source(data_dir: str, max_seconds=None) -> dict:
     """★ core 中转解析所需源码：parser 不读 DB，只向 core 要数据。"""
-    args = {"data_dir": data_dir}
+    # ★ parser 每次向 core 请求 1~50 个文件正文（默认 50）
+    args = {"data_dir": data_dir, "read_batch_size": 50}
     if max_seconds is not None:
         args["max_seconds"] = max_seconds
 
@@ -431,6 +432,11 @@ def _parse_frozen_source(data_dir: str, max_seconds=None) -> dict:
                     value = db.snapshot.list_paths(data_dir)
                 elif op == "read_text":
                     value = db.snapshot.read_text(data_dir, str(evt.get("path") or ""))
+                elif op == "read_text_batch":
+                    paths = evt.get("paths") or []
+                    if not isinstance(paths, list):
+                        paths = []
+                    value = db.snapshot.read_text_batch(data_dir, paths)
                 else:
                     raise ValueError(f"未知 source_request：{op}")
                 reply = {"request_id": request_id, "result": value}

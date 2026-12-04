@@ -48,7 +48,7 @@ _source_lock = threading.Lock()
 _pending_sources: dict[str, dict] = {}
 
 
-def _request_source(emit, op: str, data_dir: str, path: str = ""):
+def _request_source(emit, op: str, data_dir: str, path: str = "", paths: list[str] | None = None):
     """向 core 请求源码数据（list_paths / read_text），不碰 DB。"""
     request_id = "src_" + secrets.token_hex(8)
     slot = {"event": threading.Event(), "result": None, "error": ""}
@@ -61,6 +61,7 @@ def _request_source(emit, op: str, data_dir: str, path: str = ""):
             "op": op,
             "data_dir": data_dir,
             "path": path,
+            "paths": paths or [],
         })
         if not slot["event"].wait(timeout=180):
             raise TimeoutError(f"等待 core 返回源码数据超时：{op} {path}")
@@ -85,6 +86,45 @@ def op_source_result(args: dict) -> dict:
     return {"found": True}
 
 
+class _BatchSource:
+    """parser 侧的批量读取器：每次向 core 请求 1~50 个文件正文。"""
+
+    def __init__(self, paths: list[str], emit, data_dir: str, batch_size: int = 50):
+        self.paths = [str(p or "") for p in (paths or []) if str(p or "")]
+        self.emit = emit
+        self.data_dir = data_dir
+        self.batch_size = max(1, min(50, int(batch_size or 50)))
+        self.cursor = 0
+        self.cache: dict[str, str] = {}
+
+    def _fetch(self, batch: list[str]) -> dict[str, str]:
+        raw = _request_source(
+            self.emit, "read_text_batch", self.data_dir, paths=batch
+        )
+        if isinstance(raw, dict):
+            return {str(k): str(v or "") for k, v in raw.items()}
+        if isinstance(raw, list):
+            return {p: str(raw[i] or "") if i < len(raw) else "" for i, p in enumerate(batch)}
+        return {}
+
+    def read_one(self, rel: str) -> str:
+        rel = str(rel or "")
+        if rel in self.cache:
+            return self.cache.pop(rel, "")
+
+        batch: list[str] = []
+        while self.cursor < len(self.paths) and len(batch) < self.batch_size:
+            p = self.paths[self.cursor]
+            self.cursor += 1
+            if p not in self.cache:
+                batch.append(p)
+        if rel not in batch:
+            batch.insert(0, rel)
+
+        self.cache.update(self._fetch(batch))
+        return self.cache.pop(rel, "")
+
+
 def op_parse(args: dict, emit) -> None:
     """流式解析：向 core 要路径和源码，tree-sitter 解析后 emit result。"""
     try:
@@ -101,16 +141,16 @@ def op_parse(args: dict, emit) -> None:
     if not paths:
         raise ValueError("源码快照里没有可解析的文件")
 
-    def read_one(rel: str) -> str:
-        return str(_request_source(emit, "read_text", data_dir, rel) or "")
+    batch_size = int(args.get("read_batch_size") or 50)
+    source = _BatchSource(paths, emit, data_dir, batch_size=batch_size)
 
     max_seconds = args.get("max_seconds")
     if max_seconds:
         res = parser_bridge.parse_sources(
-            paths, read_one, max_seconds=float(max_seconds)
+            paths, source.read_one, max_seconds=float(max_seconds)
         )
     else:
-        res = parser_bridge.parse_sources(paths, read_one)
+        res = parser_bridge.parse_sources(paths, source.read_one)
     emit({"event": "result", "data": res})
 
 

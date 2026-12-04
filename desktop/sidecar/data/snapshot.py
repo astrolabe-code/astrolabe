@@ -322,6 +322,30 @@ def read_text(data_dir: str, rel: str) -> str:
     return str(r["text"] or "") if r else ""
 
 
+def read_text_batch(data_dir: str, rels: list[str]) -> dict[str, str]:
+    """按一组路径批量取正文（parser 分批读取用）。
+
+    ⚠ 只返回 kind='text' 的文件；缺失路径返回空串。
+    ★ 一次最多 200 个路径（parser 侧默认 50），防止 SQLite 参数过多。
+    """
+    paths = [str(x or "") for x in (rels or []) if str(x or "")]
+    if not paths:
+        return {}
+    paths = paths[:200]
+    marks = ",".join("?" for _ in paths)
+    c = connect(data_dir)
+    try:
+        rows = c.execute(
+            f"SELECT path, text FROM src_file "
+            f"WHERE kind='text' AND path IN ({marks})",
+            paths,
+        ).fetchall()
+    finally:
+        c.close()
+    found = {str(r["path"]): str(r["text"] or "") for r in rows}
+    return {p: found.get(p, "") for p in paths}
+
+
 def read(data_dir: str, rel: str) -> dict:
     """从快照读一个文件，返回与 `source.read` 同形状的结果。
 

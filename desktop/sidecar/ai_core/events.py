@@ -46,11 +46,10 @@ def _snippet_of(project, node: dict) -> tuple[str, str]:
 
 
 
-def _ask_events(project, vid: int, question: str, system: str = "ask"):
-    """针对当前节点提问（流式）。
+def build_ask_context(project, vid: int, question: str, system: str = "ask") -> list[dict]:
+    """★ 在 **core 进程**里准备问答上下文（它有 IO 授权）。
 
-    ★ 上下文与草稿**逐字相同** ⇒ 先跑过草稿的项目再问，能命中前缀缓存。
-    ⛔ 不缓存回答：问题的组合太多，缓存命中率极低，存了只是占地方。
+    AI 进程不查库：core 查好 node / snippet，组装 messages，再发给 ai worker。
     """
     node = _gdb().get_code(project["data"], vid)
     if not node:
@@ -61,16 +60,19 @@ def _ask_events(project, vid: int, question: str, system: str = "ask"):
     q = str(question or "").strip()
     if not q:
         raise ValueError("问题不能为空")
-
-    # ★ 问答：不预读源码，让模型自己 read_file（所有者 2026-11-18 原话）
-    # ★★ 出题：**必须**预读 —— 否则模型得先读一遍文件，正文里就全是
-    #    「我先读一下这个节点」「源码读取失败」「改用方法节点试试」的过程旁白，
-    #    真正的问题被淹没（所有者 2026-11-29：「这些怕不是思考过程的文字呀」）
     if system == "questions":
         snippet, lang = _snippet_of(project, node)
     else:
         snippet, lang = "", ""
-    messages = ai.build_ask_messages(node, snippet, lang, [], [], [], q, system=system)
+    return ai.build_ask_messages(node, snippet, lang, [], [], [], q, system=system)
+
+
+def _ask_events(project, vid: int, question: str, system: str = "ask"):
+    """旧版：本地直接跑问答（保留给单进程/测试用）。
+
+    ★ 正常运行走 core.build_ask_context → ai worker.op_chat（工具经 core 中转）。
+    """
+    messages = build_ask_context(project, vid, question, system=system)
     # ★★ 建取消令牌，并把 token 作为第一个事件告诉前端
     #   （所有者 2026-11-19：「openwebui应该都可以的吧？这是标准配置吧？」）
     token, cancel_evt = ai.new_cancel_token()

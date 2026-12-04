@@ -31,18 +31,10 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from data import db_client  # noqa: E402
-from ai_core import context as _ai_context  # noqa: E402
-from ai_core.events import _ask_events  # noqa: E402
+import secrets  # noqa: E402
 
-# ★★ 流式问答的工具执行器要读图库/笔记 —— 注入 db_client 代理
-#   （ai worker 自己不开库，仍然 IPC 给 db worker）
-_ai_context.bind_db(
-    store=db_client.store, graphdb=db_client.graphdb,
-    board=db_client.board, notefile=db_client.notefile,
-    source=db_client.snapshot,
-)
 import ai_core.client as ai  # noqa: E402
+from ai_core.tools import READ_TOOLS  # noqa: E402
 from ai_core.client import CancelledError  # noqa: E402
 from workers import worker_host  # noqa: E402
 from ai_core.provider import reset_clients  # noqa: E402
@@ -56,6 +48,50 @@ from ai_core.provider import reset_clients  # noqa: E402
 #   ⇒ 服务商挂了，用户继续打字只会让旧调用被取消，不会堆积。
 _cancel_lock = threading.Lock()
 _inflight: dict[str, threading.Event] = {}
+
+# ★★ 工具调用结果等待表：AI 进程只发 tool_call 给 core，结果由 core 回传。
+_tool_lock = threading.Lock()
+_pending_tools: dict[str, dict] = {}
+
+
+def _tool_dispatcher(emit):
+    """返回一个 executor(fname,args)：发 tool_call 给 core 并等 tool_result。"""
+    def call(fname: str, args: dict):
+        call_id = "t_" + secrets.token_hex(8)
+        slot = {"event": threading.Event(), "result": "", "error": ""}
+        with _tool_lock:
+            _pending_tools[call_id] = slot
+        try:
+            emit({
+                "event": "tool_call",
+                "tool_call_id": call_id,
+                "name": str(fname or ""),
+                "args": args or {},
+            })
+            # core 执行工具 → tool_result；超时就报错，不让 AI 线程永久挂住
+            if not slot["event"].wait(timeout=60):
+                raise TimeoutError(f"工具 {fname} 等待 core 结果超时")
+            if slot["error"]:
+                raise RuntimeError(slot["error"])
+            return slot["result"]
+        finally:
+            with _tool_lock:
+                _pending_tools.pop(call_id, None)
+    return call
+
+
+def op_tool_result(args: dict) -> dict:
+    """core 回传工具执行结果 → 唤醒等待中的 op_chat 线程。"""
+    call_id = str(args.get("tool_call_id") or "")
+    with _tool_lock:
+        slot = _pending_tools.get(call_id)
+    if slot is None:
+        return {"found": False}
+    slot["result"] = args.get("result") or ""
+    slot["error"] = str(args.get("error") or "")
+    slot["event"].set()
+    return {"found": True}
+
 
 
 def _begin(kind: str, deadline_s: float) -> tuple[threading.Event, float]:
@@ -139,20 +175,27 @@ def op_config_save(args: dict) -> dict:
 
 
 def op_chat(args: dict, emit) -> None:
-    """流式问答：查上下文（db IPC）→ 调 LLM（本进程挂）→ 逐事件 emit 给 core。
+    """流式问答：消息由 core 组装好；工具调用经 core 中转；LLM 留在本进程。"""
+    messages = args.get("messages") or []
+    if not isinstance(messages, list) or not messages:
+        raise ValueError("缺少 messages（core 应先组装问答上下文）")
 
-    ★ LLM 连接和等待全在 ai worker —— core 只转发事件，不再傻等 180 秒。
-    """
-    project = args.get("project") or {}
-    vid = int(args.get("vid") or 0)
-    question = str(args.get("question") or "")
-    system = str(args.get("system") or "ask")
-
-    # ★ AI 工具执行器读库需要连接哨兵（线程局部）
-    _ai_context.bind_conn(db_client.store.connect(project.get("data") or ""))
-
-    for evt in _ask_events(project, vid, question, system=system):
-        emit(evt)
+    token, cancel_evt = ai.new_cancel_token()
+    try:
+        emit({"event": "started", "token": token})
+        yield_events = ai.chat_with_tools(
+            messages,
+            READ_TOOLS,
+            _tool_dispatcher(emit),
+            max_tokens=4000,
+            cancel=cancel_evt,
+        )
+        for evt in yield_events:
+            emit(evt)
+    except CancelledError:
+        emit({"event": "cancelled"})
+    finally:
+        ai.unregister_token(token)
 
 
 def op_cancel(args: dict) -> dict:
@@ -172,6 +215,7 @@ HANDLERS = {
     "config_save": op_config_save,
     "chat": op_chat,
     "cancel": op_cancel,
+    "tool_result": op_tool_result,
 }
 
 

@@ -64,6 +64,8 @@ from workers import worker_host
 from ai_core.concepts_prompt import build_concepts_messages, clean_concepts
 from ai_core.log import _log
 from ai_core import context as _ai_context
+from ai_core.events import build_ask_context
+from ai_core.tools import _make_tool_executor
 
 # ★★ AI 内核（tools.py）的数据访问一律从 context 取 ——
 #   注入的是 db_client 的代理，所以 ipc 模式下它会转发给 db worker，
@@ -2301,14 +2303,34 @@ def _stream_events(method: str, path: str, body) -> "object":
         vid = int(body.get("vid") or 0)
         if not vid:
             raise ValueError("缺少 vid")
-        # ★★ LLM 流式在 ai worker 里跑（连接/等待全在它那边），
-        #   core 只转发事件 —— ⛔ 不再傻等 180 秒。
-        yield from _AI_WORKER.stream("chat", {
-            "project": dict(p),
-            "vid": vid,
-            "question": str(body.get("question") or ""),
-            "system": str(body.get("system") or "ask"),
-        }, timeout=190)
+        # ★★ 上下文由 core 组装（core 有 IO 授权）；AI 进程不查库。
+        system = str(body.get("system") or "ask")
+        messages = build_ask_context(
+            p, vid, str(body.get("question") or ""), system=system
+        )
+
+        # ★ 工具执行器放在 core：AI 只发 tool_call，core 执行后回 tool_result。
+        #   ⚠ tools.py 里少数函数用 context.conn() ⇒ 先绑当前线程连接哨兵。
+        _ai_context.bind_conn(_conn())
+        tool_exec = _make_tool_executor(p)
+
+        # ★★ LLM 流式在 ai worker 里跑；core 只转发事件 + 中转工具结果。
+        for evt in _AI_WORKER.stream(
+            "chat", {"messages": messages}, timeout=190
+        ):
+            if evt.get("event") == "tool_call":
+                call_id = str(evt.get("tool_call_id") or "")
+                name = str(evt.get("name") or "")
+                args = evt.get("args") or {}
+                try:
+                    result = tool_exec(name, args if isinstance(args, dict) else {})
+                    reply = {"tool_call_id": call_id, "result": str(result)}
+                except Exception as exc:  # noqa: BLE001
+                    reply = {"tool_call_id": call_id, "error": str(exc)}
+                _AI_WORKER.request("tool_result", reply)
+                # tool_call 是内部事件，不发给前端
+                continue
+            yield evt
         return
 
     if R_AISTREAM.match(path):

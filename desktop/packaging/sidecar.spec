@@ -3,7 +3,7 @@
 
 ## 打什么
 
-```\ndesktop/sidecar/main.py            ← 入口（stdio 协议）\n  ├─ stores/library/notefile/...   ← 我们自己的数据层\n  ├─ codeparser/                   ← 解析器（app/ 目录，纯 Python + tree-sitter）\n  └─ graph/identity.py · kinds.py  ← vid 算法（⛔ 不含 Django）\n ```\n *
+```\ndesktop/sidecar/main.py            ← 入口（stdio 协议）\n  ├─ stores/library/notefile/...   ← 我们自己的数据层\n  ├─ codeparser/                   ← 解析器（sidecar 独立副本，纯 Python + tree-sitter）\n  └─ graph/identity.py · kinds.py  ← vid 算法（sidecar 独立副本，⛔ 不含 Django）\n ```\n *
 ## 为什么必须显式写 `hiddenimports`
 
 ```\n * tree_sitter_* 是**二进制扩展**，且 `codeparser/registry.py` 里是 try/except 导入\n *   ⇒ PyInstaller 的静态分析看不出来，漏掉就变成\n *     "打包成功、运行时说没有解析器"（⚠ 最坑的一种失败）\n ```\n *
@@ -22,7 +22,6 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 #: 仓库根（spec 在 desktop/packaging/ 下）
 ROOT = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
-APP_DIR = os.path.join(ROOT, "app")
 SIDECAR_DIR = os.path.join(ROOT, "desktop", "sidecar")
 
 # ★★ LadybugDB 是 C++ 扩展（_lbug*.pyd + 依赖 dll），静态分析看不到
@@ -123,12 +122,12 @@ HIDDEN = [
 
 a = Analysis(
     [os.path.join(SIDECAR_DIR, "main.py")],
-    pathex=[SIDECAR_DIR, APP_DIR],
+    pathex=[SIDECAR_DIR],
     binaries=LB_BINARIES,
     # ★★ 查询文件必须打进去 —— 运行时按 `codeparser/queries/*.scm` 相对路径读
     #   ⚠ 漏了它：打包"成功"，运行时所有语言都退回遍历式解析器（无错但慢）
     datas=[
-        (os.path.join(APP_DIR, "codeparser", "queries", "*.scm"), "codeparser/queries"),
+        (os.path.join(SIDECAR_DIR, "codeparser", "queries", "*.scm"), "codeparser/queries"),
     ] + LB_DATAS,
     hiddenimports=HIDDEN + LB_HIDDEN,
     hookspath=[],

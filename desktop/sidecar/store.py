@@ -28,7 +28,6 @@ import sqlite3
 import time
 
 import library
-import paths  # noqa: F401 —— ★ 让 `graph.identity` 可导入（手补节点要用）
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;

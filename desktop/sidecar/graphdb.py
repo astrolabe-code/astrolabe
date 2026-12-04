@@ -538,7 +538,7 @@ def degrees(data_dir: str) -> dict[int, int]:
 def _canon(kind: str, file: str, name: str, line: int, line_end: int) -> str:
     """规范串（与解析器同一口径）。"""
     try:
-        from graph import identity  # noqa: PLC0415 —— app/ 目录由 paths 注入
+        from graph import identity  # noqa: PLC0415 —— sidecar 自带 graph 包
 
         return identity.canonical(kind, file, name, line, line_end)
     except Exception:  # pragma: no cover - 没有 app 目录时退化成同构写法

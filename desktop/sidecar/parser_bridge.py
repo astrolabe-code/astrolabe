@@ -28,7 +28,6 @@ from pathlib import Path
 import os
 import sys
 
-import paths  # noqa: F401 —— ★ 统一把 `app/` 挂到 sys.path（见 paths.py）
 
 import filefilter  # noqa: E402
 from codeparser.imports import resolve_imports  # noqa: E402

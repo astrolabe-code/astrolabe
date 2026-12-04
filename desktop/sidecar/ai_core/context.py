@@ -11,6 +11,7 @@
     context.bind(ROOT, CONN)
 """
 
+import threading
 from typing import Any
 
 # ---------------------------------------------------------------- 数据模块
@@ -20,6 +21,21 @@ from typing import Any
 #   在 core 里重新打开数据库，等于把刚拆掉的耦合接回去。
 #   ⇒ 由 main 注入 `db_client` 的代理对象，tools 一律通过这里访问。
 _db: dict[str, Any] = {}
+#: ★ 连接哨兵是线程局部的（多项目/多请求互不干扰）
+_ctx = threading.local()
+
+
+def bind_conn(conn: Any) -> None:
+    """给当前线程绑定一个项目库连接哨兵（db_client.sconnect 返回值）。"""
+    _ctx.conn = conn
+
+
+def conn() -> Any:
+    """当前线程的连接哨兵。"""
+    c = getattr(_ctx, "conn", None)
+    if c is None:
+        raise RuntimeError("ai_core.context: 当前线程还没绑定项目库连接")
+    return c
 
 
 def bind_db(**mods: Any) -> None:

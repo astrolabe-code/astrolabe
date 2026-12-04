@@ -29,8 +29,19 @@ import os
 import sys
 import threading
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from data import db_client  # noqa: E402
+from ai_core import context as _ai_context  # noqa: E402
+from ai_core.events import _ask_events  # noqa: E402
+
+# ★★ 流式问答的工具执行器要读图库/笔记 —— 注入 db_client 代理
+#   （ai worker 自己不开库，仍然 IPC 给 db worker）
+_ai_context.bind_db(
+    store=db_client.store, graphdb=db_client.graphdb,
+    board=db_client.board, notefile=db_client.notefile,
+    source=db_client.snapshot,
+)
 import ai_core.client as ai  # noqa: E402
 from ai_core.client import CancelledError  # noqa: E402
 from workers import worker_host  # noqa: E402
@@ -127,6 +138,31 @@ def op_config_save(args: dict) -> dict:
     return result
 
 
+def op_chat(args: dict, emit) -> None:
+    """流式问答：查上下文（db IPC）→ 调 LLM（本进程挂）→ 逐事件 emit 给 core。
+
+    ★ LLM 连接和等待全在 ai worker —— core 只转发事件，不再傻等 180 秒。
+    """
+    project = args.get("project") or {}
+    vid = int(args.get("vid") or 0)
+    question = str(args.get("question") or "")
+    system = str(args.get("system") or "ask")
+
+    # ★ AI 工具执行器读库需要连接哨兵（线程局部）
+    _ai_context.bind_conn(db_client.store.connect(project.get("data") or ""))
+
+    for evt in _ask_events(project, vid, question, system=system):
+        emit(evt)
+
+
+def op_cancel(args: dict) -> dict:
+    """前端点停止 → core 转发到这里 → set LLM 的取消 Event。"""
+    token = str(args.get("token") or "")
+    return {"cancelled": ai.cancel_token(token)}
+
+
+op_chat.streaming = True
+
 HANDLERS = {
     "complete": op_complete,
     "title": op_title,
@@ -134,6 +170,8 @@ HANDLERS = {
     "models": op_models,
     "config_get": op_config_get,
     "config_save": op_config_save,
+    "chat": op_chat,
+    "cancel": op_cancel,
 }
 
 

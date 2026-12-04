@@ -61,7 +61,6 @@ import ai_core.client as ai
 
 from parsing import contextpack
 from workers import worker_host
-from ai_core.events import _ask_events
 from ai_core.concepts_prompt import build_concepts_messages, clean_concepts
 from ai_core.log import _log
 from ai_core import context as _ai_context
@@ -1377,8 +1376,9 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         token = str(body.get("token") or "")
         if not token:
             return bad("缺少 token")
-        hit = ai.cancel_token(token)
-        return ok({"cancelled": hit})
+        # ★ 取消令牌现在在 ai worker 里（LLM 连接/Event 都在那边）
+        hit = _AI_WORKER.request("cancel", {"token": token})
+        return ok({"cancelled": bool(hit.get("cancelled"))})
 
     # ★★ 起标题：正文够，不读图（省一截 token）
     m = R_AITITLE.match(path)
@@ -2301,10 +2301,14 @@ def _stream_events(method: str, path: str, body) -> "object":
         vid = int(body.get("vid") or 0)
         if not vid:
             raise ValueError("缺少 vid")
-        yield from _ask_events(
-            p, vid, str(body.get("question") or ""),
-            system=str(body.get("system") or "ask"),
-        )
+        # ★★ LLM 流式在 ai worker 里跑（连接/等待全在它那边），
+        #   core 只转发事件 —— ⛔ 不再傻等 180 秒。
+        yield from _AI_WORKER.stream("chat", {
+            "project": dict(p),
+            "vid": vid,
+            "question": str(body.get("question") or ""),
+            "system": str(body.get("system") or "ask"),
+        }, timeout=190)
         return
 
     if R_AISTREAM.match(path):

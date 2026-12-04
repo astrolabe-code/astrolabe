@@ -41,6 +41,7 @@ import urllib.parse
 from notes import autotitle
 from parsing import filefilter
 from data import library
+from data import db_client as db
 # ★★ 数据访问全部走代理（拆 db 进程第 2 步）：
 #   local 模式 = 直调本模块（行为与直接 import 完全一致）；
 #   ipc 模式 = 转发给 db_worker，core 不再持有任何数据库句柄。
@@ -379,39 +380,39 @@ def _split_query(path: str) -> tuple[str, dict]:
 
 
 def _freeze_source(data_dir: str, root: str, cancel: threading.Event) -> dict:
-    """★ 调度：parser worker 扫磁盘 → core 转发 → db worker 写库。
+    """★ core 只下策略/取消；IO worker 遍历源码并冻结进 snapshot.db。
 
-    core 自己**不碰磁盘**（所有者 2026-12-04）：
-      parser 扫出的每批通过 msgpack 帧发给 core，core 原样转给 db worker。
+    core 不遍历目录、不读源码、不写库。
     """
     import secrets
 
     scan_id = "s_" + secrets.token_hex(8)
-    snapshot.begin(data_dir)
     stats = {"files": 0, "text": 0, "binary": 0, "skipped": 0, "bytes": 0}
     cancelled = False
-    try:
-        for ev in _PARSER_WORKER.stream(
-            "scan", {"root": root, "scan_id": scan_id}, timeout=600
-        ):
-            if cancel.is_set() and not cancelled:
-                # ★ 用户取消 ⇒ 发 op 给 parser（它的 Event 在进程内）
-                _PARSER_WORKER.request("scan_cancel", {"scan_id": scan_id})
-                cancelled = True
-            if ev.get("cancelled"):
-                cancelled = True
-                continue
-            batch = ev.get("batch")
-            if batch is not None:
-                snapshot.write_batch(data_dir, batch)   # ← 转发给 db worker
-                stats.update(ev.get("stats") or {})
-        # ★★ 取消 / 正常 / 异常 ⇒ 都 commit 已写入的部分。
-        #   下次扫描 begin() 会 DELETE 清掉重写。
-        snapshot.commit(data_dir, stats)
-        return {"cancelled": cancelled, **stats}
-    except Exception:
-        snapshot.commit(data_dir, stats)
-        raise
+    options = {
+        "scan_id": scan_id,
+        # ★ core 下发的批量策略（IO worker 执行）
+        "batch_bytes": 20 * 1024 * 1024,
+        "batch_files": 500,
+        "max_files": 200_000,
+        "max_depth": 64,
+        "skip_hidden": True,
+        "skip_symlink": True,
+        "use_gitignore": True,
+        "extra_ignore": [".astrolabe"],
+    }
+    for ev in db.stream_call(
+        "snapshot", "scan_start", (data_dir, root, options), timeout=600
+    ):
+        if cancel.is_set() and not cancelled:
+            # ★ 用户取消 ⇒ 指挥 IO worker 停（不碰磁盘）
+            db.cancel_scan(scan_id)
+            cancelled = True
+        if ev.get("cancelled"):
+            cancelled = True
+        if ev.get("stats"):
+            stats = dict(ev["stats"])
+    return {"cancelled": cancelled, **stats}
 
 
 def _project(ref: str):

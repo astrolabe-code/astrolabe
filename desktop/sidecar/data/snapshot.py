@@ -43,6 +43,7 @@ import hashlib
 import mimetypes
 import os
 import sqlite3
+import threading
 import time
 
 from data import library
@@ -97,7 +98,7 @@ def db_path(data_dir: str) -> str:
 
 def connect(data_dir: str) -> sqlite3.Connection:
     os.makedirs(data_dir, exist_ok=True)
-    c = sqlite3.connect(db_path(data_dir))
+    c = sqlite3.connect(db_path(data_dir), check_same_thread=False)
     c.row_factory = sqlite3.Row
     c.executescript(SCHEMA)
     return c
@@ -215,6 +216,76 @@ def rollback(data_dir: str) -> dict:
     finally:
         _TX_CONN = None
     return {"ok": True}
+
+
+# ★★ 源码扫描会话（IO worker 内部；core 只能发起/取消）
+_scan_events: dict[str, threading.Event] = {}
+_scan_events_lock = threading.Lock()
+
+
+def scan_cancel(scan_id: str) -> dict:
+    """取消一次扫描（不碰数据库，只 set Event）。"""
+    with _scan_events_lock:
+        ev = _scan_events.get(str(scan_id or ""))
+    if ev is None:
+        return {"found": False}
+    ev.set()
+    return {"found": True}
+
+
+def scan_start(data_dir: str, root: str, options: dict, emit) -> dict:
+    """★ 在 IO worker 内遍历源码目录并冻结进 snapshot.db。
+
+    core 只下发策略（批大小、文件数上限、深度、过滤规则），
+    ⛔ core / parser / ai 都不遍历目录、不读源码文件。
+    """
+    from parsing import scan_snapshot
+
+    scan_id = str((options or {}).get("scan_id") or "")
+    if not scan_id:
+        raise ValueError("scan_start 缺少 scan_id")
+    if not root or not os.path.isdir(root):
+        raise ValueError(f"源码目录不存在：{root}")
+
+    ev = threading.Event()
+    with _scan_events_lock:
+        _scan_events[scan_id] = ev
+
+    stats = {"files": 0, "text": 0, "binary": 0, "skipped": 0, "bytes": 0}
+    try:
+        begin(data_dir)
+        batch_bytes = int((options or {}).get("batch_bytes") or 20 * 1024 * 1024)
+        batch_files = int((options or {}).get("batch_files") or 500)
+
+        for batch, batch_stats in scan_snapshot.scan_source_dir(
+            root,
+            cancel=ev,
+            batch_bytes=batch_bytes,
+            batch_files=batch_files,
+        ):
+            if ev.is_set():
+                break
+            write_batch(data_dir, batch)
+            stats.update(batch_stats)
+            emit({"event": "progress", "stats": dict(stats)})
+
+        cancelled = ev.is_set()
+        commit(data_dir, stats)              # 取消也提交已写入部分
+        emit({
+            "event": "done",
+            "cancelled": cancelled,
+            "stats": dict(stats),
+        })
+        return {"cancelled": cancelled, **stats}
+    except Exception:
+        try:
+            commit(data_dir, stats)          # 不留未结束事务
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    finally:
+        with _scan_events_lock:
+            _scan_events.pop(scan_id, None)
 
 
 def list_paths(data_dir: str) -> list[str]:

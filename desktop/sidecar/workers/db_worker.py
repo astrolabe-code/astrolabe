@@ -32,6 +32,7 @@ from collections import OrderedDict
 import os
 import sqlite3
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -95,6 +96,8 @@ CONN_SENTINEL = "$db:conn:"
 #:   超过就淘汰最久未用的连接 —— ⛔ 不能无限申请，否则句柄/内存爆炸。
 _MAX_CONNS = 8
 _CONNS: "OrderedDict[str, sqlite3.Connection]" = OrderedDict()
+#: ★ db worker 开 workers=2：普通 DB 操作串行，scan_cancel 例外不拿锁
+_DB_LOCK = threading.RLock()
 
 
 def _conn_close(data_dir: str) -> None:
@@ -154,49 +157,76 @@ atexit.register(_shutdown_conns)
 
 def op_call(args: dict) -> dict:
     """按 `模块.函数` 分派一次数据调用。"""
-    target = str(args.get("target") or "").strip()
-    if "." not in target:
-        raise ValueError(f"target 必须是「模块.函数」：{target!r}")
-    mod_name, fn_name = target.split(".", 1)
-    if fn_name.startswith("_"):
-        raise ValueError(f"不允许调用私有函数：{target}")
+    with _DB_LOCK:
+        target = str(args.get("target") or "").strip()
+        if "." not in target:
+            raise ValueError(f"target 必须是「模块.函数」：{target!r}")
+        mod_name, fn_name = target.split(".", 1)
+        if fn_name.startswith("_"):
+            raise ValueError(f"不允许调用私有函数：{target}")
 
-    mod = MODULES.get(mod_name)
-    if mod is None:
-        raise ValueError(f"未知数据模块：{mod_name}")
-    fn = getattr(mod, fn_name, None)
-    if not callable(fn):
-        raise AttributeError(f"{mod_name} 没有函数 {fn_name}")
+        mod = MODULES.get(mod_name)
+        if mod is None:
+            raise ValueError(f"未知数据模块：{mod_name}")
+        fn = getattr(mod, fn_name, None)
+        if not callable(fn):
+            raise AttributeError(f"{mod_name} 没有函数 {fn_name}")
 
-    a = _decode(args.get("args") or [])
-    kw = _decode(args.get("kwargs") or {})
-    if not isinstance(a, list) or not isinstance(kw, dict):
-        raise ValueError("args 必须是数组、kwargs 必须是对象")
+        a = _decode(args.get("args") or [])
+        kw = _decode(args.get("kwargs") or {})
+        if not isinstance(a, list) or not isinstance(kw, dict):
+            raise ValueError("args 必须是数组、kwargs 必须是对象")
 
-    # ★★ 连接生命周期由**本进程**负责：
-    #   connect 返回哨兵（⛔ 不把真连接传出去），disconnect 真正关闭。
-    if target == "store.connect":
-        data_dir = str(a[0] if a else kw.get("data_dir") or "")
-        if not data_dir:
-            raise ValueError("store.connect 需要 data_dir")
-        return {"value": _conn_put(data_dir, mod.connect(*a, **kw))}
+        # ★★ 连接生命周期由**本进程**负责：
+        #   connect 返回哨兵（⛔ 不把真连接传出去），disconnect 真正关闭。
+        if target == "store.connect":
+            data_dir = str(a[0] if a else kw.get("data_dir") or "")
+            if not data_dir:
+                raise ValueError("store.connect 需要 data_dir")
+            return {"value": _conn_put(data_dir, mod.connect(*a, **kw))}
 
-    if target == "store.disconnect":
-        data_dir = str(a[0] if a else kw.get("data_dir") or "")
-        if data_dir:
-            _conn_close(data_dir)
-        return {"value": True}
+        if target == "store.disconnect":
+            data_dir = str(a[0] if a else kw.get("data_dir") or "")
+            if data_dir:
+                _conn_close(data_dir)
+            return {"value": True}
 
-    return {"value": _jsonable(fn(*a, **kw))}
+        return {"value": _jsonable(fn(*a, **kw))}
 
 
-HANDLERS = {"call": op_call}
+def op_stream_call(args: dict, emit) -> None:
+    """db worker 的流式调用入口（目前只允许 snapshot.scan_start）。"""
+    target = str((args or {}).get("target") or "").strip()
+    if target != "snapshot.scan_start":
+        raise ValueError(f"不支持的流式目标：{target}")
+    a = _decode((args or {}).get("args") or [])
+    if len(a) < 3:
+        raise ValueError("snapshot.scan_start 需要 data_dir, root, options")
+    data_dir, root, options = a[0], a[1], a[2]
+    # ★ 持 DB 总锁：扫描期间普通 DB 请求排队；scan_cancel 不拿锁
+    with _DB_LOCK:
+        snapshot.scan_start(str(data_dir), str(root), options, emit)
+
+
+def op_scan_cancel(args: dict) -> dict:
+    """★ 不拿 DB 锁 —— 扫描占着锁时也要能取消。"""
+    return snapshot.scan_cancel(str((args or {}).get("scan_id") or ""))
+
+
+op_stream_call.streaming = True
+
+
+HANDLERS = {
+    "call": op_call,
+    "stream_call": op_stream_call,
+    "scan_cancel": op_scan_cancel,
+}
 
 
 def main() -> None:
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    worker_host.serve(HANDLERS)
+    worker_host.serve(HANDLERS, workers=2)
 
 
 if __name__ == "__main__":

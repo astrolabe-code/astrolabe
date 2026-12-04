@@ -63,6 +63,7 @@ HIDDEN = [
     "tree_sitter_java",
     # 文件过滤（.gitignore 语义）；⚠ 没装时边车会退化成简版匹配
     "pathspec",
+    "msgpack",       # ★ IPC 帧协议（workers/framing.py 静态 import）
     # ★ 每种语言的处理模块是 importlib 动态导入的，静态分析看不到
     "codeparser.langs",
     "codeparser.langs.base",
@@ -80,6 +81,7 @@ HIDDEN = [
     "notes.notefile",
     "notes.imitation",
     "workers.worker_host",
+    "workers.framing",
     "data.db_client",
     "workers.db_worker",
     "workers.ai_worker",

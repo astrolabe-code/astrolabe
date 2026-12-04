@@ -20,7 +20,7 @@ core（协议 + 路由 + 跨域编排，不碰任何库）
 
 任何 worker 崩溃都不牵连数据库文件 —— 它压根没有库句柄。
 
-## 协议（和壳↔core 完全一样：换行分隔 JSON）
+## 协议（和壳↔core 完全一样：长度前缀 + msgpack 二进制帧）
 
 ```
 core → worker   {"id": 7, "op": "complete", "args": {...}}
@@ -44,7 +44,8 @@ worker 进程退出（崩溃 / 被 kill）时，读线程收到 EOF ⇒ 给所�
 
 from __future__ import annotations
 
-import json
+import json  # 只用于坏帧日志
+from workers import framing
 import os
 import queue
 import subprocess
@@ -114,9 +115,9 @@ class Worker:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=None,
-                text=True,
-                encoding="utf-8",
-                bufsize=1,
+                text=False,          # ★ 二进制帧
+
+                bufsize=0,   # ★ 二进制帧，不用行缓冲
                 env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             )
             self._proc = proc
@@ -132,16 +133,15 @@ class Worker:
         """读 worker 的输出，按 id 分发给等在 Queue 上的调用方。"""
         try:
             assert proc.stdout is not None
-            for line in proc.stdout:
-                line = line.strip()
-                if not line:
-                    continue
+            stream = proc.stdout.buffer if hasattr(proc.stdout, "buffer") else proc.stdout
+            while True:
                 try:
-                    msg = json.loads(line)
-                except ValueError:
-                    # worker 违反规则往 stdout 写了别的东西 ⇒ 记到 stderr，别炸
-                    print(f"[{self.name}] bad line: {line[:200]}", file=sys.stderr, flush=True)
-                    continue
+                    msg = framing.read_msg(stream)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[{self.name}] bad frame: {exc}", file=sys.stderr, flush=True)
+                    return
+                if msg is None:
+                    return
                 rid = msg.get("id")
                 with self._lock:
                     entry = self._pending.get(rid)
@@ -182,8 +182,10 @@ class Worker:
             assert proc.stdin is not None
             # ★ 和 worker 侧的 stdout 单写者同理：多调用方必须串行写
             with self._write_lock:
-                proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
-                proc.stdin.flush()
+                framing.write_msg(
+                    proc.stdin.buffer if hasattr(proc.stdin, "buffer") else proc.stdin,
+                    payload,
+                )
         except Exception as exc:  # noqa: BLE001
             with self._lock:
                 self._pending.pop(rid, None)
@@ -221,8 +223,10 @@ class Worker:
             assert proc.stdin is not None
             # ★ 和 worker 侧的 stdout 单写者同理：多调用方必须串行写
             with self._write_lock:
-                proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
-                proc.stdin.flush()
+                framing.write_msg(
+                    proc.stdin.buffer if hasattr(proc.stdin, "buffer") else proc.stdin,
+                    payload,
+                )
         except Exception as exc:  # noqa: BLE001
             with self._lock:
                 self._pending.pop(rid, None)
@@ -289,10 +293,11 @@ def serve(handlers: dict, workers: int = 1) -> None:
     """
     out_lock = threading.Lock()
 
+    _out = sys.stdout.buffer if hasattr(sys.stdout, "buffer") else sys.stdout
+
     def write(msg: dict) -> None:
         with out_lock:
-            sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            framing.write_msg(_out, msg)
 
     def handle_one(req: dict) -> None:
         rid = req.get("id")
@@ -327,15 +332,15 @@ def serve(handlers: dict, workers: int = 1) -> None:
 
     pool = ThreadPoolExecutor(max_workers=max(1, workers)) if workers > 1 else None
     try:
-        for line in sys.stdin:
-            line = line.strip()
-            if not line:
-                continue
+        _stdin = sys.stdin.buffer if hasattr(sys.stdin, "buffer") else sys.stdin
+        while True:
             try:
-                req = json.loads(line)
-            except ValueError:
-                print(f"[worker] bad json: {line[:200]}", file=sys.stderr, flush=True)
-                continue
+                req = framing.read_msg(_stdin)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[worker] bad frame: {exc}", file=sys.stderr, flush=True)
+                break
+            if req is None:
+                break
             if pool is not None:
                 pool.submit(handle_one, req)
             else:

@@ -37,6 +37,7 @@ project: flask
 from __future__ import annotations
 
 import os
+import shutil
 import re
 
 # ★ 文件名/标题里不能出现的字符（Windows 最严：\ / : * ? " < > |）
@@ -117,6 +118,21 @@ def parse(text: str) -> tuple[dict, str]:
 def read_file(path: str) -> tuple[dict, str]:
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         return parse(f.read())
+
+
+def to_trash(data_dir: str, rel_path: str) -> str:
+    """把笔记正文移到 `<data>/trash/`（删除 = 可恢复，不是抹掉）。
+
+    ⚠ 全程在 db worker 里做（磁盘 IO 不留在 core）。
+    """
+    src = os.path.join(data_dir, str(rel_path).replace("/", os.sep))
+    trash = os.path.join(data_dir, "trash")
+    os.makedirs(trash, exist_ok=True)
+    if os.path.exists(src):
+        dst = os.path.join(trash, os.path.basename(src))
+        shutil.move(src, dst)
+        return dst
+    return ""
 
 
 def write_file(path: str, meta: dict, body: str) -> None:

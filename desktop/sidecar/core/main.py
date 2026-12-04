@@ -30,7 +30,6 @@ import json
 import atexit
 import os
 import re
-import shutil
 import sys
 import time
 import threading
@@ -54,6 +53,7 @@ from data.db_client import (
     indexer,
     links,
     notefile,
+    qa,
     source,
     store,
 )
@@ -61,7 +61,6 @@ import ai_core.client as ai
 
 from parsing import contextpack
 from parsing import scan_snapshot
-from notes import qa
 from workers import worker_host
 from ai_core.events import _ask_events
 from ai_core.concepts_prompt import build_concepts_messages, clean_concepts
@@ -2050,7 +2049,9 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             trash = os.path.join(owner["data"], "trash")
             os.makedirs(trash, exist_ok=True)
             if os.path.exists(abs_path):
-                shutil.move(abs_path, os.path.join(trash, os.path.basename(abs_path)))
+              # ★ 删除 = 移到 trash/（可恢复），不是抹掉
+              #   （磁盘 IO 走 db worker，⛔ core 不直接碰文件）
+              notefile.to_trash(owner["data"], note["rel_path"])
             # ★★ 删卡不删链：子卡接到父卡上，指向它的参见一并清掉
             if owner and owner.get("ref"):
                 try:

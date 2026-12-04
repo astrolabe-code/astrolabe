@@ -49,6 +49,7 @@ from notes import imitation  # noqa: E402
 from parsing import indexer  # noqa: E402
 from notes import links  # noqa: E402
 from notes import notefile  # noqa: E402
+from notes import qa  # noqa: E402
 from data import snapshot  # noqa: E402
 from notes import source  # noqa: E402
 from data import store  # noqa: E402
@@ -61,6 +62,7 @@ MODULES = {
     "indexer": indexer,
     "links": links,
     "notefile": notefile,
+    "qa": qa,
     "snapshot": snapshot,
     "source": source,
     "store": store,

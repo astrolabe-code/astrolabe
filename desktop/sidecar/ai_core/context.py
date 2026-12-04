@@ -13,25 +13,6 @@
 
 from typing import Any
 
-_root = ''
-_conn: Any = None
-
-
-def bind(root: str, conn: Any) -> None:
-    """由 main 注入数据目录与笔记库连接。"""
-    global _root, _conn
-    _root = root
-    _conn = conn
-
-
-def root() -> str:
-    return _root
-
-
-def conn() -> Any:
-    return _conn
-
-
 # ---------------------------------------------------------------- 数据模块
 # ★★ 为什么需要这层：拆完 db 进程后，**core 手里没有真连接**了
 #   （ipc 模式下 `conn()` 只是个哨兵字符串）。

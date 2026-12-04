@@ -80,16 +80,33 @@ VERSION = "0.3.0"
 
 # ★★★ 个人版**没有"库"这一层**（所有者 2026-10-30）：
 #   一个源码目录 = 一本书，数据就在 `<源码>/.astrolabe/`。
-#   ROOT 现在的含义 = **当前项目的数据目录**（不是库根）。
-ROOT = ""
-CONN = None
+# ★ 项目数据目录显式传参，⛔ 无全局 ROOT（并发会串）
+# ★ 项目数据目录由每个请求显式传参（p["data"]），⛔ 不再用全局变量
+# ★★ 连接哨兵是**线程局部**的：每个请求线程用自己的项目库连接，
+#   多项目同时打开（未来：跨项目笔记引用）时互不干扰。
+_activated_data = ""   # 仅用于 _activate 缓存判断
+_ctx = threading.local()
 
-# ★★ 保护「当前项目上下文」的锁：_project() 切全局 ROOT/CONN，
+
+def _conn():
+    """当前线程的连接哨兵（由 _activate / _set_conn 设置）。"""
+    c = getattr(_ctx, "conn", None)
+    if c is None:
+        raise RuntimeError("当前线程还没有项目库连接（忘了 _project/_activate？）")
+    return c
+
+
+def _set_conn(data_dir: str):
+    """给当前线程绑定一个项目库连接（db worker 按 data_dir 复用池里的）。"""
+    c = store.connect(data_dir)
+    _ctx.conn = c
+    return c
+
+# ★★ 当前连接的库（仅用于 _activate 缓存判断）：
 #   db worker 也只有一个 _CONN —— 并发请求必须串行过这段。
-#   但**慢的 AI 调用不持锁**（见 _is_lock_free_ai），
+
 #   否则补全 1-3 秒会把保存请求全堵住（页面卡死的根因）。
 #   RLock：complete/title handler 内部还要再进一次。
-_db_lock = threading.RLock()
 def _data_dir() -> str:
     """全局数据目录（exe 旁的 data/）：只放项目清单和空白结构的数据"""
     return library.data_dir()
@@ -104,7 +121,7 @@ def init() -> None:
             continue
         # ⚠ 三件事各自兜底：索引重建失败不该把图库自愈也带走
         try:
-            indexer.rescan(entry["data"], CONN, entry.get("name") or "")
+            indexer.rescan(entry["data"], _conn(), entry.get("name") or "")
         except Exception:  # noqa: BLE001
             pass
 
@@ -124,11 +141,11 @@ def _parse_edge_id(eid) -> tuple[int, int, str, int]:
     return src, dst, parts[2] or "call", int(parts[3] or 0)
 
 
-def _fill_note_nodes(notes) -> list[dict]:
+def _fill_note_nodes(notes, data: str) -> list[dict]:
     """笔记行里的节点信息（name / rel_path / line）从图库补。"""
     for n in notes:
         vid = int(n.get("node_vid") or 0)
-        code = graphdb.get_code(ROOT, vid) if vid else None
+        code = graphdb.get_code(data, vid) if vid else None
         if code:
             n["node_name"] = code.get("name") or ""
             # ⚠ 不能写进 n["rel_path"]：那是**笔记文件**自己的路径
@@ -143,9 +160,9 @@ def _orphan_notes(project) -> list[dict]:
 
     ★ 只负责「找出来」，怎么重挂由用户自己决定（⛔ 不自动猜）。
     """
-    rows = store.notes_of(CONN)
+    rows = store.notes_of(_conn())
     try:
-        alive = graphdb.code_vids(ROOT)
+        alive = graphdb.code_vids(project["data"])
     except Exception:  # noqa: BLE001 —— 图库打不开时全部视为失锚
         alive = set()
     out: list[dict] = []
@@ -171,9 +188,9 @@ def _stats(project) -> dict:
     """项目规模：节点数来自图库，笔记统计来自 SQLite。"""
     # ★ 统计口径全部收在 store 里；单库单项目 ⇒ 不需要 pid
 
-    by_kind = store.notes_by_kind(CONN)
-    summary = store.summarized_node_count(CONN)
-    c = graphdb.counts(ROOT)
+    by_kind = store.notes_by_kind(_conn())
+    summary = store.summarized_node_count(_conn())
+    c = graphdb.counts(project["data"])
     return {
         "nodes": c["code"] - c["dirs"],
         "summaryNodes": int(summary),
@@ -201,7 +218,7 @@ def _activate(entry: dict) -> None:
         继续用它会"看起来有数据"，实际写进去的是没人读的鬼文件
       · 所以这里重连 + 重建索引 —— 这正是"索引可丢可重建"的兑现
     """
-    global ROOT, CONN
+    global _activated_data
     # ★★ 清单里的绝对路径可能失效（换机器 / 目录被移动）。
     #   源码项目的真实位置是 `<源码目录>/.astrolabe` ⇒ 用 root 重算并写回清单，
     #   ⛔ 不要只报「目录不存在」让用户自己去改 projects.json。
@@ -218,20 +235,14 @@ def _activate(entry: dict) -> None:
                 except Exception:  # noqa: BLE001
                     pass
     db = library.db_path(data)
-    if CONN is not None and ROOT == data and os.path.exists(db):
+    if _activated_data == data and os.path.exists(db):
+        # 已连过这个库 ⇒ 给当前线程也绑上（线程局部）
+        _set_conn(data)
         return
-    if CONN is not None:
-        # ★ 走代理：ipc 模式下 CONN 是哨兵（字符串），⛔ 没有 .close()
-        try:
-            store.disconnect(CONN)
-        except Exception:  # noqa: BLE001
-            pass
-    ROOT = data
+    _activated_data = data
     fresh = not os.path.exists(db)
-    CONN = store.connect(data)
-    # ★★ 换库后必须重新注入内核：events.py 从 context 读 ROOT / CONN，
-    #   ⛔ 只在启动时 bind 空值会让内核永远拿到 "" / None
-    _ai_context.bind(ROOT, CONN)
+    _set_conn(data)
+    # ★ AI 内核的 data_dir 由每个请求的 project 显式传入（不再全局 bind）
 
     # ★★ 这里**不再补项目行**（所有者 2026-12-03）：
     #   项目清单只在全局库（gstore），项目库里根本没有 project 表。
@@ -239,7 +250,7 @@ def _activate(entry: dict) -> None:
 
     if fresh:
         try:
-            indexer.rescan(data, CONN, entry.get("name") or "")
+            indexer.rescan(data, _conn(), entry.get("name") or "")
         except Exception:  # noqa: BLE001
             pass
 
@@ -259,30 +270,7 @@ def bad(msg: str, code: int = 400) -> tuple[int, dict]:
 #   core 只负责「查上下文 → 交给 worker → 拿结果」，⛔ 不再自己调 LLM。
 _AI_WORKER = worker_host.Worker("ai")
 
-# ★ 这些 AI 请求要么不碰数据库（probe/models/config/cancel），
-#   要么在 handler 内部**只在查上下文时短暂持锁**（complete/title）。
-#   主循环不能整体给它们持锁 —— 慢 AI 调用必须留在锁外。
-def _is_lock_free_ai(path: str) -> bool:
-    return any(
-        r.match(path)
-        for r in (
-            R_AICOMPLETE, R_AITITLE, R_AIPROBE,
-            R_AIMODELS, R_AICFG, R_AICANCEL,
-        )
-    )
-
-def _is_lock_free(path: str) -> bool:
-    """★ 免 db_lock 的请求：AI（handler 自己控锁）+ 取消扫描（纯内存）。
-
-    所有者 2026-12-04：「取消扫描必须能响应」。
-    建项目持 _db_lock 扫描 30 秒 ⇒ 取消请求若也要拿锁就永远进不来。
-    取消 handler 只 set 一个 threading.Event，不碰数据库 ⇒ 免锁安全。
-    """
-    return _is_lock_free_ai(path) or str(path).endswith("/scan-cancel/")
-
-
-
-# ★ 非流式请求的线程池：主循环只负责读 stdin 和分派，⛔ 不再同步等 handle
+# ★ 非流式请求的线程池：主循环只读 stdin + 分派，⛔ 不再同步等 handle
 _REQ_POOL = ThreadPoolExecutor(max_workers=8)
 # ★ 解析耗时不可控（大项目几十秒）⇒ 超时放宽到 15 分钟
 _PARSER_WORKER = worker_host.Worker("parser", timeout=900)
@@ -434,7 +422,6 @@ def _project(ref: str):
 
 def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
     # ★ 换库要改这两个全局量 ⇒ global 声明必须放在函数最前面（Python 规则）
-    global ROOT, CONN
     body = dict(body or {})
     path, query = _split_query(raw_path)
     # ★ GET 没有 body ⇒ 把 query 合进 body，后面的分支只认 body 一种取法
@@ -470,8 +457,8 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             except Exception:  # noqa: BLE001
                 continue
             try:
-                for h in store.fts_search(CONN, q, 10):
-                    n = _fill_note_nodes([store.find_note(CONN, h["ref"])])[0]
+                for h in store.fts_search(_conn(), q, 10):
+                    n = _fill_note_nodes([store.find_note(_conn(), h["ref"])], data)[0]
                     if not n:
                         continue
                     notes.append(
@@ -487,7 +474,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                             "project_ref": entry.get("ref") or "",
                         }
                     )
-                for r in graphdb.search_code(ROOT, like.strip("%"), 8):
+                for r in graphdb.search_code(entry["data"], like.strip("%"), 8):
                     nodes.append(
                         {
                             **dict(r),
@@ -501,7 +488,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         return ok({"q": q, "notes": notes[:20], "nodes": nodes[:15]})
 
     if path == "/api/ping":
-        return ok({"pong": True, "version": VERSION, "library": ROOT, "dataDir": _data_dir()})
+        return ok({"pong": True, "version": VERSION, "library": _data_dir(), "dataDir": _data_dir()})
 
     if path == "/api/library/":
         # ★ 个人版没有"库"：这里只回全局数据目录 + 项目清单（只记路径）
@@ -510,7 +497,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         for it in items:
             try:
                 _activate(it)
-                total_notes += store.all_note_count(CONN)
+                total_notes += store.all_note_count(_conn())
             except Exception:  # noqa: BLE001
                 continue
         return ok({"dataDir": _data_dir(), "projects": items, "notes": total_notes})
@@ -518,9 +505,10 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = re.compile(r"^/api/projects/([^/]+)/rescan$").match(path)
     if m and method == "POST":
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
-        return ok(indexer.rescan(ROOT, CONN, p["name"]))
+        return ok(indexer.rescan(data, _conn(), p["name"]))
 
     # ------------------------------------------------ 扫描目录（建项目前先看一眼）
     if R_SCAN.match(path) and method == "POST":
@@ -533,6 +521,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_PARSE.match(path)
     if m and method == "POST":
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         if not (p["root"] or "").strip():
@@ -546,7 +535,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         #   ⚠ 这里**绝不读磁盘源码** —— 否则改了源码再重新解析，
         #     图按新源码建、笔记/源码查看还是旧快照，就成了两份真相。
         try:
-            snap_meta = snapshot.meta(ROOT)
+            snap_meta = snapshot.meta(data)
             if not snap_meta.get("file_count"):
                 return bad("源码快照不存在，无法解析（请重新导入项目）", 500)
         except Exception as exc:  # noqa: BLE001
@@ -555,7 +544,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         # ★★★ 重新解析是**修复手段**，不是日常操作（所有者 2026-10-29）⚠
         #   「只有解析出错了、没出完整的图，才能重新解析」
         try:
-            existing = graphdb.counts(ROOT)["code"]
+            existing = graphdb.counts(data)["code"]
         except Exception:
             existing = 0
         if existing and not body.get("force"):
@@ -574,7 +563,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         # ★★ GitHub 模式：只把 data_dir 给 parser，
         #   它自己向 db worker 列目录 + 逐个取文件 —— ⛔ 不再导出临时目录
         try:
-            res = _PARSER_WORKER.request("parse", {"data_dir": ROOT})
+            res = _PARSER_WORKER.request("parse", {"data_dir": data})
         except Exception as exc:  # noqa: BLE001
             msg = str(exc)
             code = 501 if "解析器不可用" in msg else 500
@@ -598,7 +587,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             pass
         # ★★ 图是真相：解析产物直接进图库（SQLite 不再存 node / edge）
         try:
-            sync = graphdb.sync_code(ROOT, res["nodes"], res["edges"])
+            sync = graphdb.sync_code(data, res["nodes"], res["edges"])
         except Exception as exc:  # noqa: BLE001
             return bad(f"图库写入失败：{exc}", 500)
 
@@ -606,7 +595,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if existing:
             try:
                 store.log_curate(
-                    CONN,
+                    _conn(),
                     "reparse",
                     "graph",
                     str(body.get("reason") or "重新解析（修复图不完整）"),
@@ -836,7 +825,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 _activate(entry)
             except Exception:  # noqa: BLE001
                 continue
-            n = _fill_note_nodes([store.find_note(CONN, nref)])[0]
+            n = _fill_note_nodes([store.find_note(_conn(), nref)], data)[0]
             if n is None:
                 continue
             cards[card] = {
@@ -889,7 +878,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         pr = projectstore.find_project(m.group(1))
         if pr is not None:
             for it in items:
-                node = graphdb.get_code(ROOT, int(it["vid"] or 0))
+                node = graphdb.get_code(entry["data"], int(it["vid"] or 0))
                 # ★ it["name"] 是白板自己的名字，别覆盖；节点名另给一个字段
                 it["node_name"] = node["name"] if node else f"节点 {it['vid']}"
                 it["qname"] = node["qname"] if node else ""
@@ -902,10 +891,11 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_TREE.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         try:
-            return ok(snapshot.tree(ROOT))
+            return ok(snapshot.tree(data))
         except source.SourceError as exc:
             return bad(exc.message, 400)
         except Exception as exc:  # noqa: BLE001
@@ -914,10 +904,11 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_SOURCE.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         try:
-            return ok(snapshot.read(ROOT, str(body.get("path") or "")))
+            return ok(snapshot.read(data, str(body.get("path") or "")))
         except source.SourceError as exc:
             return bad(f"{exc.message}（{exc.code}）", 400)
         except Exception as exc:  # noqa: BLE001
@@ -927,6 +918,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_PSET.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         entry = projectstore.get(m.group(1)) or {}
@@ -942,18 +934,18 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         #   会得到首字母（"ok" → "o"）。统一用具名键。
         pst = projectstore.parse_state_of(p["ref"])
         try:
-            notes = store.note_count(CONN)
+            notes = store.note_count(_conn())
         except Exception:  # noqa: BLE001
             notes = 0
         try:
-            manual = graphdb.manual_ids(ROOT)
+            manual = graphdb.manual_ids(data)
         except Exception:  # noqa: BLE001
             manual = {"nodes": [], "edges": []}
         return ok(
             {
                 "name": p["name"],
                 "root": p["root"],
-                "data": entry.get("data") or ROOT,
+                "data": entry.get("data") or data,
                 "nodes": st["nodes"],
                 "notes": int(notes),
                 "summary": st["summaryNodes"],
@@ -962,7 +954,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 "parsedAt": p["parsed_at"],
                 "manualNodes": len(manual["nodes"]),
                 "manualEdges": len(manual["edges"]),
-                "curateLog": store.curate_history(CONN, 30),
+                "curateLog": store.curate_history(_conn(), 30),
             }
         )
 
@@ -1013,7 +1005,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             try:
                 projectstore.set_counts(
                     p["ref"],
-                    note_count=store.note_count(CONN),
+                    note_count=store.note_count(_conn()),
                     node_count=int(stats.get("nodes") or 0),
                 )
             except Exception:  # noqa: BLE001
@@ -1024,13 +1016,14 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_WPROG.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         try:
             _graph_ready(p)
-            c = graphdb.counts(ROOT)
+            c = graphdb.counts(data)
             # ★★ AI 草稿不算「写过」——口径定义在 store.progress_counts 里
-            pc = store.progress_counts(CONN)
+            pc = store.progress_counts(_conn())
             return ok(
                 {"nodes": c["code"] - c["dirs"], "noted": pc["noted"], "summary": pc["summary"]}
             )
@@ -1050,11 +1043,12 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_GRAPH.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         try:
             _graph_ready(p)
-            return ok(graphdb.graph_full(ROOT))
+            return ok(graphdb.graph_full(data))
         except GraphSyncError as exc:
             return bad(str(exc), 500)
         except Exception as exc:  # noqa: BLE001
@@ -1064,6 +1058,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_CURATE.match(path)
     if m and method == "POST":
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         action = str(body.get("action") or "")
@@ -1076,7 +1071,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 if not name:
                     return bad("节点名不能为空")
                 vid = graphdb.add_code(
-                    ROOT,
+                    data,
                     str(body.get("kind") or "function"),
                     name,
                     str(body.get("qname") or ""),
@@ -1088,7 +1083,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 #   但删节点时 Anchored 边已被 DETACH 清掉 ⇒ 这里按 note.node_vid 重挂，
                 #   让孤儿笔记回到刚补的节点上。
                 store.log_curate(
-                    CONN,
+                    _conn(),
                     action,
                     str(vid),
                     reason,
@@ -1099,7 +1094,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             if action == "update_node":
                 vid = int(body.get("vid") or 0)
                 res = graphdb.update_code(
-                    ROOT,
+                    data,
                     vid,
                     {
                         "name": body.get("name"),
@@ -1112,9 +1107,9 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 new_vid = int(res["vid"])
                 # ★★ vid 变了 ⇒ 笔记 frontmatter 也要改（文件是恢复依据）
                 if new_vid != vid:
-                    node = graphdb.get_code(ROOT, new_vid) or {}
-                    for n in store.notes_of(CONN, vid):
-                        abs_md = os.path.join(ROOT, n["rel_path"])
+                    node = graphdb.get_code(data, new_vid) or {}
+                    for n in store.notes_of(_conn(), vid):
+                        abs_md = os.path.join(data, n["rel_path"])
                         if not os.path.exists(abs_md):
                             continue
                         meta, text = notefile.read_file(abs_md)
@@ -1125,14 +1120,14 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                         st = os.stat(abs_md)
                         # ★ 锚点只在 SQLite（node_vid）里，改名换了 vid 必须跟着改
                         store.update_note(
-                            CONN,
+                            _conn(),
                             n["ref"],
                             node_vid=new_vid,
                             mtime=st.st_mtime,
                             size=st.st_size,
                         )
                 store.log_curate(
-                    CONN,
+                    _conn(),
                     action,
                     str(vid),
                     reason,
@@ -1142,8 +1137,8 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
 
             if action == "remove_node":
                 vid = int(body.get("vid") or 0)
-                n = graphdb.remove_code(ROOT, vid)
-                store.log_curate(CONN, action, str(vid), reason, {"edgesRemoved": n})
+                n = graphdb.remove_code(data, vid)
+                store.log_curate(_conn(), action, str(vid), reason, {"edgesRemoved": n})
                 return ok({"removed": vid, "edges": n})
 
             if action == "add_edge":
@@ -1151,25 +1146,25 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 if not src or not dst or src == dst:
                     return bad("两端的节点不对")
                 kind = str(body.get("type") or "call")
-                graphdb.add_rel(ROOT, src, dst, kind)
+                graphdb.add_rel(data, src, dst, kind)
                 # ★ 标识含全部属性：两点之间可以有不同 kind / line 的多条边
                 eid = f"{src}-{dst}-{kind}-0"
-                store.log_curate(CONN, action, eid, reason, {"from": src, "to": dst})
+                store.log_curate(_conn(), action, eid, reason, {"from": src, "to": dst})
                 return ok({"id": eid})
 
             if action == "update_edge":
                 # ⚠ 只允许改类型（改端点 = 删了重加，语义更清楚）
                 src, dst, old_kind, line = _parse_edge_id(body.get("id"))
                 kind = str(body.get("type") or "call")
-                graphdb.update_rel(ROOT, src, dst, old_kind, kind, line)
+                graphdb.update_rel(data, src, dst, old_kind, kind, line)
                 eid = f"{src}-{dst}-{kind}-{line}"
-                store.log_curate(CONN, action, eid, reason, {"type": kind})
+                store.log_curate(_conn(), action, eid, reason, {"type": kind})
                 return ok({"id": eid})
 
             if action == "remove_edge":
                 src, dst, kind, line = _parse_edge_id(body.get("id"))
-                n = graphdb.remove_rel(ROOT, src, dst, kind, line)
-                store.log_curate(CONN, action, str(body.get("id")), reason)
+                n = graphdb.remove_rel(data, src, dst, kind, line)
+                store.log_curate(_conn(), action, str(body.get("id")), reason)
                 return ok({"removed": body.get("id"), "ok": n > 0})
 
             return bad(f"不认识的动作：{action}")
@@ -1182,6 +1177,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_GNEI.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         try:
@@ -1192,7 +1188,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if not vid:
             return bad("缺少 vid")
         try:
-            return ok(graphdb.neighbors(ROOT, vid, depth))
+            return ok(graphdb.neighbors(data, vid, depth))
         except Exception as exc:  # noqa: BLE001
             return bad(f"图库查询失败：{exc}", 500)
 
@@ -1200,6 +1196,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_GNOTES.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         try:
@@ -1207,7 +1204,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         except (TypeError, ValueError):
             return bad("vid 不合法")
         try:
-            items = store.notes_of(CONN, vid)
+            items = store.notes_of(_conn(), vid)
             return ok(
                 {
                     "items": [
@@ -1230,6 +1227,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_GCOMM.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         if method != "GET":
@@ -1238,7 +1236,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             _graph_ready(p)
             # ★★ 图算法在独立进程：core 只负责把图取出来（它才握有 graph.lbug）
             #   Louvain（纯 Python）几千节点要跑到秒级，留在 core 会卡住保存请求
-            snap = graphdb.graph_snapshot(ROOT)
+            snap = graphdb.graph_snapshot(data)
             return ok(
                 _RECO_WORKER.request(
                     "communities",
@@ -1252,6 +1250,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_GFLOW.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         if method != "GET":
@@ -1261,13 +1260,14 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             vid = int(body.get("vid") or 0)
             if not vid:
                 return bad("缺少 vid")
-            return ok(graphdb.flows_of(ROOT, vid))
+            return ok(graphdb.flows_of(data, vid))
         except Exception as exc:  # noqa: BLE001
             return bad(f"查询失败：{exc}", 500)
 
     m = R_GPATH.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         try:
@@ -1280,7 +1280,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             return bad("需要 from 和 to")
         try:
             _graph_ready(p)
-            return ok(graphdb.shortest_path(ROOT, a, b, depth))
+            return ok(graphdb.shortest_path(data, a, b, depth))
         except GraphSyncError as exc:
             return bad(str(exc), 500)
         except Exception as exc:  # noqa: BLE001
@@ -1316,6 +1316,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_PQA.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         try:
@@ -1325,11 +1326,11 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             # ★ 两份历史：main=问答 tab / challenge=节点浮窗
             scope = str(body.get("scope") or "main")
             if method == "GET":
-                return ok(qa.list_items(ROOT, vid, scope))
+                return ok(qa.list_items(data, vid, scope))
             if method == "POST":
                 return ok(
                     qa.append(
-                        ROOT,
+                        data,
                         vid,
                         str(body.get("q") or ""),
                         str(body.get("a") or ""),
@@ -1348,7 +1349,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             if method == "DELETE":
                 item_id = str(body.get("id") or "")
                 return ok(
-                    qa.remove_item(ROOT, vid, item_id, scope) if item_id else qa.clear(ROOT, vid, scope)
+                    qa.remove_item(data, vid, item_id, scope) if item_id else qa.clear(data, vid, scope)
                 )
             return bad("不支持的方法", 405)
         except qa.QaError as exc:
@@ -1370,16 +1371,16 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     # ★★ 起标题：正文够，不读图（省一截 token）
     m = R_AITITLE.match(path)
     if m:
-        with _db_lock:
-            p = _project(m.group(1))
-            if not p:
-                return bad("项目不存在", 404)
-            if method != "POST":
-                return bad("不支持的方法", 405)
-            text = str(body.get("body") or "").strip()
-            if not text:
-                return bad("正文为空")
-        # ★ 锁外调 AI（和 complete 同理）
+        p = _project(m.group(1))
+        data = p["data"] if p else ""
+        if not p:
+            return bad("项目不存在", 404)
+        if method != "POST":
+            return bad("不支持的方法", 405)
+        text = str(body.get("body") or "").strip()
+        if not text:
+            return bad("正文为空")
+        # ★ 调 AI（无锁）
         try:
             return ok(
                 _AI_WORKER.request(
@@ -1393,6 +1394,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_AIRECOMMEND.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         if method != "POST":
@@ -1411,10 +1413,10 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             if direction not in ("down", "up"):
                 direction = "down"
             if cur_vid is None:
-                candidates = graphdb.entry_candidates(ROOT, limit=25)
+                candidates = graphdb.entry_candidates(data, limit=25)
             else:
                 candidates = graphdb.learning_candidates(
-                    ROOT, cur_vid, learned_vids, direction=direction, limit=12,
+                    data, cur_vid, learned_vids, direction=direction, limit=12,
                 )
             if not candidates:
                 return ok({"vid": None, "reason": "没有更多可学的候选了"})
@@ -1442,7 +1444,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 snippet = "(读不到源码)"
                 if rel:
                     try:
-                        txt = str(snapshot.read(ROOT, rel).get("text") or "")
+                        txt = str(snapshot.read(data, rel).get("text") or "")
                         lines = txt.splitlines()
                         start = max(0, int(c.get("line") or 1) - 1)
                         end = int(c.get("line_end") or 0)
@@ -1481,6 +1483,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_AISCORE.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         if method != "POST":
@@ -1496,12 +1499,12 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 try:
                     # ★ 按 vid 精确取（⛔ 不拉 2000 个再遍历；
                     #   原代码 .get("nodes") 的键也不存在，导致这里恒空）
-                    hit = graphdb.get_code(ROOT, vid)
+                    hit = graphdb.get_code(data, vid)
                     if hit:
                         name = str(hit.get("name") or hit.get("qname") or "")
                         rel = str(hit.get("rel_path") or "")
                         if rel:
-                            txt = str(snapshot.read(ROOT, rel).get("text") or "")
+                            txt = str(snapshot.read(data, rel).get("text") or "")
                             lines = txt.splitlines()
                             start = max(0, int(hit.get("line") or 1) - 1)
                             end = int(hit.get("line_end") or 0)
@@ -1525,15 +1528,16 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_QUIZ.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         vid = int(body.get("vid") or 0)
         if not vid:
             return bad("缺少 vid")
         if method == "GET":
-            return ok({"vid": vid, "quiz": graphdb.get_quiz(ROOT, vid)})
+            return ok({"vid": vid, "quiz": graphdb.get_quiz(data, vid)})
         if method == "POST":
-            saved = graphdb.set_quiz(ROOT, vid, str(body.get("quiz") or ""))
+            saved = graphdb.set_quiz(data, vid, str(body.get("quiz") or ""))
             return ok({"vid": vid, "saved": bool(saved)})
         return bad("不支持的方法", 405)
 
@@ -1541,6 +1545,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_IMIT.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         # ★★ 数据目录必须取 projectstore 的 `data`（绝对路径）。
@@ -1555,7 +1560,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
 
         # ── 读一份内容：GET ?no=1
         if method == "GET" and no:
-            row = store.find_imitation(CONN, no)
+            row = store.find_imitation(_conn(), no)
             if not row:
                 return bad("仿写不存在", 404)
             ap = os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
@@ -1569,7 +1574,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         # ── 列表：GET [?vid=]
         if method == "GET":
             vid = int(body.get("vid") or 0)
-            return ok({"items": store.imitations_of(CONN, vid or None)})
+            return ok({"items": store.imitations_of(_conn(), vid or None)})
 
         # ── 新建：POST {vid, name, text?}
         if method == "POST" and not no:
@@ -1579,13 +1584,13 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 return bad("缺少 vid（仿写要挂在某个节点下）")
             if not name:
                 return bad("文件名不能为空")
-            new_no = store.next_imitation_no(CONN)
+            new_no = store.next_imitation_no(_conn())
             rel = imitation.rel_path(new_no, name)
             ap = os.path.join(data_dir, rel.replace("/", os.sep))
             size = imitation.write(ap, str(body.get("text") or ""))
             now = time.strftime("%Y-%m-%dT%H:%M:%S")
             store.insert_imitation(
-                CONN,
+                _conn(),
                 {
                     "node_vid": vid,
                     "no": new_no,
@@ -1598,18 +1603,18 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 },
             )
             _log("imitation: created", rel, "vid=", vid)
-            return ok(store.find_imitation(CONN, new_no))
+            return ok(store.find_imitation(_conn(), new_no))
 
         # ── 重命名：POST {no, name}（编号不变，只换后半段）
         if method == "POST" and no and body.get("name"):
-            row = store.find_imitation(CONN, no)
+            row = store.find_imitation(_conn(), no)
             if not row:
                 return bad("仿写不存在", 404)
             new_name = imitation.safe_file_name(str(body.get("name") or ""))
             if new_name == row["name"]:
                 return ok(row)
             # ⚠ 同一节点内不允许重名（其他节点可以有同名文件 —— 编号不同）
-            siblings = store.imitations_of(CONN, int(row["node_vid"]))
+            siblings = store.imitations_of(_conn(), int(row["node_vid"]))
             if any(
                 x["no"] != no and str(x["name"]).lower() == new_name.lower()
                 for x in siblings
@@ -1625,36 +1630,36 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             except OSError as exc:
                 return bad(f"改名失败：{exc}", 500)
             store.update_imitation(
-                CONN, no,
+                _conn(), no,
                 name=new_name,
                 rel_path=new_rel,
                 lang=imitation.lang_of(new_name),
                 updated_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
             )
             _log("imitation: renamed", old_rel, "->", new_rel)
-            return ok(store.find_imitation(CONN, no))
+            return ok(store.find_imitation(_conn(), no))
 
         # ── 保存：POST {no, text}
         if method == "POST":
-            row = store.find_imitation(CONN, no)
+            row = store.find_imitation(_conn(), no)
             if not row:
                 return bad("仿写不存在", 404)
             ap = os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
             size = imitation.write(ap, str(body.get("text") or ""))
             store.update_imitation(
-                CONN, no,
+                _conn(), no,
                 size=size, updated_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
             )
             return ok({"no": no, "saved": True, "size": size})
 
         # ── 删除：DELETE ?no=1
         if method == "DELETE":
-            row = store.find_imitation(CONN, no)
+            row = store.find_imitation(_conn(), no)
             if row:
                 imitation.delete(
                     os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
                 )
-                store.delete_imitation(CONN, no)
+                store.delete_imitation(_conn(), no)
                 _log("imitation: deleted", row.get("rel_path"))
             return ok({"no": no, "deleted": True})
 
@@ -1663,6 +1668,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_CONCEPTS.match(path)
     if m:
       p = _project(m.group(1))
+      data = p["data"] if p else ""
       if not p:
         return bad("项目不存在", 404)
       vid = int(body.get("vid") or 0)
@@ -1670,7 +1676,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         return bad("缺少 vid")
       # GET 直接读已有标注
       if method == "GET":
-        return ok({"vid": vid, "concepts": graphdb.get_concepts(ROOT, vid)})
+        return ok({"vid": vid, "concepts": graphdb.get_concepts(data, vid)})
       if method != "POST":
         return bad("不支持的方法", 405)
       try:
@@ -1678,12 +1684,12 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         # ★ 按 vid 精确取节点 + 读源码（⛔ 不拉全量再遍历）
         snippet = "(读不到源码)"
         name = ""
-        hit = graphdb.get_code(ROOT, vid)
+        hit = graphdb.get_code(data, vid)
         if hit:
           name = str(hit.get("name") or hit.get("qname") or "")
           rel = str(hit.get("rel_path") or "")
           if rel:
-            txt = str(snapshot.read(ROOT, rel).get("text") or "")
+            txt = str(snapshot.read(data, rel).get("text") or "")
             ls = txt.splitlines()
             st = max(0, int(hit.get("line") or 1) - 1)
             en = int(hit.get("line_end") or 0)
@@ -1696,7 +1702,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         raw = ai.chat_once(messages, max_tokens=800)
         # ★★ 先截断（按知识点为单位，不切半截），再存
         concepts = clean_concepts(raw)
-        saved = graphdb.set_concepts(ROOT, vid, concepts)
+        saved = graphdb.set_concepts(data, vid, concepts)
         # ★ 诊断：AI 原始输出 / 清理后 / 存库结果（查「点了标注没显示」用）
         try:
             _log(f"[CONCEPTS] vid={vid} name={name!r} raw={str(raw)[:200]!r} "
@@ -1719,14 +1725,12 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
       # ★★ 行内补全（非流式）：短文本，一次返回
     m = R_AICOMPLETE.match(path)
     if m:
-        # ★★ 只在**查上下文**时持锁（毫秒级），AI 调用留在锁外 ——
-        #   否则一次补全 1-3 秒会把保存请求全堵住。
-        with _db_lock:
-            p = _project(m.group(1))
-            if not p:
-                return bad("项目不存在", 404)
-            if method != "POST":
-                return bad("不支持的方法", 405)
+        p = _project(m.group(1))
+        data = p["data"] if p else ""
+        if not p:
+            return bad("项目不存在", 404)
+        if method != "POST":
+            return bad("不支持的方法", 405)
             try:
                 _graph_ready(p)
                 vid = int(body.get("vid") or 0)
@@ -1736,7 +1740,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 if not before.strip():
                     return bad("还没有可续写的内容")
                 # 上下文由 core 查好（worker 不碰库），再交给 AI 进程
-                node = graphdb.get_code(ROOT, vid)
+                node = graphdb.get_code(project["data"], vid)
                 if not node:
                     return bad("节点不存在", 404)
                 snippet, lang, up, down, _samples = _node_context(p, node)
@@ -1774,40 +1778,44 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         m = R_MANUAL.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
-        return ok({**graphdb.manual_ids(ROOT), "log": store.curate_history(CONN, 20)})
+        return ok({**graphdb.manual_ids(data), "log": store.curate_history(_conn(), 20)})
 
     # ★ 某节点的出入边（改图面板用）
     m = R_EDGES.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         vid = int(body.get("vid") or 0)
         if not vid:
             return bad("缺少 vid")
-        return ok(graphdb.edges_of(ROOT, vid))
+        return ok(graphdb.edges_of(data, vid))
 
     # ★ 某节点的字段（结构体/类成员）—— 只给详情面板用，⛔ 不进图
     m = R_FIELDS.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         vid = int(body.get("vid") or 0)
-        return ok({"vid": vid, "items": store.fields_of(CONN, vid)})
+        return ok({"vid": vid, "items": store.fields_of(_conn(), vid)})
 
     m = R_NODES.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         limit = min(int(body.get("limit") or 500), 20000)
         offset = int(body.get("offset") or 0)
         try:
             _graph_ready(p)
-            return ok(graphdb.nodes(ROOT, limit, offset))
+            return ok(graphdb.nodes(data, limit, offset))
         except GraphSyncError as exc:
             return bad(str(exc), 500)
         except Exception as exc:  # noqa: BLE001
@@ -1818,6 +1826,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_PORPHANS.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
         if method != "GET":
@@ -1831,6 +1840,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_PNOTES.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             return bad("项目不存在", 404)
 
@@ -1838,7 +1848,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             nv = body.get("node_vid") or body.get("node_id")
             kind = (body.get("kind") or "").strip()
             items = _fill_note_nodes(
-                store.notes_of(CONN, int(nv) if nv else None)
+                store.notes_of(_conn(), int(nv) if nv else None), data
             )
             if kind:
                 items = [n for n in items if n["kind"] == kind]
@@ -1867,7 +1877,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                     ),
                 }
             node_vid = int(body.get("node_vid") or 0)
-            node = graphdb.get_code(ROOT, node_vid)
+            node = graphdb.get_code(data, node_vid)
             if node is None:
                 return bad("必须指定 node_vid（笔记挂在哪个节点下）")
             text = str(body.get("body") or "")
@@ -1880,13 +1890,13 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             # ★ 编号单调 + 文件名再兜一层：万一磁盘上已经有同名文件，继续往后取号
             #   （⛔ 绝不覆盖已有笔记 —— 那是用户写的东西）
             for _ in range(50):
-                no = store.next_no(CONN)
+                no = store.next_no(_conn())
                 fname = notefile.file_name(no, node["name"] or node["rel_path"] or "note")
                 # ★ 笔记统一放 `<数据目录>/notes/`（数据跟着项目走，不再有"库/项目目录"那层）
                 rel = f"notes/{fname}"
-                if not os.path.exists(os.path.join(ROOT, rel)):
+                if not os.path.exists(os.path.join(data, rel)):
                     break
-            abs_path = os.path.join(ROOT, rel)
+            abs_path = os.path.join(data, rel)
 
             ref = f"n{no:04d}"
             meta = {
@@ -1919,9 +1929,9 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             except links.LinkError:
                 # 坏 id 不该让笔记保存失败：先落盘，链以后再连
                 pass
-            store.fts_sync(CONN, ref, meta["title"], text)
+            store.fts_sync(_conn(), ref, meta["title"], text)
             store.insert_note(
-                CONN,
+                _conn(),
                 {
                     "ref": ref,
                     "node_vid": node_vid,
@@ -1938,11 +1948,11 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             # ★ 同步统计缓存（列表要用）
             try:
                 projectstore.set_counts(
-                    p["ref"], note_count=store.note_count(CONN)
+                    p["ref"], note_count=store.note_count(_conn())
                 )
             except Exception:  # noqa: BLE001
                 pass
-            return ok({"note": {**store.find_note(CONN, ref), "node_name": node["name"]}})
+            return ok({"note": {**store.find_note(_conn(), ref), "node_name": node["name"]}})
 
     m = R_NOTE.match(path)
     if m:
@@ -1962,7 +1972,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             if entry is not None:
                 try:
                     _activate(entry)
-                    note = store.find_note(CONN, ref)
+                    note = store.find_note(_conn(), ref)
                     if note is not None:
                         owner = entry
                 except Exception:  # noqa: BLE001
@@ -1973,14 +1983,14 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                     _activate(entry)
                 except Exception:  # noqa: BLE001
                     continue
-                note = store.find_note(CONN, ref)
+                note = store.find_note(_conn(), ref)
                 if note is not None:
                     owner = entry
                     break
         if note is None:
             return bad("笔记不存在", 404)
-        _fill_note_nodes([note])
-        abs_path = os.path.join(ROOT, note["rel_path"])
+        _fill_note_nodes([note], data)
+        abs_path = os.path.join(owner["data"], note["rel_path"])
 
         if method == "GET":
             meta, text = notefile.read_file(abs_path) if os.path.exists(abs_path) else ({}, "")
@@ -2003,7 +2013,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             # ★ 改锚点：自动挂靠挂错了，用户手工改到另一个节点（传 0 = 解除锚定）
             if "node_vid" in body:
                 new_vid = int(body.get("node_vid") or 0)
-                target = graphdb.get_code(ROOT, new_vid) if new_vid else None
+                target = graphdb.get_code(owner["data"], new_vid) if new_vid else None
                 if new_vid and target is None:
                     return bad("目标节点不存在")
                 meta["node_vid"] = new_vid
@@ -2025,19 +2035,19 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 upd["node_vid"] = int(meta.get("node_vid") or 0)
             if "origin" in body:
                 upd["origin"] = meta["origin"]
-            store.update_note(CONN, ref, **upd)
+            store.update_note(_conn(), ref, **upd)
             if "body" in body:
                 try:
                     meta2, text2 = notefile.read_file(abs_path)
-                    store.fts_sync(CONN, ref, str(meta2.get("title") or ""), text2)
+                    store.fts_sync(_conn(), ref, str(meta2.get("title") or ""), text2)
                 except OSError:
                     pass
-            return ok({"note": _fill_note_nodes([store.find_note(CONN, ref)])[0]})
+            return ok({"note": _fill_note_nodes([store.find_note(_conn(), ref)], data)[0]})
 
         if method == "DELETE":
             # ★ 删除 = 移到 trash/（可恢复），不是抹掉
             #   （数据目录现在是 `<项目根>/.astrolabe/`，回收站在它下面）
-            trash = os.path.join(ROOT, "trash")
+            trash = os.path.join(owner["data"], "trash")
             os.makedirs(trash, exist_ok=True)
             if os.path.exists(abs_path):
                 shutil.move(abs_path, os.path.join(trash, os.path.basename(abs_path)))
@@ -2047,13 +2057,13 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                     links.on_delete(links.note_id(owner["ref"], ref))
                 except links.LinkError:
                     pass
-            store.delete_note(CONN, ref)
-            store.fts_remove(CONN, ref)
+            store.delete_note(_conn(), ref)
+            store.fts_remove(_conn(), ref)
             # ★ 同步统计缓存
             try:
                 if owner and owner.get("ref"):
                     projectstore.set_counts(
-                        owner["ref"], note_count=store.note_count(CONN)
+                        owner["ref"], note_count=store.note_count(_conn())
                     )
             except Exception:  # noqa: BLE001
                 pass
@@ -2142,7 +2152,7 @@ def _node_context(project, node: dict) -> tuple[str, str, list, list, list]:
     lang = ""
     snippet = "（源码读不到）"
     try:
-        f = snapshot.read(ROOT, node["rel_path"])
+        f = snapshot.read(project["data"], node["rel_path"])
         lang = str(f.get("lang") or "")
         all_lines = str(f.get("text") or "").splitlines()
         start = max(0, int(node["line"] or 1) - 1)
@@ -2188,7 +2198,7 @@ def _learned_notes(project, pack: dict, vid: int) -> list[dict]:
     up = {int(x["vid"]): str(x.get("name") or "") for x in (pack.get("upstream") or [])}
     vids = [int(vid), *down.keys(), *up.keys()]
     try:
-        rows = store.notes_at_vids(CONN, vids)
+        rows = store.notes_at_vids(_conn(), vids)
     except Exception:  # noqa: BLE001
         return []
 
@@ -2209,7 +2219,7 @@ def _learned_notes(project, pack: dict, vid: int) -> list[dict]:
 
         body = ""
         try:
-            _meta, txt = notefile.read_file(os.path.join(ROOT, str(r.get("rel_path") or "")))
+            _meta, txt = notefile.read_file(os.path.join(project["data"], str(r.get("rel_path") or "")))
             body = " ".join(str(txt or "").split())[:200]
         except Exception:  # noqa: BLE001
             body = ""
@@ -2252,7 +2262,7 @@ def _complete(project, vid: int, before: str, doc: str, kind: str = "") -> dict:
     ★ 非流式：这么短的文本流式反而闪，一次性返回更干净。
     ⛔ 不写库、不改任何状态，纯粹是给作者的一个提示。
     """
-    node = graphdb.get_code(ROOT, vid)
+    node = graphdb.get_code(project["data"], vid)
     if not node:
         raise ValueError("节点不存在")
     snippet, lang, up, down, _samples = _node_context(project, node)
@@ -2271,6 +2281,7 @@ def _stream_events(method: str, path: str, body) -> "object":
     m = R_AIASK.match(path)
     if m:
         p = _project(m.group(1))
+        data = p["data"] if p else ""
         if not p:
             raise ValueError("项目不存在")
         vid = int(body.get("vid") or 0)
@@ -2411,13 +2422,8 @@ def main() -> None:
             _rid=rid, _method=method, _path=path, _body=req.get("body")
         ) -> None:
             try:
-                if _is_lock_free(_path):
-                    # AI 请求：handler 自己只在查上下文时短暂持锁
-                    status, payload = _handle_no_lock(_method, _path, _body)
-                else:
-                    # 普通请求：整体持锁（都是毫秒级，串行不影响体验）
-                    with _db_lock:
-                        status, payload = _handle_no_lock(_method, _path, _body)
+                # ★ 所有请求真正并行（项目 data_dir 显式传参 ⇒ 无全局 ROOT）
+                status, payload = _handle_no_lock(_method, _path, _body)
             except Exception as exc:  # noqa: BLE001 —— 边车不能因为一个请求死掉
                 status, payload = 500, {
                     "ok": False,

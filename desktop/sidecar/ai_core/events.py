@@ -52,7 +52,7 @@ def _ask_events(project, vid: int, question: str, system: str = "ask"):
     ★ 上下文与草稿**逐字相同** ⇒ 先跑过草稿的项目再问，能命中前缀缓存。
     ⛔ 不缓存回答：问题的组合太多，缓存命中率极低，存了只是占地方。
     """
-    node = _gdb().get_code(context.root(), vid)
+    node = _gdb().get_code(project["data"], vid)
     if not node:
         _log("questions: node NOT FOUND vid=", vid)
         raise ValueError("节点不存在")

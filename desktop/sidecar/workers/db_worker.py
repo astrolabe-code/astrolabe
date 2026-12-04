@@ -27,7 +27,8 @@ worker → `{"id": 1, "ok": true, "data": {...}}`
 
 from __future__ import annotations
 
-import inspect
+import atexit
+from collections import OrderedDict
 import os
 import sqlite3
 import sys
@@ -86,25 +87,53 @@ def _jsonable(value):
     raise TypeError(f"db_worker: 无法通过 IPC 传递 {type(value).__name__}")
 
 
-#: 连接哨兵（core 侧没有真连接，只能传这个字符串）
-CONN_SENTINEL = "$db:conn"
+#: 连接哨兵前缀（core 侧没有真连接，传 "$db:conn:<data_dir>"）
+CONN_SENTINEL = "$db:conn:"
+#: ★ 有界连接池：最多同时打开 8 个项目的库（所有者 2026-12-04）
+#:   超过就淘汰最久未用的连接 —— ⛔ 不能无限申请，否则句柄/内存爆炸。
+_MAX_CONNS = 8
+_CONNS: "OrderedDict[str, sqlite3.Connection]" = OrderedDict()
 
-#: 本进程持有的 SQLite 连接（**只有这一个**：串行处理请求，不需要锁）
-_CONN = None
+
+def _conn_close(data_dir: str) -> None:
+    c = _CONNS.pop(data_dir, None)
+    if c is not None:
+        try:
+            c.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _conn_get(data_dir: str):
+    """按 data_dir 取连接；MRU 置尾。调用方保证 data_dir 有效。"""
+    c = _CONNS.get(data_dir)
+    if c is None:
+        raise RuntimeError(
+            f"db_worker: 项目库还没连接：{data_dir}（core 没调 store.connect）"
+        )
+    _CONNS.move_to_end(data_dir)
+    return c
+
+
+def _conn_put(data_dir: str, conn) -> str:
+    """登记一个连接；超过 _MAX_CONNS ⇒ 淘汰最久未用的。返回哨兵。"""
+    if data_dir in _CONNS:
+        _conn_close(data_dir)
+    _CONNS[data_dir] = conn
+    _CONNS.move_to_end(data_dir)
+    while len(_CONNS) > _MAX_CONNS:
+        oldest, _c = _CONNS.popitem(last=False)
+        try:
+            _c.close()
+        except Exception:  # noqa: BLE001
+            pass
+    return CONN_SENTINEL + data_dir
 
 
 def _decode(value):
-    """把 core 传来的哨兵换成**本进程的真实连接**。
-
-    ★ core 在 ipc 模式下拿到的 `CONN` 就是这个字符串 ——
-      它不能序列化一个 `sqlite3.Connection`，也没必要：
-      数据库的主人本来就是本进程。
-    """
-    global _CONN
-    if value == CONN_SENTINEL:
-        if _CONN is None:
-            raise RuntimeError("db_worker: 还没连接数据库（core 没调 connect）")
-        return _CONN
+    """把哨兵换成**本进程的真实连接**。哨兵带 data_dir ⇒ 多项目互不干扰。"""
+    if isinstance(value, str) and value.startswith(CONN_SENTINEL):
+        return _conn_get(value[len(CONN_SENTINEL):])
     if isinstance(value, list):
         return [_decode(v) for v in value]
     if isinstance(value, dict):
@@ -112,10 +141,17 @@ def _decode(value):
     return value
 
 
+def _shutdown_conns() -> None:
+    """worker 退出时关掉全部连接（⛔ 不留孤儿句柄）。"""
+    for key in list(_CONNS):
+        _conn_close(key)
+
+
+atexit.register(_shutdown_conns)
+
+
 def op_call(args: dict) -> dict:
     """按 `模块.函数` 分派一次数据调用。"""
-    global _CONN
-
     target = str(args.get("target") or "").strip()
     if "." not in target:
         raise ValueError(f"target 必须是「模块.函数」：{target!r}")
@@ -138,38 +174,16 @@ def op_call(args: dict) -> dict:
     # ★★ 连接生命周期由**本进程**负责：
     #   connect 返回哨兵（⛔ 不把真连接传出去），disconnect 真正关闭。
     if target == "store.connect":
-        if _CONN is not None:
-            try:
-                _CONN.close()
-            except Exception:  # noqa: BLE001
-                pass
-        _CONN = mod.connect(*a, **kw)
-        return {"value": CONN_SENTINEL}
+        data_dir = str(a[0] if a else kw.get("data_dir") or "")
+        if not data_dir:
+            raise ValueError("store.connect 需要 data_dir")
+        return {"value": _conn_put(data_dir, mod.connect(*a, **kw))}
 
     if target == "store.disconnect":
-        if _CONN is not None:
-            try:
-                _CONN.close()
-            except Exception:  # noqa: BLE001
-                pass
-            _CONN = None
+        data_dir = str(a[0] if a else kw.get("data_dir") or "")
+        if data_dir:
+            _conn_close(data_dir)
         return {"value": True}
-
-    # ★★ 只拦**真的需要连接**的函数。
-    #   `store.peek_root(data_dir)` 是自己开只读连接的探测函数 ——
-    #   解析前判断「这个 .astrolabe 是不是我们的」时还没 connect，
-    #   一刀切地要求 _CONN 会把它挡住（点解析就报「还没连接数据库」）。
-    #   按签名判断最准：形参里有 conn 才需要。
-    try:
-        sig = inspect.signature(fn)
-        needs_conn = any(
-            p.name == "conn" and p.default is inspect.Parameter.empty
-            for p in sig.parameters.values()
-        )
-    except (TypeError, ValueError):  # 内建函数拿不到签名 ⇒ 保守放行
-        needs_conn = False
-    if needs_conn and _CONN is None:
-        raise RuntimeError(f"db_worker: 还没连接数据库就调用 {target}")
 
     return {"value": _jsonable(fn(*a, **kw))}
 

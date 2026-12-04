@@ -373,7 +373,7 @@ def _make_tool_executor(project):
 
     def by_uid(uid: str) -> dict | None:
         try:
-            return _gdb().get_code(context.root(), int(uid))
+            return _gdb().get_code(project["data"], int(uid))
         except Exception:  # noqa: BLE001
             return None
 
@@ -387,7 +387,7 @@ def _make_tool_executor(project):
         if not name:
             return None, "需要 name 或 uid"
         try:
-            rows = _gdb().search_code(context.root(), name, 10) or []
+            rows = _gdb().search_code(project["data"], name, 10) or []
         except Exception:  # noqa: BLE001
             rows = []
         if not rows:
@@ -411,7 +411,7 @@ def _make_tool_executor(project):
 
     def note_body(rel_path: str, limit: int = 800) -> str:
         try:
-            _meta, txt = _nf().read_file(os.path.join(context.root(), str(rel_path or "")))
+            _meta, txt = _nf().read_file(os.path.join(project["data"], str(rel_path or "")))
             return " ".join(str(txt or "").split())[:limit]
         except Exception:  # noqa: BLE001
             return "（读不到正文）"
@@ -424,7 +424,7 @@ def _make_tool_executor(project):
             if why:
                 return why
             try:
-                rows = _gdb().raw_query(context.root(), query)
+                rows = _gdb().raw_query(project["data"], query)
             except Exception as exc:  # noqa: BLE001
                 return f"查询失败：{exc}"
             if not rows:
@@ -467,7 +467,7 @@ def _make_tool_executor(project):
                 return err
             vid = int(node.get("vid") or 0)
             try:
-                boards = [b for b in _bd().list_boards(context.root()) if int(b.get("vid") or 0) == vid]
+                boards = [b for b in _bd().list_boards(project["data"]) if int(b.get("vid") or 0) == vid]
             except Exception as exc:  # noqa: BLE001
                 return f"读白板失败：{exc}"
             if not boards:
@@ -481,7 +481,7 @@ def _make_tool_executor(project):
                 pass
             out = []
             for b in boards[:5]:
-                data = _bd().load(context.root(), str(b.get("id") or "")) or {}
+                data = _bd().load(project["data"], str(b.get("id") or "")) or {}
                 ids = [int(x) for x in (data.get("board") or []) if str(x).isdigit()]
                 names = [titles.get(i) or f"笔记 {i}" for i in ids[:20]]
                 out.append(

@@ -271,6 +271,16 @@ def _is_lock_free_ai(path: str) -> bool:
         )
     )
 
+def _is_lock_free(path: str) -> bool:
+    """★ 免 db_lock 的请求：AI（handler 自己控锁）+ 取消扫描（纯内存）。
+
+    所有者 2026-12-04：「取消扫描必须能响应」。
+    建项目持 _db_lock 扫描 30 秒 ⇒ 取消请求若也要拿锁就永远进不来。
+    取消 handler 只 set 一个 threading.Event，不碰数据库 ⇒ 免锁安全。
+    """
+    return _is_lock_free_ai(path) or str(path).endswith("/scan-cancel/")
+
+
 
 # ★ 非流式请求的线程池：主循环只负责读 stdin 和分派，⛔ 不再同步等 handle
 _REQ_POOL = ThreadPoolExecutor(max_workers=8)
@@ -388,18 +398,18 @@ def _freeze_source(data_dir: str, root: str, cancel: threading.Event) -> dict:
     try:
         for batch, batch_stats in scan_snapshot.scan_source_dir(root, cancel=cancel):
             if cancel.is_set():
-                snapshot.rollback(data_dir)
-                return {"cancelled": True}
+                break                       # ★ 用户取消 ⇒ 停止扫描
             snapshot.write_batch(data_dir, batch)
             stats.update(batch_stats)
-        if cancel.is_set():
-            snapshot.rollback(data_dir)
-            return {"cancelled": True}
+        # ★★ 取消 / 正常 / 异常 ⇒ 都 commit 已写入的部分。
+        #   所有者 2026-12-04：「已经写进去的不要管，回滚不知道还要有什么 bug，
+        #   分批写入不是原子性的」；下次扫描 begin() 会 DELETE 清掉重写。
+        cancelled = cancel.is_set()
         snapshot.commit(data_dir, stats)
-        _log("snapshot: built", stats)
-        return stats
+        return {"cancelled": cancelled, **stats}
     except Exception:
-        snapshot.rollback(data_dir)
+        # 异常也提交（不留未结束事务堵住下次 begin）；让调用方看到错误
+        snapshot.commit(data_dir, stats)
         raise
 
 
@@ -758,10 +768,14 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             finally:
                 with _SCAN_LOCK:
                     _SCAN_CANCELS.pop(entry["ref"], None)
-            if ev.is_set():
-                # 用户取消 ⇒ 项目行已落库，但快照没写 ⇒ 项目不可用，删掉记录
-                projectstore.remove(entry["ref"])
-                return 499, {"ok": False, "code": "scan_cancelled", "error": "已取消扫描"}
+            if snap_stats.get("cancelled"):
+                # ★ 用户取消扫描 ⇒ 项目保留；已写入的源码留在库里，
+                #   下次重新扫描 begin() 会先 DELETE 清掉重写（所有者决定）。
+                _log("snapshot: scan cancelled", entry["ref"])
+                return ok({
+                    "project": dict(projectstore.get(entry["ref"]) or entry),
+                    "scan_cancelled": True,
+                })
             try:
                 _activate(entry)
             except Exception as exc:  # noqa: BLE001
@@ -2397,7 +2411,7 @@ def main() -> None:
             _rid=rid, _method=method, _path=path, _body=req.get("body")
         ) -> None:
             try:
-                if _is_lock_free_ai(_path):
+                if _is_lock_free(_path):
                     # AI 请求：handler 自己只在查上下文时短暂持锁
                     status, payload = _handle_no_lock(_method, _path, _body)
                 else:

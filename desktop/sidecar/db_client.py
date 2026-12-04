@@ -213,6 +213,14 @@ class SnapshotAPI:
         return _call("snapshot", "export", args, kwargs)
 
 
+    def list_paths(self, *args, **kwargs):
+        return _call("snapshot", "list_paths", args, kwargs)
+
+
+    def read_text(self, *args, **kwargs):
+        return _call("snapshot", "read_text", args, kwargs)
+
+
 
 class StoreAPI:
     """`store` 的跨进程接口（每个方法 = 一次 IPC 调用）。

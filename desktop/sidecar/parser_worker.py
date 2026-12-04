@@ -44,16 +44,26 @@ def op_parse(args: dict) -> dict:
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"解析器不可用：{type(exc).__name__}: {exc}") from exc
 
-    root = str(args.get("root") or "").strip()
-    if not root:
-        raise ValueError("缺少源码目录")
-    if not os.path.isdir(root):
-        raise ValueError(f"源码目录不存在：{root}")
+    # ★★ GitHub 模式：parser 不读磁盘源码，向 db worker 要数据
+    #   ① list_paths(data_dir)    —— 列目录（过滤已在冻结时做完）
+    #   ② read_text(data_dir,rel) —— 逐个取文件
+    data_dir = str(args.get("data_dir") or "").strip()
+    if not data_dir:
+        raise ValueError("缺少数据目录（snapshot.db 所在位置）")
+
+    import db_client
+
+    paths = db_client.snapshot.list_paths(data_dir)
+    if not paths:
+        raise ValueError("源码快照里没有可解析的文件")
+
+    def read_one(rel: str) -> str:
+        return str(db_client.snapshot.read_text(data_dir, rel) or "")
 
     max_seconds = args.get("max_seconds")
     if max_seconds:
-        return parser_bridge.parse_project(root, max_seconds=float(max_seconds))
-    return parser_bridge.parse_project(root)
+        return parser_bridge.parse_sources(paths, read_one, max_seconds=float(max_seconds))
+    return parser_bridge.parse_sources(paths, read_one)
 
 
 HANDLERS = {"parse": op_parse}

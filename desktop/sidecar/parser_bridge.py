@@ -23,6 +23,8 @@ unresolved#include#<x>   按文件名/模块名分层匹配，唯一才连
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import os
 import sys
 
@@ -196,6 +198,98 @@ def parse_project(
         max_total_bytes=max_total_bytes,
     )
 
+    return _finalize(result, scan)
+
+
+def parse_sources(
+    paths: list[str],
+    read_text,                      # Callable[[str], str] —— 按路径取正文（db_client.snapshot.read_text）
+    max_files: int = 20000,
+    max_seconds: float | None = 120.0,
+    max_total_bytes: int = 256 << 20,
+) -> dict:
+    """★ 解析**已冻结的源码**（GitHub 模式）。
+
+    调用方（parser worker）：
+      ① `snapshot.list_paths(data_dir)` 拿到路径列表；
+      ② 对每个路径调 `read_text(path)` 取正文。
+
+    ⚠ 这里**只做语言判定 + tree-sitter 解析** ——
+      扫描 / 过滤 / 大小限制/ 二进制判定**全在 snapshot.build 时做完了**，
+      ⛔ 不重复。
+    """
+    import time
+
+    from codeparser.base import ParseResult
+    from codeparser.registry import build_parsers, detect_lang
+    from codeparser.scanner import ScanStats
+
+    merged = ParseResult()
+    stats = ScanStats()
+    t_end = (time.monotonic() + max_seconds) if max_seconds else None
+    stats.deadline_at = t_end or 0.0
+    parsers = build_parsers()
+
+    # ★ C++ 项目里 .h 要按 cpp 解析（这是**解析口径**，不属于扫描过滤）
+    cpp_project = any(
+        str(Path(p).suffix).lower() in {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
+        for p in paths
+    )
+
+    read_bytes = 0
+    total = min(len(paths), max_files)
+    for idx, rel in enumerate(paths[:max_files], start=1):
+        if t_end is not None and time.monotonic() > t_end:
+            stats.stop_reason = f"超过时间预算，剩余 {total - idx + 1} 个文件未处理"
+            break
+
+        lang = detect_lang(rel)
+        if lang == "c" and cpp_project and str(Path(rel).suffix).lower() == ".h":
+            lang = "cpp"
+        parser = parsers.get(lang) if lang else None
+        if parser is None:
+            stats.skip(f"无解析器:{lang or 'unknown'}")
+            continue
+
+        try:
+            src = str(read_text(rel) or "")
+        except Exception as exc:  # noqa: BLE001
+            merged.errors.append(f"读取失败 {rel}：{exc}")
+            stats.skip("读取失败")
+            continue
+
+        raw = src.encode("utf-8")
+        read_bytes += len(raw)
+        if read_bytes > max_total_bytes:
+            stats.stop_reason = "累计读取超过上限"
+            break
+
+        set_timeout = getattr(parser, "set_parse_timeout", None)
+        if set_timeout is not None:
+            try:
+                set_timeout(5.0)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            one = parser.parse(raw, rel)
+        except ValueError:
+            stats.skip("单文件解析超时")
+            continue
+        if getattr(parser, "last_timed_out", False):
+            stats.skip("单文件解析超时")
+            continue
+        merged.nodes.extend(one.nodes)
+        merged.edges.extend(one.edges)
+        merged.fields.extend(getattr(one, "fields", []) or [])
+        if len(merged.errors) < 200:
+            merged.errors.extend(one.errors)
+
+    stats.files_parsed = total
+    stats.files_seen = len(paths)
+    return _finalize(merged, stats)
+
+
+def _finalize(result, scan) -> dict:
     # ★★ 类外定义归位（C++: `void C::f(){}` 挂回 C 下）—— 两版共用同一份规则 ⚠
     #   必须在这里做：类在 .h、方法在 .cc ⇒ 只有整项目解析完才查得到那个类
     _deadline = getattr(scan, "deadline_at", 0.0) or None

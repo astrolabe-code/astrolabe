@@ -240,6 +240,36 @@ def build(data_dir: str, root: str) -> dict:
 # ---------------------------------------------------------------- 读取
 
 
+def list_paths(data_dir: str) -> list[str]:
+    """★ 列出所有**可解析候选文件的路径**（GitHub 的「列目录」）。
+
+    只返回路径，**不返回正文** —— 调用方（parser）再按路径逐个 read_text。
+    过滤已经在 build 时做完（kind / 大小 / 目录），这里是纯索引查询。
+    """
+    c = connect(data_dir)
+    try:
+        return [
+            r[0]
+            for r in c.execute(
+                "SELECT path FROM src_file WHERE kind = 'text' ORDER BY path"
+            )
+        ]
+    finally:
+        c.close()
+
+
+def read_text(data_dir: str, rel: str) -> str:
+    """按路径取**一个文件的正文**（GitHub 的「取单个文件」）。"""
+    c = connect(data_dir)
+    try:
+        r = c.execute(
+            "SELECT text FROM src_file WHERE path = ? AND kind = 'text'", (str(rel),)
+        ).fetchone()
+    finally:
+        c.close()
+    return str(r["text"] or "") if r else ""
+
+
 def read(data_dir: str, rel: str) -> dict:
     """从快照读一个文件，返回与 `source.read` 同形状的结果。
 

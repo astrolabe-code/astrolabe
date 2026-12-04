@@ -508,20 +508,16 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         # ★★ 解析在独立进程（tree-sitter 是 C 扩展、CPU 密集）
         #   core ⛔ 不再 import parser_bridge：缺依赖时由 worker 回报中文错误
 
-        # ★★★ 源码**冻结**必须先做（所有者 2026-12-03：「项目源码不允许修改一点，
-        #   完全定死」）—— 即使后面图库/解析失败，源码也已经定下来了。
-        #   首次解析：把磁盘源码一次性写进 snapshot.db；
-        #   重新解析：从 snapshot 导出到临时目录给 parser —— ⛔ 绝不读磁盘源码。
-        tmp_root = None
+        # ★★★ 源码在建项目时就已冻结进 snapshot.db
+        #   （所有者 2026-12-03：「项目源码不允许修改一点，完全定死」）
+        #   ⚠ 这里**绝不读磁盘源码** —— 否则改了源码再重新解析，
+        #     图按新源码建、笔记/源码查看还是旧快照，就成了两份真相。
         try:
             snap_meta = snapshot.meta(ROOT)
             if not snap_meta.get("file_count"):
-                st_snap = snapshot.build(ROOT, p["root"])
-                _log("snapshot: built", st_snap)
-            else:
-                _log("snapshot: already frozen", snap_meta.get("file_count"), "files")
+                return bad("源码快照不存在，无法解析（请重新导入项目）", 500)
         except Exception as exc:  # noqa: BLE001
-            return bad(f"冻结源码失败：{exc}", 500)
+            return bad(f"读取源码快照失败：{exc}", 500)
 
         # ★★★ 重新解析是**修复手段**，不是日常操作（所有者 2026-10-29）⚠
         #   「只有解析出错了、没出完整的图，才能重新解析」
@@ -541,25 +537,15 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 ),
             }
 
+        # ★★ 每次解析都从**冻结快照**导出到临时目录给 parser
+        # ★★ GitHub 模式：只把 data_dir 给 parser，
+        #   它自己向 db worker 列目录 + 逐个取文件 —— ⛔ 不再导出临时目录
         try:
-            if tmp_root is None:
-                # 首次解析：此时磁盘源码 = 刚冻结的内容，可以直接给 parser
-                parse_root = p["root"]
-            else:
-                parse_root = tmp_root
-            res = _PARSER_WORKER.request("parse", {"root": parse_root})
+            res = _PARSER_WORKER.request("parse", {"data_dir": ROOT})
         except Exception as exc:  # noqa: BLE001
             msg = str(exc)
             code = 501 if "解析器不可用" in msg else 500
             return bad(msg, code)
-        finally:
-            if tmp_root:
-                try:
-                    import shutil
-
-                    shutil.rmtree(tmp_root, ignore_errors=True)
-                except Exception:  # noqa: BLE001
-                    pass
         st = res["stats"]
         # ★★ 什么算「解析成功、图完整」：出节点 且 没有解析错误 ⚠
         #   ⇒ 不满足就置 failed，**写笔记会被拒**（见下面 POST notes 的门槛）

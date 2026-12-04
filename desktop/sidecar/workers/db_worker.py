@@ -27,7 +27,6 @@ worker → `{"id": 1, "ok": true, "data": {...}}`
 
 from __future__ import annotations
 
-import importlib
 import inspect
 import os
 import sqlite3
@@ -35,7 +34,36 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import worker_host  # noqa: E402
+from workers import worker_host  # noqa: E402
+
+# ★★ 显式注册表（标准 RPC 做法，对齐 gRPC / Flask / xmlrpc.server）
+#   protocol 里的 "store" 等字符串**不变**（db_client 208 个方法不用动），
+#   只在这里做「字符串 → 模块」的一次显式映射。
+#   ✅ PyInstaller 静态分析看得见 ⇒ 不会再漏 hiddenimports（踩过 gstore/board 的坑）
+#   ✅ 划分子目录时只改这里的 import，协议字符串不变
+from notes import board  # noqa: E402
+from parsing import graphdb  # noqa: E402
+from data import gstore  # noqa: E402
+from notes import imitation  # noqa: E402
+from parsing import indexer  # noqa: E402
+from notes import links  # noqa: E402
+from notes import notefile  # noqa: E402
+from data import snapshot  # noqa: E402
+from notes import source  # noqa: E402
+from data import store  # noqa: E402
+
+MODULES = {
+    "board": board,
+    "graphdb": graphdb,
+    "gstore": gstore,
+    "imitation": imitation,
+    "indexer": indexer,
+    "links": links,
+    "notefile": notefile,
+    "snapshot": snapshot,
+    "source": source,
+    "store": store,
+}
 
 
 def _jsonable(value):
@@ -95,7 +123,9 @@ def op_call(args: dict) -> dict:
     if fn_name.startswith("_"):
         raise ValueError(f"不允许调用私有函数：{target}")
 
-    mod = importlib.import_module(mod_name)
+    mod = MODULES.get(mod_name)
+    if mod is None:
+        raise ValueError(f"未知数据模块：{mod_name}")
     fn = getattr(mod, fn_name, None)
     if not callable(fn):
         raise AttributeError(f"{mod_name} 没有函数 {fn_name}")

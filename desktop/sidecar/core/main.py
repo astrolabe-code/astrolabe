@@ -39,13 +39,13 @@ import queue
 from concurrent.futures import ThreadPoolExecutor
 import urllib.parse
 
-import autotitle
-import filefilter
-import library
+from notes import autotitle
+from parsing import filefilter
+from data import library
 # ★★ 数据访问全部走代理（拆 db 进程第 2 步）：
 #   local 模式 = 直调本模块（行为与直接 import 完全一致）；
 #   ipc 模式 = 转发给 db_worker，core 不再持有任何数据库句柄。
-from db_client import (
+from data.db_client import (
     board,
     snapshot,
     gstore as projectstore,   # ★ 项目清单搬到全局库（程序数据目录），接口同名
@@ -59,9 +59,9 @@ from db_client import (
 )
 import ai_core.client as ai
 
-import contextpack
-import qa
-import worker_host
+from parsing import contextpack
+from notes import qa
+from workers import worker_host
 from ai_core.events import _ask_events
 from ai_core.concepts_prompt import build_concepts_messages, clean_concepts
 from ai_core.log import _log
@@ -288,7 +288,7 @@ def _shutdown_workers() -> None:
             pass
     # ★ db worker 由 db_client 持有
     try:
-        import db_client
+        from data import db_client
 
         db_client.shutdown()
     except Exception:  # noqa: BLE001
@@ -2292,7 +2292,7 @@ def main() -> None:
             import importlib
 
             name = arg.split("=", 1)[1].strip()
-            mod = importlib.import_module(f"{name}_worker")
+            mod = importlib.import_module(f"workers.{name}_worker")
             mod.main()
             return
 

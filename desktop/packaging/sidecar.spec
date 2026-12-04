@@ -3,7 +3,7 @@
 
 ## 打什么
 
-```\ndesktop/sidecar/main.py            ← 入口（stdio 协议）\n  ├─ stores/library/notefile/...   ← 我们自己的数据层\n  ├─ codeparser/                   ← 解析器（sidecar 独立副本，纯 Python + tree-sitter）\n  └─ graph/identity.py · kinds.py  ← vid 算法（sidecar 独立副本，⛔ 不含 Django）\n ```\n *
+```\ndesktop/sidecar/core/main.py       ← 入口（stdio 协议）\n  ├─ stores/library/notefile/...   ← 我们自己的数据层\n  ├─ codeparser/                   ← 解析器（sidecar 独立副本，纯 Python + tree-sitter）\n  └─ graph/identity.py · kinds.py  ← vid 算法（sidecar 独立副本，⛔ 不含 Django）\n ```\n *
 ## 为什么必须显式写 `hiddenimports`
 
 ```\n * tree_sitter_* 是**二进制扩展**，且 `codeparser/registry.py` 里是 try/except 导入\n *   ⇒ PyInstaller 的静态分析看不出来，漏掉就变成\n *     "打包成功、运行时说没有解析器"（⚠ 最坑的一种失败）\n ```\n *
@@ -72,32 +72,32 @@ HIDDEN = [
     "codeparser.langs.java",
     "codeparser.queryparser",
     # 我们自己按目录名 import 的模块
-    "library",
-    "gstore",      # ★ 全局库（项目清单在程序数据目录）— importlib 动态加载，必须显式写
-    "board",       # ★ 白板 — 同上（db_client 按模块名转发）
-    "store",
-    "snapshot",
-    "notefile",
-    "imitation",
-    "worker_host",
-    "db_client",
-    "db_worker",
-    "ai_worker",
-    "parser_worker",
-    "recommend_worker",
-    "graph_algo",
-    "indexer",
+    "data.library",
+    "data.gstore",      # ★ 全局库（项目清单在程序数据目录）— importlib 动态加载，必须显式写
+    "notes.board",       # ★ 白板 — 同上（db_client 按模块名转发）
+    "data.store",
+    "data.snapshot",
+    "notes.notefile",
+    "notes.imitation",
+    "workers.worker_host",
+    "data.db_client",
+    "workers.db_worker",
+    "workers.ai_worker",
+    "workers.parser_worker",
+    "workers.recommend_worker",
+    "parsing.graph_algo",
+    "parsing.indexer",
     "autotitle",
-    "parser_bridge",
+    "parsing.parser_bridge",
     "paths",
-    "filefilter",
+    "parsing.filefilter",
     "projectstore",
     # code viewer: file tree / source read
-    "source",
+    "notes.source",
     # 卡片盒的链（深入 / 参见）
-    "links",
+    "notes.links",
     # ★ 图库：拓扑真相（LadybugDB 的二进制由 collect_all 收集）
-    "graphdb",
+    "parsing.graphdb",
     # ★★ AI 内核：main.py 用 `import ai_core.client as ai` 静态可见，
     #    但它下面的 settings/models/provider 是同一包内的兄弟模块，
     #    加上 openai SDK 内部有动态 import 与版本元数据 ⇒ 必须显式列出
@@ -121,7 +121,7 @@ HIDDEN = [
 ]
 
 a = Analysis(
-    [os.path.join(SIDECAR_DIR, "main.py")],
+    [os.path.join(SIDECAR_DIR, "core", "main.py")],
     pathex=[SIDECAR_DIR],
     binaries=LB_BINARIES,
     # ★★ 查询文件必须打进去 —— 运行时按 `codeparser/queries/*.scm` 相对路径读

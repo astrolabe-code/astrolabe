@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import threading
 
-import source  # 按扩展名推断语言（与读源码时同一份表）
+from notes import source  # 按扩展名推断语言（与读源码时同一份表）
 
 _lock = threading.Lock()
 _cache: dict[str, tuple] = {}

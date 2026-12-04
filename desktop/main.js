@@ -51,7 +51,7 @@ const SIDECAR_CMD = IS_PACKAGED
     : 'python3'
 const SIDECAR_ARGS = IS_PACKAGED
   ? []
-  : [path.join(__dirname, 'sidecar', 'main.py')]
+  : [path.join(__dirname, 'sidecar', 'core', 'main.py')]
 
 /**
  * ★★ 绿色版的核心一行（`D…`）——
@@ -76,6 +76,8 @@ const SMOKE_APIS = new Set()
 let sidecar = null
 let seq = 0
 const pending = new Map()
+
+const SIDECAR_LOG = path.join(DATA_DIR, 'sidecar.log')
 
 function startSidecar() {
   sidecar = spawn(SIDECAR_CMD, SIDECAR_ARGS, {
@@ -123,7 +125,16 @@ function startSidecar() {
     }
   })
 
-  sidecar.stderr.on('data', (d) => console.error('[sidecar]', d.toString().slice(0, 400)))
+  // ★★ 边车 stderr 落盘：打包版没有终端，用户看不到日志就无从排查
+  sidecar.stderr.on('data', (d) => {
+    const text = d.toString()
+    console.error('[sidecar]', text.slice(0, 400))
+    try {
+      fs.appendFileSync(SIDECAR_LOG, `[${new Date().toISOString()}] ${text}`)
+    } catch {
+      /* 日志写不了不影响主流程 */
+    }
+  })
 
   sidecar.on('exit', (code) => {
     // ⚠ 边车挂了 ⇒ 所有挂起的请求都要 reject，否则界面永远转圈
@@ -204,11 +215,19 @@ function registerProtocol() {
       if (
         p.startsWith('/api/ai/stream') ||
         /\/ai\/(ask|draft|questions)\/$/.test(p)  // ★ questions 也走 SSE
-      ) {
+        ) {
+          console.error('[stream] 走流式：', p)
         const enc = new TextEncoder()
         const stream = new ReadableStream({
           start(controller) {
             const push = (obj) => {
+              // ★★ 每个流事件落盘：分清「后端没发」还是「前端没收到」
+              try {
+                fs.appendFileSync(
+                  SIDECAR_LOG,
+                  `[${new Date().toISOString()}] [forward] ${JSON.stringify(obj).slice(0, 500)}\n`,
+                )
+              } catch { /* ignore */ }
               try {
                 controller.enqueue(enc.encode(JSON.stringify(obj) + '\n'))
               } catch {

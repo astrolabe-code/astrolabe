@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ai_core.client as ai  # noqa: E402
 from ai_core.client import CancelledError  # noqa: E402
-import worker_host  # noqa: E402
+from workers import worker_host  # noqa: E402
 from ai_core.provider import reset_clients  # noqa: E402
 
 

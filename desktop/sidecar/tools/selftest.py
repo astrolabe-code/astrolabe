@@ -118,7 +118,7 @@ def main() -> None:
         check("节点列表", len(r["body"]["data"]["items"]) > 0)
 
         # ★★ 文件过滤（.gitignore / 隐藏项 / node_modules）—— 移植所有者那份规则
-        import filefilter
+        from parsing import filefilter
 
         gitdir = os.path.join(TMP, "filt")
         os.makedirs(os.path.join(gitdir, "generated"), exist_ok=True)

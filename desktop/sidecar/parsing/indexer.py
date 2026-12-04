@@ -24,8 +24,8 @@ import os
 import sqlite3
 import time
 
-import notefile
-import store
+from notes import notefile
+from data import store
 
 NOTES = "notes"
 

@@ -34,7 +34,7 @@ import json
 import os
 import tempfile
 
-import library
+from data import library
 
 
 class LinkError(Exception):

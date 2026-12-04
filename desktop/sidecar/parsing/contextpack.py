@@ -47,8 +47,8 @@ from __future__ import annotations
 import os
 import re
 
-import graphdb
-import snapshot
+from parsing import graphdb
+from data import snapshot
 
 #: 单个节点最多给多少行（超过就截，并在返回里标记）
 MAX_NODE_LINES = 200

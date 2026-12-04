@@ -202,6 +202,17 @@ class Filter:
             return True
         return self.ignored(rel)
 
+    def snapshot_file(self, rel: str) -> bool:
+        """★★ 快照专用的文件判定：**只**排除隐藏项与 .gitignore。
+
+        ⚠ 不判扩展名 / 不判大小 —— 那两件事由 snapshot._classify() 做
+          （图片/字体/非UTF8/超大文件都要留占位，不是「跳过」）。
+        """
+        if os.path.basename(rel).startswith("."):
+            return True
+        return self.ignored(rel)
+
+
     def stat_ok(self, abs_path: str) -> bool:
         """软链 / 超大文件
 
@@ -271,6 +282,58 @@ def iter_code_files(
                     if count > max_files:
                         return
                     yield rel, size
+        except OSError:
+            continue
+
+
+def iter_snapshot_files(
+    root: str,
+    max_files: int = 200_000,
+    max_depth: int = 64,
+    cancel=None,                  # threading.Event；个人版用「用户主动中断」替代超时
+):
+    """★★ 给 snapshot 冻结用的**全文件扫描**（复用你的 ignore.py 规则）。
+
+    `iter_code_files` 只产出「代码文件」（扩展名白名单 + 300KB），
+    但快照要收**所有**文件 —— 二进制保真、超大留占位。
+    ⇒ 这里只做目录遍历 / 隐藏项 / 软链 / .gitignore 过滤，
+      类型判定交给调用方 `_classify()`。
+
+    yield `(rel_path, abs_path, size)`（排序过，可复现）
+    """
+    root = os.path.abspath(root)
+    flt = Filter(root, max_file_size=10 * 1024 * 1024)
+    stack: list[tuple[str, str]] = [(root, "")]
+    count = 0
+    while stack:
+        cur, rel_dir = stack.pop()
+        if rel_dir and rel_dir.count("/") + 1 >= max_depth:
+            continue
+        try:
+            with os.scandir(cur) as entries:
+                for e in sorted(entries, key=lambda x: x.name):
+                    if cancel is not None and cancel.is_set():
+                        return
+                    if e.is_symlink():
+                        continue
+                    rel = (f"{rel_dir}/{e.name}" if rel_dir else e.name).replace(os.sep, "/")
+                    if e.is_dir(follow_symlinks=False):
+                        if flt.skip_dir(e.name, rel):
+                            continue
+                        stack.append((e.path, rel))
+                        continue
+                    if not e.is_file(follow_symlinks=False):
+                        continue
+                    if flt.snapshot_file(rel):
+                        continue
+                    try:
+                        size = os.lstat(e.path).st_size
+                    except OSError:
+                        continue
+                    count += 1
+                    if count > max_files:
+                        return
+                    yield rel, e.path, size
         except OSError:
             continue
 

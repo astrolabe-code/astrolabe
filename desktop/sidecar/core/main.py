@@ -60,6 +60,7 @@ from data.db_client import (
 import ai_core.client as ai
 
 from parsing import contextpack
+from parsing import scan_snapshot
 from notes import qa
 from workers import worker_host
 from ai_core.events import _ask_events
@@ -378,6 +379,28 @@ def _split_query(path: str) -> tuple[str, dict]:
     pure, qs = path.split("?", 1)
     q = urllib.parse.parse_qs(qs)
     return pure, {k: v[0] for k, v in q.items()}
+
+
+def _freeze_source(data_dir: str, root: str, cancel: threading.Event) -> dict:
+    """core 扫描源码 → db worker 分批写库（一个事务，可回滚）。"""
+    snapshot.begin(data_dir)
+    stats = {"files": 0, "text": 0, "binary": 0, "skipped": 0, "bytes": 0}
+    try:
+        for batch, batch_stats in scan_snapshot.scan_source_dir(root, cancel=cancel):
+            if cancel.is_set():
+                snapshot.rollback(data_dir)
+                return {"cancelled": True}
+            snapshot.write_batch(data_dir, batch)
+            stats.update(batch_stats)
+        if cancel.is_set():
+            snapshot.rollback(data_dir)
+            return {"cancelled": True}
+        snapshot.commit(data_dir, stats)
+        _log("snapshot: built", stats)
+        return stats
+    except Exception:
+        snapshot.rollback(data_dir)
+        raise
 
 
 def _project(ref: str):
@@ -726,12 +749,19 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 "p_",
             )
             # ★★ 建项目时**立即冻结源码**（所有者：源码完全定死）
-            #   ⛔ 不等 parse —— 用户建完就想能看源码 / 传项目
+            #   core 侧扫描（可中断）→ 分批发给 db worker 写库
+            ev = threading.Event()
+            with _SCAN_LOCK:
+                _SCAN_CANCELS[entry["ref"]] = ev
             try:
-                snap_stats = snapshot.build(data_home, code_root)
-                _log("snapshot: built at create", snap_stats)
-            except Exception as exc:  # noqa: BLE001
-                return bad(f"冻结源码失败：{exc}", 500)
+                snap_stats = _freeze_source(data_home, code_root, ev)
+            finally:
+                with _SCAN_LOCK:
+                    _SCAN_CANCELS.pop(entry["ref"], None)
+            if ev.is_set():
+                # 用户取消 ⇒ 项目行已落库，但快照没写 ⇒ 项目不可用，删掉记录
+                projectstore.remove(entry["ref"])
+                return 499, {"ok": False, "code": "scan_cancelled", "error": "已取消扫描"}
             try:
                 _activate(entry)
             except Exception as exc:  # noqa: BLE001
@@ -921,6 +951,16 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 "curateLog": store.curate_history(CONN, 30),
             }
         )
+
+    # ★★ 用户主动中断源码扫描（个人版不用时间超时）
+    m = re.match(r"^/api/projects/([^/]+)/scan-cancel/$", path)
+    if m and method == "POST":
+        with _SCAN_LOCK:
+            ev = _SCAN_CANCELS.get(m.group(1))
+        if ev is None:
+            return bad("这个项目没有在扫描", 404)
+        ev.set()
+        return ok({"cancelled": True})
 
     m = R_PROJECT.match(path)
     if m:
@@ -2251,6 +2291,11 @@ _out_queue: "queue.Queue[dict]" = queue.Queue()
 #   上限 4：超出的请求**在主循环排队**（背压），而不是堆一堆线程
 #   —— 每个线程还会经 db worker 的串行队列查图，开太多只是一起堵。
 _STREAM_SLOTS = threading.BoundedSemaphore(4)
+
+# ★★ 源码冻结扫描的「用户主动中断」（个人版不需要时间超时）
+#   key = 项目 ref；value = Event。取消请求只 set event，不碰 db worker。
+_SCAN_CANCELS: dict[str, threading.Event] = {}
+_SCAN_LOCK = threading.Lock()
 
 
 def _stdout_writer() -> None:

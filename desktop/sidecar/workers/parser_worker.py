@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -66,13 +67,63 @@ def op_parse(args: dict) -> dict:
     return parser_bridge.parse_sources(paths, read_one)
 
 
-HANDLERS = {"parse": op_parse}
+# ★★ 源码扫描的取消表（scan_id → Event；所有者：用户主动中断代替超时）
+_scans: dict[str, threading.Event] = {}
+_scans_lock = threading.Lock()
+
+
+def op_scan(args: dict, emit) -> None:
+    """流式扫描源码目录，每 ~20MB 发一批给 core（core 再转给 db worker 写库）。
+
+    ⚠ 这是**建项目时唯一需要读磁盘**的地方，从 core 移到这里 ——
+      core 从此零磁盘访问，只做调度。
+    """
+    from parsing import scan_snapshot
+
+    root = str(args.get("root") or "").strip()
+    scan_id = str(args.get("scan_id") or "")
+    if not root or not os.path.isdir(root):
+        raise ValueError(f"源码目录不存在：{root}")
+
+    ev = threading.Event()
+    with _scans_lock:
+        _scans[scan_id] = ev
+    try:
+        for batch, batch_stats in scan_snapshot.scan_source_dir(root, cancel=ev):
+            if ev.is_set():
+                break
+            # ★ 二进制的 blob 是 bytes —— msgpack 原生支持，不用 base64！
+            emit({"batch": batch, "stats": dict(batch_stats)})
+    finally:
+        with _scans_lock:
+            _scans.pop(scan_id, None)
+        if ev.is_set():
+            emit({"cancelled": True})
+
+
+def op_scan_cancel(args: dict) -> dict:
+    scan_id = str(args.get("scan_id") or "")
+    with _scans_lock:
+        ev = _scans.get(scan_id)
+    if ev is None:
+        return {"found": False}
+    ev.set()
+    return {"found": True}
+
+
+op_scan.streaming = True      # ★ 告诉 serve：这是流式 handler
+
+HANDLERS = {
+    "parse": op_parse,
+    "scan": op_scan,
+    "scan_cancel": op_scan_cancel,
+}
 
 
 def main() -> None:
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    worker_host.serve(HANDLERS)
+    worker_host.serve(HANDLERS, workers=2)
 
 
 if __name__ == "__main__":

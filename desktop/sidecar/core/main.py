@@ -60,7 +60,6 @@ from data.db_client import (
 import ai_core.client as ai
 
 from parsing import contextpack
-from parsing import scan_snapshot
 from workers import worker_host
 from ai_core.events import _ask_events
 from ai_core.concepts_prompt import build_concepts_messages, clean_concepts
@@ -379,23 +378,37 @@ def _split_query(path: str) -> tuple[str, dict]:
 
 
 def _freeze_source(data_dir: str, root: str, cancel: threading.Event) -> dict:
-    """core 扫描源码 → db worker 分批写库（一个事务，可回滚）。"""
+    """★ 调度：parser worker 扫磁盘 → core 转发 → db worker 写库。
+
+    core 自己**不碰磁盘**（所有者 2026-12-04）：
+      parser 扫出的每批通过 msgpack 帧发给 core，core 原样转给 db worker。
+    """
+    import secrets
+
+    scan_id = "s_" + secrets.token_hex(8)
     snapshot.begin(data_dir)
     stats = {"files": 0, "text": 0, "binary": 0, "skipped": 0, "bytes": 0}
+    cancelled = False
     try:
-        for batch, batch_stats in scan_snapshot.scan_source_dir(root, cancel=cancel):
-            if cancel.is_set():
-                break                       # ★ 用户取消 ⇒ 停止扫描
-            snapshot.write_batch(data_dir, batch)
-            stats.update(batch_stats)
+        for ev in _PARSER_WORKER.stream(
+            "scan", {"root": root, "scan_id": scan_id}, timeout=600
+        ):
+            if cancel.is_set() and not cancelled:
+                # ★ 用户取消 ⇒ 发 op 给 parser（它的 Event 在进程内）
+                _PARSER_WORKER.request("scan_cancel", {"scan_id": scan_id})
+                cancelled = True
+            if ev.get("cancelled"):
+                cancelled = True
+                continue
+            batch = ev.get("batch")
+            if batch is not None:
+                snapshot.write_batch(data_dir, batch)   # ← 转发给 db worker
+                stats.update(ev.get("stats") or {})
         # ★★ 取消 / 正常 / 异常 ⇒ 都 commit 已写入的部分。
-        #   所有者 2026-12-04：「已经写进去的不要管，回滚不知道还要有什么 bug，
-        #   分批写入不是原子性的」；下次扫描 begin() 会 DELETE 清掉重写。
-        cancelled = cancel.is_set()
+        #   下次扫描 begin() 会 DELETE 清掉重写。
         snapshot.commit(data_dir, stats)
         return {"cancelled": cancelled, **stats}
     except Exception:
-        # 异常也提交（不留未结束事务堵住下次 begin）；让调用方看到错误
         snapshot.commit(data_dir, stats)
         raise
 

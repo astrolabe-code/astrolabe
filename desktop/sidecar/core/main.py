@@ -2011,10 +2011,8 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             for _ in range(50):
                 ref = secrets.token_hex(6)      # 12 位十六进制
                 rel = f"notes/{ref}.md"
-                # ★ 双重防碰撞：数据库 index 没有，磁盘上也没有同名文件
-                if store.find_note(_conn(), ref) is None and not os.path.exists(
-                    os.path.join(data, rel)
-                ):
+                # ★ note 表是唯一凭证：DB 没记录 ⇒ 即使磁盘有孤儿文件也当作不存在
+                if store.find_note(_conn(), ref) is None:
                     break
             else:
                 raise RuntimeError("无法分配唯一的笔记编号，请重试")

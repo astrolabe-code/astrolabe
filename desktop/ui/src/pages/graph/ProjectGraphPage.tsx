@@ -379,10 +379,14 @@ export default function ProjectGraphPage() {
         name: string
         lang: string
         nodeName: string
-        /** 当前编辑内容（CodeViewer 只在挂载/切换文件时读它） */
+        /** 编辑器挂载初值（打字时不改它） */
         text: string
         /** 已落盘内容（判断是否需要写） */
         savedText: string
+        /** 有未保存修改（由编辑器 onChange 上报） */
+        dirty: boolean
+        /** 显式重载版本；变化才允许 CodeViewer 重建 */
+        docVersion: number
       }
     | {
         kind: 'note'
@@ -403,6 +407,9 @@ export default function ProjectGraphPage() {
   /** ★ 同步镜像：ribbon 回调 / 关闭动作里要**立刻**读到最新值（state 还没提交） */
   const paneTabsRef = useRef<PaneTab[]>(paneTabs)
   paneTabsRef.current = paneTabs
+
+  /** ★ 仿写编辑器文档镜像：编辑器文档是真相，这里只给保存/关闭前落盘读取。 */
+  const imitTextRef = useRef<Record<string, string>>({})
 
   /** ★ 当前激活笔记的「关闭前落盘」函数（由 NoteEditPage 注册） */
   const noteFlushRef = useRef<(() => Promise<void>) | null>(null)
@@ -449,21 +456,34 @@ export default function ProjectGraphPage() {
             no: meta.no,
             node_vid: meta.node_vid,
             name: meta.name,
-            initial: '', // 先空，读到内容后再灌
-            text: '',
+            text: '', // 先空，读到内容后再灌并 bump docVersion
             savedText: '',
+            dirty: false,
+            docVersion: 0,
             lang: meta.lang || langFromPath(meta.name) || 'text',
             nodeName: n?.name || String(meta.node_vid),
           },
         ])
+        imitTextRef.current[id] = ''
         setActiveTab(id)
-        // ★ 从磁盘读内容（文件是真相）
+        // ★ 从磁盘读内容（文件是真相）；docVersion++ 触发一次显式重载
         void (async () => {
           try {
             const r = await personalApi.readImitation(projectRef, meta.node_vid, meta.ref)
-            patchImit(id, { text: r.text || '', savedText: r.text || '' })
+            const text = r.text || ''
+            imitTextRef.current[id] = text
+            setPaneTabs((prev) => prev.map((t) =>
+              t.kind === 'imitation' && t.id === id
+                ? { ...t, text, savedText: text, dirty: false, docVersion: t.docVersion + 1 }
+                : t,
+            ))
           } catch {
-            patchImit(id, { text: '', savedText: '' })
+            imitTextRef.current[id] = ''
+            setPaneTabs((prev) => prev.map((t) =>
+              t.kind === 'imitation' && t.id === id
+                ? { ...t, text: '', savedText: '', dirty: false, docVersion: t.docVersion + 1 }
+                : t,
+            ))
           }
         })()
       },
@@ -484,6 +504,7 @@ export default function ProjectGraphPage() {
       imitationDeleted: (ref: string) => {
         // ★ 侧栏删的文件不需要再落盘 ⇒ 只摘掉 tab（⛔ 不走 closeTab 的 flush）
         const id = `imit-${ref}`
+        delete imitTextRef.current[id]
         const rest = paneTabsRef.current.filter((x) => x.id !== id)
         setPaneTabs(rest)
         setActiveTab((cur) =>
@@ -528,25 +549,35 @@ export default function ProjectGraphPage() {
    * ★★ 仿写的保存动作（调度交给 useAutoSave，和笔记共用同一套）。
    *   只写「当前激活那个」—— 右栏同时只挂一个编辑器。
    */
-  const doSaveImit = useCallback(async () => {
+  const saveImitById = useCallback(async (id: string) => {
     const cur = paneTabsRef.current.find(
-      (x): x is ImitTab => x.kind === 'imitation' && x.id === activeTab,
+      (x): x is ImitTab => x.kind === 'imitation' && x.id === id,
     )
     if (!cur) return
-    if (cur.text === cur.savedText) return // 已经落盘就不写
-    const text = cur.text
+    // ★ VSCode 口径：编辑器文档是真相；React state 的 text 只是挂载初值。
+    const text = imitTextRef.current[cur.id] ?? cur.text
+    if (text === cur.savedText) return
     try {
       await personalApi.saveImitation(projectRef, cur.node_vid, cur.ref, text)
-      // ★ 只更新落盘基线，⛔ 不动 initial：否则 CodeViewer 会因 text prop 变化重建，
-      //   光标跳出编辑器。initial 是编辑器挂载初值，不是保存状态。
-      patchImit(cur.id, { savedText: text })
+      // ★ 只更新落盘基线；保存期间用户继续打字 ⇒ 仍保持 dirty。
+      const latest = imitTextRef.current[cur.id] ?? text
+      const stillDirty = latest !== text
+      patchImit(cur.id, { savedText: text, dirty: stillDirty })
+      if (stillDirty) scheduleImitSaveRef.current()
       setSaveErr('')
     } catch (e) {
       setSaveErr(`保存失败：${String((e as Error)?.message || e)}`)
+      patchImit(cur.id, { dirty: true })
     }
-  }, [projectRef, activeTab, patchImit])
+  }, [projectRef, patchImit])
 
+  const doSaveImit = useCallback(async () => {
+    await saveImitById(activeTab)
+  }, [activeTab, saveImitById])
+
+  const scheduleImitSaveRef = useRef<() => void>(() => undefined)
   const { schedule: scheduleImitSave, flush: flushImitSave } = useAutoSave(doSaveImit)
+  scheduleImitSaveRef.current = scheduleImitSave
 
   // ★ Ctrl+S 立即保存（习惯性按 Ctrl+S 的人不该被晾着）
   useEffect(() => {
@@ -565,10 +596,10 @@ export default function ProjectGraphPage() {
   useEffect(() => {
     const prev = lastTabRef.current
     if (prev !== activeTab && prev !== 'source') {
-      void flushImitSave().catch(() => undefined)
+      void saveImitById(prev).catch(() => undefined)
     }
     lastTabRef.current = activeTab
-  }, [activeTab, flushImitSave])
+  }, [activeTab, saveImitById])
 
   /** 当前激活的仿写 / 笔记（给右栏渲染用） */
   const activeImit = useMemo(() => {
@@ -598,7 +629,7 @@ export default function ProjectGraphPage() {
       const t = paneTabsRef.current.find((x) => x.id === id)
       if (id === activeTab) {
         if (t?.kind === 'imitation') {
-          void flushImitSave().catch(() => undefined)
+          void saveImitById(id).catch(() => undefined)
         } else if (t?.kind === 'note' && noteFlushRef.current) {
           void Promise.resolve(noteFlushRef.current()).catch(() => undefined)
         }
@@ -609,7 +640,7 @@ export default function ProjectGraphPage() {
         cur === id ? rest.find((x) => x.kind === 'source')?.id || rest[0]?.id || '' : cur,
       )
     },
-    [activeTab, flushImitSave],
+    [activeTab, saveImitById],
   )
 
   /** tab 栏数据：名字 / 脏标记 / 关闭动作，一套算完 */
@@ -622,7 +653,7 @@ export default function ProjectGraphPage() {
         closeable: true,
         dirty:
           t.kind === 'imitation'
-            ? t.text !== t.savedText
+            ? t.dirty
             : t.kind === 'note'
               ? t.dirty
               : false,
@@ -1153,9 +1184,14 @@ export default function ProjectGraphPage() {
                 onPickNode={(v) => { setSelectedVid(v); setFocusVid(v) }}
                 imitation={activeImit}
                 onImitationChange={(text) => {
-                  patchImit(activeTab, { text })
-                  scheduleImitSave()
-                }}
+                    // ★ 编辑器文档是真相：只更新 ref + 脏标记，不回写 tab.text。
+                    imitTextRef.current[activeTab] = text
+                    const cur = paneTabsRef.current.find((x) => x.id === activeTab)
+                    if (cur?.kind === 'imitation') {
+                      patchImit(activeTab, { dirty: text !== cur.savedText })
+                    }
+                    scheduleImitSave()
+                  }}
                 tabs={tabs}
                 activeTab={activeTab}
                 onSelectTab={setActiveTab}

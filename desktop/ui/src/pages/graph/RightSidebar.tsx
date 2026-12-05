@@ -33,7 +33,7 @@ interface Props {
   nameOf: (vid: number) => string
   onPickNode?: (vid: number) => void
   /** ★ 当前激活的仿写（null = 源码 tab）；空白文件，语言由文件名后缀决定 */
-  imitation: { id: string; name: string; text: string; lang: string; nodeName: string } | null
+  imitation: { id: string; name: string; text: string; lang: string; nodeName: string; docVersion: number } | null
   onImitationChange: (text: string) => void
   /** ★ 顶部 tab 栏（源码 + 各仿写文件） */
   tabs: {
@@ -367,9 +367,9 @@ export default function RightSidebar({
                   }
                 />
               ) : imitation ? (
-                <CodeViewer key={imitation.id} text={imitation.text}
-                  lang={imitation.lang} editable mountOnly
-                  onChange={onImitationChange} />
+                <CodeViewer key={`${imitation.id}:${imitation.docVersion}`}
+                  text={imitation.text} lang={imitation.lang}
+                  editable mountOnly onChange={onImitationChange} />
               ) : activeTab === '' ? (
                 // ★ 所有 tab 都关了（包括源码）⇒ 空状态，⛔ 不要硬撑显示上次的源码
                 <div

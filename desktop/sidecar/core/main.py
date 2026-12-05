@@ -2001,37 +2001,44 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             #   分配编号 → 定文件位置 → 写文件 → 写索引，只是目录不同。
             #   ⛔ 之前用「正文不能为空」挡住，导致笔记和仿写两套流程。
 
-            # ★ 编号单调 + 文件名再兜一层：万一磁盘上已经有同名文件，继续往后取号
-            #   （⛔ 绝不覆盖已有笔记 —— 那是用户写的东西）
+            # ★★ 新口径（所有者 2026-12-05）：
+            #   ref = 12 位十六进制；文件名 = `<ref>.md`。
+            #   ⛔ 平铺目录里不再暴露 `0007-标题.md` 这种顺序号/笔记名。
+            #   `no` 只留在数据库/front matter，给软件界面显示 №007。
+            import secrets
+
+            no = store.next_no(_conn())
             for _ in range(50):
-                no = store.next_no(_conn())
-                fname = notefile.file_name(no, node["name"] or node["rel_path"] or "note")
-                # ★ 笔记统一放 `<数据目录>/notes/`（数据跟着项目走，不再有"库/项目目录"那层）
-                rel = f"notes/{fname}"
-                if not os.path.exists(os.path.join(data, rel)):
+                ref = secrets.token_hex(6)      # 12 位十六进制
+                rel = f"notes/{ref}.md"
+                # ★ 双重防碰撞：数据库 index 没有，磁盘上也没有同名文件
+                if store.find_note(_conn(), ref) is None and not os.path.exists(
+                    os.path.join(data, rel)
+                ):
                     break
+            else:
+                raise RuntimeError("无法分配唯一的笔记编号，请重试")
             abs_path = os.path.join(data, rel)
 
-            ref = f"n{no:04d}"
             meta = {
-                "no": no,
-                # ★ ref 也写进文件：否则索引重建后 ref 会变（URL 全失效）
-                "ref": ref,
-                "kind": str(body.get("kind") or "flash"),
-                "node": node["name"] or "",
-                "anchor": f"{node['rel_path']}:{node['line']}" if node["rel_path"] else "",
-                # ★ 名字留空 ⇒ 从正文推（`D112`）；用户写了就用用户的
-                "title": (
-                    str(body.get("title") or "").strip()
-                    or autotitle.auto_title(text)
-                    or "未命名"      # 空正文 + 没给标题（侧栏新建时就是这种）
-                ),
-                "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                # ⚠ 原先是 p["dir"]（目录名，已废弃）⇒ 改用项目名，人读更有意义
-                "project": str(p["name"] or ""),
-                "node_vid": node_vid,
-                # ★ 来源：AI 草稿必须能跟手写区分开（写作进度要排除它）
-                "origin": _note_origin(body.get("origin")),
+              "no": no,
+              # ★ ref 也写进文件：否则索引重建后 ref 会变（URL 全失效）
+              "ref": ref,
+              "kind": str(body.get("kind") or "flash"),
+              "node": node["name"] or "",
+              "anchor": f"{node['rel_path']}:{node['line']}" if node["rel_path"] else "",
+              # ★ 名字留空 ⇒ 从正文推（`D112`）；用户写了就用用户的
+              "title": (
+                  str(body.get("title") or "").strip()
+                  or autotitle.auto_title(text)
+                  or "未命名"      # 空正文 + 没给标题（侧栏新建时就是这种）
+              ),
+              "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+              # ⚠ 原先是 p["dir"]（目录名，已废弃）⇒ 改用项目名，人读更有意义
+              "project": str(p["name"] or ""),
+              "node_vid": node_vid,
+              # ★ 来源：AI 草稿必须能跟手写区分开（写作进度要排除它）
+              "origin": _note_origin(body.get("origin")),
             }
             # ★ 先写文件（真相），再写索引 —— 顺序不能反
             notefile.write_file(abs_path, meta, text)

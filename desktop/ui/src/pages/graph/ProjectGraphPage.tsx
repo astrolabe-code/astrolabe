@@ -379,10 +379,10 @@ export default function ProjectGraphPage() {
         name: string
         lang: string
         nodeName: string
-        /** 已落盘内容（用来判断脏） */
-        initial: string
-        /** 当前编辑内容（⛔ 不回传给编辑器） */
+        /** 当前编辑内容（CodeViewer 只在挂载/切换文件时读它） */
         text: string
+        /** 已落盘内容（判断是否需要写） */
+        savedText: string
       }
     | {
         kind: 'note'
@@ -451,6 +451,7 @@ export default function ProjectGraphPage() {
             name: meta.name,
             initial: '', // 先空，读到内容后再灌
             text: '',
+            savedText: '',
             lang: meta.lang || langFromPath(meta.name) || 'text',
             nodeName: n?.name || String(meta.node_vid),
           },
@@ -460,9 +461,9 @@ export default function ProjectGraphPage() {
         void (async () => {
           try {
             const r = await personalApi.readImitation(projectRef, meta.node_vid, meta.ref)
-            patchImit(id, { initial: r.text || '', text: r.text || '' })
+            patchImit(id, { text: r.text || '', savedText: r.text || '' })
           } catch {
-            patchImit(id, { initial: '', text: '' })
+            patchImit(id, { text: '', savedText: '' })
           }
         })()
       },
@@ -532,11 +533,13 @@ export default function ProjectGraphPage() {
       (x): x is ImitTab => x.kind === 'imitation' && x.id === activeTab,
     )
     if (!cur) return
-    if (cur.text === cur.initial) return // 没改就不写
+    if (cur.text === cur.savedText) return // 已经落盘就不写
     const text = cur.text
     try {
       await personalApi.saveImitation(projectRef, cur.node_vid, cur.ref, text)
-      patchImit(cur.id, { initial: text })
+      // ★ 只更新落盘基线，⛔ 不动 initial：否则 CodeViewer 会因 text prop 变化重建，
+      //   光标跳出编辑器。initial 是编辑器挂载初值，不是保存状态。
+      patchImit(cur.id, { savedText: text })
       setSaveErr('')
     } catch (e) {
       setSaveErr(`保存失败：${String((e as Error)?.message || e)}`)
@@ -619,7 +622,7 @@ export default function ProjectGraphPage() {
         closeable: true,
         dirty:
           t.kind === 'imitation'
-            ? t.text !== t.initial
+            ? t.text !== t.savedText
             : t.kind === 'note'
               ? t.dirty
               : false,

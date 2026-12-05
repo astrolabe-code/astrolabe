@@ -142,11 +142,13 @@ export function toProjectSummary(raw: any, stats?: any): any {
 export interface ImitationMeta {
   id?: number
   project_id?: number
+  /** 12 位十六进制，对外唯一标识 */
+  ref: string
   node_vid: number
   no: number
   /** 用户起的名字（含后缀，如 main.go） */
   name: string
-  /** imitations/0001-main.go */
+  /** imitations/<ref>.<ext> */
   rel_path: string
   lang: string
   size: number
@@ -362,36 +364,36 @@ export const personalApi = {
       ),
 
     /**
-     * ★ 仿写：文件在 `<数据目录>/imitations/0001-main.go`，这里是存取接口。
+     * ★ 仿写：文件在 `<数据目录>/imitations/<ref>.<ext>`，这里是存取接口。
      *   编号由后端分配（永不复用），所以同名文件不会互相覆盖。
      */
     listImitations: (ref: string, vid = 0) =>
       get<{ items: ImitationMeta[] }>(
         `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/`,
       ),
-    readImitation: (ref: string, vid: number, no: number) =>
+    readImitation: (projectRef: string, vid: number, imitationRef: string) =>
       get<ImitationMeta & { text: string }>(
-        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/${no}/`,
+        `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/imitations/${imitationRef}/`,
       ),
     createImitation: (ref: string, vid: number, name: string) =>
       post<ImitationMeta>(
         `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/`,
         { vid, name },
       ),
-    saveImitation: (ref: string, vid: number, no: number, text: string) =>
-      post<{ no: number; saved: boolean; size: number }>(
-        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/${no}/`,
-        { no, text },
+    saveImitation: (projectRef: string, vid: number, imitationRef: string, text: string) =>
+      post<{ ref: string; saved: boolean; size: number }>(
+        `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/imitations/${imitationRef}/`,
+        { text },
       ),
-    deleteImitation: (ref: string, vid: number, no: number) =>
-      del<{ no: number; deleted: boolean }>(
-        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/${no}/`,
+    deleteImitation: (projectRef: string, vid: number, imitationRef: string) =>
+      del<{ ref: string; deleted: boolean }>(
+        `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/imitations/${imitationRef}/`,
       ),
     /** ★ 重命名：编号不变，只换后半段（同节点内不允许重名） */
-    renameImitation: (ref: string, vid: number, no: number, name: string) =>
+    renameImitation: (projectRef: string, vid: number, imitationRef: string, name: string) =>
       post<ImitationMeta>(
-        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/${no}/`,
-        { no, name },
+        `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/imitations/${imitationRef}/`,
+        { name },
       ),
 
 

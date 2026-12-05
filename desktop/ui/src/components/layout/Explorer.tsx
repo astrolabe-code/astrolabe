@@ -340,9 +340,9 @@ export default function Explorer({
                     if (!name || name === it.name) return
                     void (async () => {
                       try {
-                        const meta = await personalApi.renameImitation(projectRef, it.node_vid, it.no, name)
-                        setImits((prev) => prev.map((x) => (x.no === it.no ? meta : x)))
-                        ribbonActions().imitationRenamed?.(meta.no, meta.name, meta.lang)
+                        const meta = await personalApi.renameImitation(projectRef, it.node_vid, it.ref, name)
+                        setImits((prev) => prev.map((x) => (x.ref === it.ref ? meta : x)))
+                        ribbonActions().imitationRenamed?.(meta.ref, meta.name, meta.lang)
                         setImitErr('')
                       } catch (e) {
                         setImitErr(String((e as Error)?.message || e))
@@ -460,9 +460,9 @@ export default function Explorer({
                     setImitMenu(null)
                     void (async () => {
                       try {
-                        await personalApi.deleteImitation(projectRef, t.node_vid, t.no)
-                        setImits((prev) => prev.filter((x) => x.no !== t.no))
-                        ribbonActions().imitationDeleted?.(t.no)
+                        await personalApi.deleteImitation(projectRef, t.node_vid, t.ref)
+                        setImits((prev) => prev.filter((x) => x.ref !== t.ref))
+                        ribbonActions().imitationDeleted?.(t.ref)
                         setImitErr('')
                       } catch (e) {
                         setImitErr(String((e as Error)?.message || e))

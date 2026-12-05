@@ -21,15 +21,16 @@ export interface RibbonActions {
   selectNode?: (vid: number) => void
     /** ★ 侧栏「仿写」分组点一个文件 ⇒ 右栏代码区打开它（meta 由后端返回） */
     openImitation?: (meta: {
+      ref: string
       no: number
       name: string
       lang: string
       node_vid: number
     }) => void
     /** ★ 侧栏重命名了仿写 ⇒ 右栏 tab 同步改名 */
-    imitationRenamed?: (no: number, name: string, lang: string) => void
+    imitationRenamed?: (ref: string, name: string, lang: string) => void
     /** ★ 侧栏删除了仿写 ⇒ 右栏关掉对应 tab */
-    imitationDeleted?: (no: number) => void
+    imitationDeleted?: (ref: string) => void
     /** ★ 侧栏点一篇笔记 / 新建笔记 ⇒ 右栏 tab 里打开（和仿写同一套） */
     openNote?: (spec: { ref?: string; nodeId: number; title?: string }) => void
   /** ★ 白板打开时由 App 注册：收起左侧功能面板 */

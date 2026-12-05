@@ -73,14 +73,15 @@ CREATE INDEX IF NOT EXISTS ix_note_node ON note (node_vid);
 -- ★★ 仿写：用户用别的语言重写某个节点。
 --   ⚠ 和 note 一样「**文件是真相、本表是索引**」：
 --     删掉 index.db 重扫 `imitations/*.go` 就能重建。
---   ⚠ `no` 是编号（单调递增、**永不复用**）——文件名 `0001-main.go` 的前缀就是它，
---     用户改名前缀不动，所以重名不会撞（名下带编号）。
+  --   ⚠ 文件名固定为 `<12位hex>.<扩展名>`；`no` 只给界面显示，不进文件名。
+
 CREATE TABLE IF NOT EXISTS imitation (
-  id          INTEGER PRIMARY KEY,
+  id          INTEGER PRIMARY KEY,     -- 内部主键（以后扩展网站用）
+  ref         TEXT NOT NULL UNIQUE,    -- 12 位十六进制，对外唯一标识
   node_vid    INTEGER NOT NULL,        -- 仿写的是哪个节点
-  no          INTEGER NOT NULL,        -- 编号：永不复用，文件名前缀
+  no          INTEGER NOT NULL,        -- 人读编号：永不复用，只给界面显示
   name        TEXT NOT NULL,           -- 用户起的名字（含后缀，如 main.go）
-  rel_path    TEXT NOT NULL,           -- imitations/0001-main.go
+  rel_path    TEXT NOT NULL,           -- imitations/<ref>.go
   lang        TEXT NOT NULL DEFAULT '', -- 由后缀推断，给编辑器做高亮
   size        INTEGER NOT NULL DEFAULT 0,
   created_at  TEXT NOT NULL,
@@ -390,18 +391,18 @@ def imitations_of(
 
 
 def find_imitation(
-    conn: sqlite3.Connection, no: int
+    conn: sqlite3.Connection, ref: str
 ) -> dict | None:
     r = conn.execute(
-        "SELECT * FROM imitation WHERE no = ?",
-        (int(no),),
+        "SELECT * FROM imitation WHERE ref = ?",
+        (str(ref),),
     ).fetchone()
     return dict(r) if r else None
 
 
 def insert_imitation(conn: sqlite3.Connection, row: dict) -> None:
     cols = (
-        "node_vid", "no", "name", "rel_path",
+        "ref", "node_vid", "no", "name", "rel_path",
         "lang", "size", "created_at", "updated_at",
     )
     with conn:
@@ -411,20 +412,20 @@ def insert_imitation(conn: sqlite3.Connection, row: dict) -> None:
         )
 
 
-def update_imitation(conn: sqlite3.Connection, no: int, **fields) -> None:
+def update_imitation(conn: sqlite3.Connection, ref: str, **fields) -> None:
     if not fields:
         return
     sets = ", ".join(f"{k} = ?" for k in fields)
     with conn:
         conn.execute(
-            f"UPDATE imitation SET {sets} WHERE no = ?",
-            (*fields.values(), int(no)),
+            f"UPDATE imitation SET {sets} WHERE ref = ?",
+            (*fields.values(), str(ref)),
         )
 
 
-def delete_imitation(conn: sqlite3.Connection, no: int) -> None:
+def delete_imitation(conn: sqlite3.Connection, ref: str) -> None:
     with conn:
-        conn.execute("DELETE FROM imitation WHERE no = ?", (int(no),))
+        conn.execute("DELETE FROM imitation WHERE ref = ?", (str(ref),))
 
 
 CURATE_ACTIONS = (

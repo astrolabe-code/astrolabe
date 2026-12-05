@@ -318,9 +318,9 @@ R_NODES = re.compile(r"^/api/projects/([^/]+)/nodes/$")
 R_N_NODE_NOTES = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/notes/$")
 R_N_NODE_NOTE = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/notes/([0-9a-f]{12})/$")
 R_N_NODE_IMITS = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/imitations/$")
-R_N_NODE_IMIT = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/imitations/(\d+)/$")
+R_N_NODE_IMIT = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/imitations/([0-9a-f]{12})/$")
 R_N_NODE_BOARDS = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/boards/$")
-R_N_NODE_BOARD = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/boards/([^/]+)/$")
+R_N_NODE_BOARD = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/boards/([0-9a-f]{12})/$")
 R_N_NODE_QA = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/qa/$")
 R_N_NODE_AIASK = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/ai/ask/$")
 R_N_NODE_AICANCEL = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/ai/cancel/$")
@@ -362,7 +362,7 @@ R_CARD_LINKS = re.compile(r"^/api/cards/links/$")
 R_CARDS = re.compile(r"^/api/cards/$")
 R_CARD_PARENT = re.compile(r"^/api/cards/parent/$")
 R_CARD_REF = re.compile(r"^/api/cards/reference/$")
-R_BOARD = re.compile(r"^/api/projects/([^/]+)/board/([^/]+)/$")
+R_BOARD = re.compile(r"^/api/projects/([^/]+)/board/([0-9a-f]{12})/$")
 R_BOARDS = re.compile(r"^/api/projects/([^/]+)/boards/$")
 
 
@@ -526,7 +526,7 @@ def _normalize_node_scoped_path(path: str, body: dict, method: str = "") -> str:
             if method != "PATCH":
                 body.setdefault("node_vid", int(g[1] or 0))
             if rx is R_N_NODE_IMIT:
-                body.setdefault("no", int(g[2] or 0))
+                body.setdefault("ref", g[2])
             return make(g)
     return path
 
@@ -965,7 +965,9 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 return ok(board.load(entry["data"], bid))
             if method in ("POST", "PUT"):
                 layout = body.get("layout") or {}
-                return ok(board.save(entry["data"], bid, layout))
+                return ok(board.save(
+                    entry["data"], bid, layout, int(body.get("vid") or 0)
+                ))
             if method == "DELETE":
                 return ok(board.delete_board(entry["data"], bid))
             return bad("不支持的方法", 405)
@@ -1670,11 +1672,11 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         if not entry:
             return bad("项目不存在", 404)
         data_dir = str(entry["data"])
-        no = int(body.get("no") or 0)
+        imit_ref = str(body.get("ref") or "").strip()
 
-        # ── 读一份内容：GET ?no=1
-        if method == "GET" and no:
-            row = store.find_imitation(_conn(), no)
+        # ── 读一份内容：GET /imitations/<ref>/
+        if method == "GET" and imit_ref:
+            row = store.find_imitation(_conn(), imit_ref)
             if not row:
                 return bad("仿写不存在", 404)
             ap = os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
@@ -1691,21 +1693,29 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             return ok({"items": store.imitations_of(_conn(), vid or None)})
 
         # ── 新建：POST {vid, name, text?}
-        if method == "POST" and not no:
+        if method == "POST" and not imit_ref:
             vid = int(body.get("vid") or 0)
             name = str(body.get("name") or "").strip()
             if not vid:
                 return bad("缺少 vid（仿写要挂在某个节点下）")
             if not name:
                 return bad("文件名不能为空")
+            import secrets
             new_no = store.next_imitation_no(_conn())
-            rel = imitation.rel_path(new_no, name)
+            for _ in range(50):
+                imit_ref = secrets.token_hex(6)
+                if store.find_imitation(_conn(), imit_ref) is None:
+                    break
+            else:
+                raise RuntimeError("无法分配唯一的仿写编号，请重试")
+            rel = imitation.rel_path(imit_ref, name)
             ap = os.path.join(data_dir, rel.replace("/", os.sep))
             size = imitation.write(ap, str(body.get("text") or ""))
             now = time.strftime("%Y-%m-%dT%H:%M:%S")
             store.insert_imitation(
                 _conn(),
                 {
+                    "ref": imit_ref,
                     "node_vid": vid,
                     "no": new_no,
                     "name": imitation.safe_file_name(name),
@@ -1717,11 +1727,11 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                 },
             )
             _log("imitation: created", rel, "vid=", vid)
-            return ok(store.find_imitation(_conn(), new_no))
+            return ok(store.find_imitation(_conn(), imit_ref))
 
-        # ── 重命名：POST {no, name}（编号不变，只换后半段）
-        if method == "POST" and no and body.get("name"):
-            row = store.find_imitation(_conn(), no)
+        # ── 重命名：POST {ref, name}（公开 ref 不变，只换用户文件名/后缀）
+        if method == "POST" and imit_ref and body.get("name"):
+            row = store.find_imitation(_conn(), imit_ref)
             if not row:
                 return bad("仿写不存在", 404)
             new_name = imitation.safe_file_name(str(body.get("name") or ""))
@@ -1730,12 +1740,12 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             # ⚠ 同一节点内不允许重名（其他节点可以有同名文件 —— 编号不同）
             siblings = store.imitations_of(_conn(), int(row["node_vid"]))
             if any(
-                x["no"] != no and str(x["name"]).lower() == new_name.lower()
+                x["ref"] != imit_ref and str(x["name"]).lower() == new_name.lower()
                 for x in siblings
             ):
                 return bad(f"已存在同名文件：{new_name}")
             old_rel = str(row["rel_path"])
-            new_rel = imitation.rel_path(no, new_name)
+            new_rel = imitation.rel_path(imit_ref, new_name)
             try:
                 imitation.rename(
                     os.path.join(data_dir, old_rel.replace("/", os.sep)),
@@ -1744,38 +1754,38 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             except OSError as exc:
                 return bad(f"改名失败：{exc}", 500)
             store.update_imitation(
-                _conn(), no,
+                _conn(), imit_ref,
                 name=new_name,
                 rel_path=new_rel,
                 lang=imitation.lang_of(new_name),
                 updated_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
             )
             _log("imitation: renamed", old_rel, "->", new_rel)
-            return ok(store.find_imitation(_conn(), no))
+            return ok(store.find_imitation(_conn(), imit_ref))
 
-        # ── 保存：POST {no, text}
+        # ── 保存：POST /imitations/<ref>/ {text}
         if method == "POST":
-            row = store.find_imitation(_conn(), no)
+            row = store.find_imitation(_conn(), imit_ref)
             if not row:
                 return bad("仿写不存在", 404)
             ap = os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
             size = imitation.write(ap, str(body.get("text") or ""))
             store.update_imitation(
-                _conn(), no,
+                _conn(), imit_ref,
                 size=size, updated_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
             )
-            return ok({"no": no, "saved": True, "size": size})
+            return ok({"ref": imit_ref, "saved": True, "size": size})
 
-        # ── 删除：DELETE ?no=1
+        # ── 删除：DELETE /imitations/<ref>/
         if method == "DELETE":
-            row = store.find_imitation(_conn(), no)
+            row = store.find_imitation(_conn(), imit_ref)
             if row:
                 imitation.delete(
                     os.path.join(data_dir, str(row["rel_path"]).replace("/", os.sep))
                 )
-                store.delete_imitation(_conn(), no)
+                store.delete_imitation(_conn(), imit_ref)
                 _log("imitation: deleted", row.get("rel_path"))
-            return ok({"no": no, "deleted": True})
+            return ok({"ref": imit_ref, "deleted": True})
 
         return bad("不支持的方法", 405)
 

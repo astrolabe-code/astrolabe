@@ -371,7 +371,9 @@ export default function ProjectGraphPage() {
     | {
         kind: 'imitation'
         id: string
-        /** ★ 后端编号（保存/删除都靠它，永不复用） */
+        /** 12 位十六进制，对外唯一标识 */
+        ref: string
+        /** 人读编号，只给界面显示 */
         no: number
         node_vid: number
         name: string
@@ -430,19 +432,20 @@ export default function ProjectGraphPage() {
     patchRibbon({
       openImitation: (meta) => {
         const exist = paneTabsRef.current.find(
-          (x) => x.kind === 'imitation' && x.no === meta.no,
+          (x) => x.kind === 'imitation' && x.ref === meta.ref,
         )
         if (exist) {
           setActiveTab(exist.id)
           return
         }
         const n = g?.nodes?.find((x) => x.vid === meta.node_vid)
-        const id = `imit-${meta.no}`
+        const id = `imit-${meta.ref}`
         setPaneTabs((prev) => [
           ...prev,
           {
             kind: 'imitation',
             id,
+            ref: meta.ref,
             no: meta.no,
             node_vid: meta.node_vid,
             name: meta.name,
@@ -456,7 +459,7 @@ export default function ProjectGraphPage() {
         // ★ 从磁盘读内容（文件是真相）
         void (async () => {
           try {
-            const r = await personalApi.readImitation(projectRef, meta.node_vid, meta.no)
+            const r = await personalApi.readImitation(projectRef, meta.node_vid, meta.ref)
             patchImit(id, { initial: r.text || '', text: r.text || '' })
           } catch {
             patchImit(id, { initial: '', text: '' })
@@ -470,16 +473,16 @@ export default function ProjectGraphPage() {
   // ★ 侧栏重命名 / 删除仿写 ⇒ 右栏 tab 跟着变（否则 tab 上还挂着旧名字）
   useEffect(() => {
     patchRibbon({
-      imitationRenamed: (no: number, name: string, lang: string) => {
+      imitationRenamed: (ref: string, name: string, lang: string) => {
         setPaneTabs((prev) =>
           prev.map((t) =>
-            t.kind === 'imitation' && t.no === no ? { ...t, name, lang } : t,
+            t.kind === 'imitation' && t.ref === ref ? { ...t, name, lang } : t,
           ),
         )
       },
-      imitationDeleted: (no: number) => {
+      imitationDeleted: (ref: string) => {
         // ★ 侧栏删的文件不需要再落盘 ⇒ 只摘掉 tab（⛔ 不走 closeTab 的 flush）
-        const id = `imit-${no}`
+        const id = `imit-${ref}`
         const rest = paneTabsRef.current.filter((x) => x.id !== id)
         setPaneTabs(rest)
         setActiveTab((cur) =>
@@ -532,7 +535,7 @@ export default function ProjectGraphPage() {
     if (cur.text === cur.initial) return // 没改就不写
     const text = cur.text
     try {
-      await personalApi.saveImitation(projectRef, cur.node_vid, cur.no, text)
+      await personalApi.saveImitation(projectRef, cur.node_vid, cur.ref, text)
       patchImit(cur.id, { initial: text })
       setSaveErr('')
     } catch (e) {

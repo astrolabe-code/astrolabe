@@ -69,9 +69,16 @@ def safe_file_name(name: str) -> str:
     return f"{stem}.{ext}"
 
 
-def file_name(no: int, name: str) -> str:
-    """`0001-main.go` —— ★ 编号做前缀：天然唯一、和界面编号一致、可排序"""
-    return f"{int(no):04d}-{safe_file_name(name)}"
+def ext_of(name: str) -> str:
+    """只取扩展名（含点）；没有扩展名时用 .txt。"""
+    fn = safe_file_name(str(name or "main.txt"))
+    stem, dot, ext = fn.rpartition(".")
+    return f".{ext}" if dot and stem and ext else ".txt"
+
+
+def file_name(ref: str, name: str) -> str:
+    """`<12位hex>.go` —— 文件名只暴露公开 ref，不暴露顺序号/用户标题。"""
+    return f"{str(ref or '')}{ext_of(name)}"
 
 
 def dir_path(data_dir: str) -> str:
@@ -79,13 +86,13 @@ def dir_path(data_dir: str) -> str:
     return os.path.join(data_dir, "imitations")
 
 
-def abs_path(data_dir: str, no: int, name: str) -> str:
-    return os.path.join(dir_path(data_dir), file_name(no, name))
+def abs_path(data_dir: str, ref: str, name: str) -> str:
+    return os.path.join(dir_path(data_dir), file_name(ref, name))
 
 
-def rel_path(no: int, name: str) -> str:
+def rel_path(ref: str, name: str) -> str:
     """相对数据目录的路径（存进 SQLite；`/` 分隔，跨平台一致）"""
-    return f"imitations/{file_name(no, name)}"
+    return f"imitations/{file_name(ref, name)}"
 
 
 def read(path: str) -> str:

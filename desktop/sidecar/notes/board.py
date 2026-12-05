@@ -16,11 +16,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import tempfile
 import time
 
-# ★ 白板 id 只认「数字」或「数字_数字」，防止路径穿越
-_ID = re.compile(r"^\d+(?:_\d+)?$")
+# ★ 白板公开 id = 12 位十六进制
+_ID = re.compile(r"^[0-9a-f]{12}$")
 
 
 def _dir(data_dir: str) -> str:
@@ -66,19 +67,21 @@ def list_boards(data_dir: str) -> list[dict]:
             mtime = int(os.path.getmtime(p))
         except OSError:
             mtime = 0
-        name = ""
         try:
             with open(p, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            if isinstance(data, dict):
-                name = str(data.get("name") or "")
         except Exception:
-            pass
+            continue
+        if not isinstance(data, dict):
+            continue
+        vid = int(data.get("vid") or 0)
+        if not vid:
+            continue
         items.append({
             "id": stem,
-            "vid": int(stem.split("_")[0]),
+            "vid": vid,
             "mtime": mtime,
-            "name": name,
+            "name": str(data.get("name") or ""),
         })
     _fill_names(items)
     items.sort(key=lambda x: x["mtime"], reverse=True)
@@ -107,7 +110,7 @@ def load(data_dir: str, board_id: str) -> dict | None:
     return data
 
 
-def save(data_dir: str, board_id: str, layout: dict) -> dict:
+def save(data_dir: str, board_id: str, layout: dict, vid: int = 0) -> dict:
     if not isinstance(layout, dict):
         layout = {}
     name = str(layout.get("name") or "").strip()
@@ -115,7 +118,9 @@ def save(data_dir: str, board_id: str, layout: dict) -> dict:
         # ★ 自动保存不带名字时：保留旧名字，实在没有就用默认名（别把名字弄丢）
         old = load(data_dir, board_id) or {}
         name = str(old.get("name") or "").strip() or _default_name(data_dir, board_id)
-    layout = {**layout, "name": name}
+    old = load(data_dir, board_id) or {}
+    vid = int(vid or old.get("vid") or 0)
+    layout = {**layout, "name": name, "vid": vid}
     p = _path(data_dir, board_id)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), suffix=".tmp")
     try:
@@ -142,8 +147,8 @@ def delete_board(data_dir: str, board_id: str) -> dict:
 def new_board(data_dir: str, vid: int) -> dict:
     """★★ 在当前节点下**新建一块空白白板**（默认名 `白板 N`，保存弹窗里可改）"""
     vid = int(vid)
-    board_id = f"{vid}_{int(time.time() * 1000)}"
+    board_id = secrets.token_hex(6)
     n = sum(1 for x in list_boards(data_dir) if x["vid"] == vid)
     name = f"白板 {n + 1}"
-    save(data_dir, board_id, {"name": name})
+    save(data_dir, board_id, {"name": name}, vid=vid)
     return {"id": board_id, "vid": vid, "mtime": int(time.time()), "name": name}

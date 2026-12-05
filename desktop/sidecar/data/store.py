@@ -54,7 +54,7 @@ CREATE INDEX IF NOT EXISTS ix_field_owner ON node_field (owner_vid);
 
 CREATE TABLE IF NOT EXISTS note (
   id          INTEGER PRIMARY KEY,
-  ref         TEXT NOT NULL UNIQUE,    -- 短标识（前端路由用）
+  ref         TEXT NOT NULL UNIQUE,    -- 12 位十六进制（前端路由用）
   node_vid    INTEGER NOT NULL,
   kind        TEXT NOT NULL,
   no          INTEGER NOT NULL,        -- 「第几篇」全局递增

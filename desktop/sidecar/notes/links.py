@@ -18,14 +18,14 @@
 
 所有者：「跨节点引用在白板上要能在看见，搜到，哪怕夸项目也是。」
 ⇒ `links.json` 从各项目数据目录搬到**全局数据目录**（`library.data_dir()`），
-一份管所有项目；卡片 id 必须带项目，否则各项目独立的 `n0001` 会撞车：
+一份管所有项目；卡片 id 必须带项目，否则各项目独立的 `cd69f2eb6126` 这类 ref 不带项目时会撞车：
 
 ```
 note:<project_ref>/<note_ref>
 ```
 
 ⛔ 仿写不进这张表 ——「仿写是检验学习的，不是用来思考的」。
-旧格式（`note:n0001`、`copy:…`）在 `load()` 里自动忽略，不迁移。
+不含项目的旧卡片 id 在 `load()` 里自动忽略。
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ class LinkError(Exception):
 
 
 def note_id(project_ref: str, ref: str) -> str:
-    """★ 卡片 id 必须带项目：各项目 SQLite 独立编号，n0001 会重复"""
+    """★ 卡片 id 必须带项目：各项目 ref 独立，裸 noteRef 会重复"""
     return f"note:{project_ref}/{ref}"
 
 

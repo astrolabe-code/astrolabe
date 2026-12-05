@@ -40,25 +40,9 @@ import os
 import shutil
 import re
 
-# ★ 文件名/标题里不能出现的字符（Windows 最严：\ / : * ? " < > |）
-_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
-# 只取第一段用于文件名的长度上限（Windows 路径总长有限）
-_NAME_MAX = 40
+# ★ 笔记文件名固定为 `<12位hex>.md`，不需要按节点名生成文件名
 
 FM_KEYS = ("no", "kind", "node", "anchor", "title", "time", "project")
-
-
-def safe_name(name: str) -> str:
-    """节点名 → 可用作文件名的片段"""
-    s = _BAD.sub("_", (name or "").strip())
-    s = re.sub(r"\s+", "_", s)
-    return (s or "note")[:_NAME_MAX]
-
-
-def file_name(no: int, node_name: str) -> str:
-    """`0037-coalesce.md` —— ★ 编号做前缀：天然唯一、和界面 №037 一致、可排序 ⚠"""
-    return f"{int(no):04d}-{safe_name(node_name)}.md"
-
 
 def _one_line(v: object) -> str:
     return re.sub(r"\s+", " ", str(v if v is not None else "")).strip()

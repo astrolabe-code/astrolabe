@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import sqlite3
 import time
 
@@ -91,7 +92,7 @@ def rescan(data_dir: str, conn: sqlite3.Connection, project_name: str = "") -> d
 
         if not isinstance(no, int):
             no = store.next_no(conn)
-        ref = str(meta.get("ref") or f"n{no:04d}-{os.urandom(3).hex()}")
+        ref = str(meta.get("ref") or secrets.token_hex(6))
         store.insert_note(
             conn,
             {

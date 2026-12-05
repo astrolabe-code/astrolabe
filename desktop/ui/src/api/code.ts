@@ -51,7 +51,7 @@ export function langFromPath(path: string): string {
   return LANG_BY_EXT[ext] || ''
 }
 
-/** ★★★ 卡片 id：必须带项目，各项目 n0001 会重复（D139） */
+/** ★★★ 卡片 id：必须带项目，各项目裸 noteRef 会重复（D139） */
 export const cardId = (projectRef: string, ref: string) => `note:${projectRef}/${ref}`
 
 /** 一张卡在链上的关系（parent = 深入；links = 参见/引用） */

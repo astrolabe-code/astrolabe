@@ -374,11 +374,11 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
    *   「**你那个写作页面，抖动太厉害了，不要每次输入都记录了，
    *     否则遇到不兼容的浏览器就完蛋了。用户点击保存后，再弹出标题确认就好。**」
    *
-   * ⚠ 为什么必须改：原来 `onChange` 每 300ms 把正文写回 state，
+   * ⚠ 为什么必须改：以前 `onChange` 把正文写回 state，
    *   而编辑器是 `<MilkdownEditor initial={body}>`、`useEditor` 只依赖 `initial`
    *   ⇒ **每敲几下就把编辑器销毁重建一次**（抖动的真正原因）⚠
    *
-   * ⇒ 现在**写的时候一个字都不回写**，只在保存那一刻读一次正文，
+   * ⇒ 现在**写的时候不回写 initial**，只在保存那一刻读一次正文，
    *   顺手算出默认名字，弹窗里让人看一眼、可改 ✅
    */
   const requestSave = () => {

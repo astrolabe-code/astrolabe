@@ -253,8 +253,9 @@ export default function MilkdownEditor({
    * ✅ 正确用法：**只在 `initial` 不随 state 变化时**接（例如独立的预览面板）。
    * 需要「正文 → 外层」的场合，改成**保存时读一次** `apiRef.current.getMarkdown()`。
    *
-   * 原用途（* 已被上面这条取代）：编辑页「不填名字会叫什么」的实时预览。
-   * ⚠ 只在**防抖 300ms** 后触发一次，⛔ 不是每次击键都回调（序列化整篇很贵）⚠
+   * 现在用于：字数 / 目录 / 补全调度 / dirty 标记。
+   * markdownUpdated 事件已经给出序列化后的 markdown；保存仍由外层
+   * useAutoSave(800ms) 从 getMarkdown() 读取，编辑器层不再额外防抖。
    */
   onChange?: (markdown: string) => void
   /**
@@ -374,14 +375,13 @@ function Inner({
         },
       }
 
-      // ★★ 正文变化 ⇒ 防抖 300ms 后回调（2026-10-27）⚠
-      //   · · ⛔ 不做防抖的话，每敲一个字都要 `getMarkdown()` 序列化整篇 ⚠
+      // ★★ 正文变化立即回传，不再做 300ms 防抖。
+      //   · markdownUpdated 已经给出序列化后的 markdown，不需要再 getMarkdown。
+      //   · 保存防抖统一交给 NoteEditPage 的 useAutoSave(800ms)，避免两套 debounce。
       if (onChangeRef.current) {
-        let timer: ReturnType<typeof setTimeout> | null = null
         crepe.on((listener) => {
           listener.markdownUpdated((_ctx, markdown) => {
-            if (timer) clearTimeout(timer)
-            timer = setTimeout(() => onChangeRef.current?.(markdown), 300)
+            onChangeRef.current?.(markdown)
           })
             // ★★ 光标一动，旧补全立刻作废（它对应上一个位置），
             //    再通知外层重新计时：稳定 800ms 后才请求新的。

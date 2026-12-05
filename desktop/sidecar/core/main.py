@@ -1853,31 +1853,31 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             return bad("项目不存在", 404)
         if method != "POST":
             return bad("不支持的方法", 405)
-            try:
-                _graph_ready(p)
-                vid = int(body.get("vid") or 0)
-                if not vid:
-                    return bad("缺少 vid")
-                before = str(body.get("before") or "")
-                if not before.strip():
-                    return bad("还没有可续写的内容")
-                # 上下文由 core 查好（worker 不碰库），再交给 AI 进程
-                node = graphdb.get_code(project["data"], vid)
-                if not node:
-                    return bad("节点不存在", 404)
-                snippet, lang, up, down, _samples = _node_context(p, node)
-                ctx = {
-                    "node": node,
-                    "snippet": snippet,
-                    "lang": lang,
-                    "up": up,
-                    "down": down,
-                    "doc": str(body.get("doc") or ""),
-                    "before": before,
-                    "kind": str(body.get("kind") or ""),
-                }
-            except Exception as exc:  # noqa: BLE001
-                return bad(f"补全失败：{ai.redact(exc)}", 500)
+        try:
+            _graph_ready(p)
+            vid = int(body.get("vid") or 0)
+            if not vid:
+                return bad("缺少 vid")
+            before = str(body.get("before") or "")
+            if not before.strip():
+                return bad("还没有可续写的内容")
+            # 上下文由 core 查好（worker 不碰库），再交给 AI 进程
+            node = graphdb.get_code(data, vid)
+            if not node:
+                return bad("节点不存在", 404)
+            snippet, lang, up, down, _samples = _node_context(p, node)
+            ctx = {
+                "node": node,
+                "snippet": snippet,
+                "lang": lang,
+                "up": up,
+                "down": down,
+                "doc": str(body.get("doc") or ""),
+                "before": before,
+                "kind": str(body.get("kind") or ""),
+            }
+        except Exception as exc:  # noqa: BLE001
+            return bad(f"补全失败：{ai.redact(exc)}", 500)
 
         # ★ 锁外：等 LLM 1-3 秒，期间别的请求照常处理
         try:

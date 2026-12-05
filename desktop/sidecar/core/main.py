@@ -142,16 +142,29 @@ def _parse_edge_id(eid) -> tuple[int, int, str, int]:
 
 
 def _fill_note_nodes(notes, data: str) -> list[dict]:
-    """笔记行里的节点信息（name / rel_path / line）从图库补。"""
+    """笔记行里的节点信息（name / rel_path / line）从图库补。
+
+    ★ 图库打不开时**不影响笔记本身**：只少了节点锚点信息，
+      ⛔ 不能让「打开笔记」这种基本操作被图库故障拖垮。
+    """
     for n in notes:
         vid = int(n.get("node_vid") or 0)
-        code = graphdb.get_code(data, vid) if vid else None
+        if not vid:
+            continue
+        try:
+            code = graphdb.get_code(data, vid)
+        except Exception:  # noqa: BLE001
+            code = None
         if code:
             n["node_name"] = code.get("name") or ""
             # ⚠ 不能写进 n["rel_path"]：那是**笔记文件**自己的路径
             #   （note 表的列），节点路径另给一个字段名
             n["node_rel_path"] = code.get("rel_path") or ""
             n["line"] = int(code.get("line") or 0)
+        else:
+            n.setdefault("node_name", "")
+            n.setdefault("node_rel_path", "")
+            n.setdefault("line", 0)
     return notes
 
 
@@ -2038,7 +2051,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                     break
         if note is None:
             return bad("笔记不存在", 404)
-        _fill_note_nodes([note], data)
+        _fill_note_nodes([note], owner["data"])
         abs_path = os.path.join(owner["data"], note["rel_path"])
 
         if method == "GET":
@@ -2091,17 +2104,12 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
                     store.fts_sync(_conn(), ref, str(meta2.get("title") or ""), text2)
                 except OSError:
                     pass
-            return ok({"note": _fill_note_nodes([store.find_note(_conn(), ref)], data)[0]})
+            return ok({"note": _fill_note_nodes([store.find_note(_conn(), ref)], owner["data"])[0]})
 
         if method == "DELETE":
             # ★ 删除 = 移到 trash/（可恢复），不是抹掉
-            #   （数据目录现在是 `<项目根>/.astrolabe/`，回收站在它下面）
-            trash = os.path.join(owner["data"], "trash")
-            os.makedirs(trash, exist_ok=True)
-            if os.path.exists(abs_path):
-              # ★ 删除 = 移到 trash/（可恢复），不是抹掉
-              #   （磁盘 IO 走 db worker，⛔ core 不直接碰文件）
-              notefile.to_trash(owner["data"], note["rel_path"])
+            #   （磁盘 IO 走 db worker，⛔ core 不直接碰文件）
+            notefile.to_trash(owner["data"], note["rel_path"])
             # ★★ 删卡不删链：子卡接到父卡上，指向它的参见一并清掉
             if owner and owner.get("ref"):
                 try:

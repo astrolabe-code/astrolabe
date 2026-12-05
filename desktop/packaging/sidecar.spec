@@ -89,15 +89,18 @@ HIDDEN = [
     "workers.recommend_worker",
     "parsing.graph_algo",
     "parsing.indexer",
-    "autotitle",
+    "notes.autotitle",
     "parsing.parser_bridge",
-    "paths",
     "parsing.filefilter",
-    "projectstore",
     # code viewer: file tree / source read
     "notes.source",
     # 卡片盒的链（深入 / 参见）
     "notes.links",
+    # ★ 图库：拓扑真相（LadybugDB 的二进制由 collect_all 收集）
+    # ★ sidecar 自带 graph 包（vid 算法；parser_bridge 静态 import）
+    "graph",
+    "graph.identity",
+    "graph.kinds",
     # ★ 图库：拓扑真相（LadybugDB 的二进制由 collect_all 收集）
     "parsing.graphdb",
     # ★★ AI 内核：main.py 用 `import ai_core.client as ai` 静态可见，

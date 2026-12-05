@@ -111,8 +111,6 @@ export function useUpdateNote(projectRef?: string | null, noteId?: string | null
     onSuccess: (data) => {
       qc.setQueryData(['note', noteId], data)
       // ★★ 只改列表里那一条，⛔ 不 invalidateQueries(['notes'])
-      //   自动保存 800ms 一次；整体重拉会让每个项目的每个分组都重新请求，
-      //   打字时一直在发列表请求 —— 既浪费又让侧栏闪。
       const updated = data?.note
       if (updated?.ref) {
         qc.setQueriesData<Note[]>(

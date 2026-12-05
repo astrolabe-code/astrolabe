@@ -257,6 +257,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
    */
   // ★★ 行内补全：停顿 800ms + 光标在段末 + 距上次 ≥3 秒 才请求
   //   ⚠ 失败一律静默 —— 补全出错不能打断用户写字
+    const [ghostText, setGhostText] = useState('')
   const ghostTimer = useRef(0)
   /** 上次请求用的「光标向上文字」—— 同一段不重复问（光标来回动不烧 token） */
   const lastAskedRef = useRef('')
@@ -270,6 +271,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     const api = editorApi.current
     // ⚠ 条件不满足一律**静默**返回：补全不该往界面写字（会打断用户看正文）
     if (!api || !projectRef || !nodeId) return
+    if (api.isComposing()) return
     const ctx = api.getContext()
     if (!ctx.ready || !ctx.atEnd) return
     // ★★ 以「光标向上的文字」为基础（不只是当前段落）——
@@ -285,7 +287,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     //   旧请求会被 abort，新请求应该立刻发（否则补全永远慢半拍）
     if (askKey === lastAskedRef.current) return
     lastAskedRef.current = askKey
-    api.clearGhost()
+    setGhostText('')
     // ★★ 取消上一次还没回来的请求（VS Code 同款：新请求优先，旧的作废）
     //   ⛔ 等旧请求跑完才发新的，会表现为「补全永远慢半拍」
     ghostAbortRef.current?.abort()
@@ -304,8 +306,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
       // ★★ 过期结果丢弃：这期间用户又打了字 / 光标挪走了 ⇒ 不显示
       //   （VS Code 也是这么做的；否则会出现「补全内容和光标位置对不上」）
       const now = api.getContext()
-      if (!now.atEnd || now.doc !== askedDoc) return
-      if (r.text) api.setGhost(r.text)
+      if (!now.atEnd || now.doc !== askedDoc || api.isComposing()) return
+      if (r.text) setGhostText(r.text)
     } catch (e) {
       // ⚠ 静默：补全失败不能打断用户写字
       //   主动取消（abort）不是错误，直接忽略
@@ -849,22 +851,28 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             initial={body}
             apiRef={editorApi}
             onRejectUpload={() => setHint('暂不支持上传图片（站内不存放图片文件）。')}
+            ghostText={ghostText}
+            onAcceptGhost={() => {
+              const text = ghostText
+              if (!text) return
+              editorApi.current?.insertText(text)
+              setGhostText('')
+              // 插入正文会触发 markdownUpdated，自动保存沿用原链路。
+            }}
+            onDismissGhost={() => setGhostText('')}
             onChange={(md: string) => {
-              // ★★ 和 VS Code 一样：**一按键就把旧补全清掉**。
-              //   ⛔ 否则那段浅色字会一直挂在光标处，直到 800ms 后新结果回来
-              //   —— 这正是「补全干扰输入」的直接原因。
-              editorApi.current?.clearGhost()
+              // 文档变了：补全 overlay 立即失效；保存仍走 800ms debounce。
+              setGhostText('')
               scheduleCount(md)
               scheduleGhost()
-              // ★ 嵌入右栏时没有保存按钮 ⇒ 边写边存
               if (isEmbedded) {
                 setDirty(true)
                 scheduleAutoSave()
               }
             }}
             onCaretMove={() => {
-              // ★ 光标挪了 ⇒ 旧补全的位置就不对了，先清再说
-              editorApi.current?.clearGhost()
+              // 光标移动：旧补全位置不再可信，直接隐藏并重新调度。
+              setGhostText('')
               scheduleGhost()
             }}
           />

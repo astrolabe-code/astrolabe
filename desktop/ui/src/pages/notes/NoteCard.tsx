@@ -64,7 +64,7 @@ export default function NoteCard({
   const navigate = useNavigate()
   const meta = kindMeta(note.kind)
   const Icon = meta.icon
-  const update = useUpdateNote(note.ref)
+  const update = useUpdateNote(projectRef, note.ref, note.node_id)
   return (
     <div
       className="card w-full text-left"

@@ -28,6 +28,7 @@ import type {
 export function useNotes(
   projectRef?: string | null,
   opts: { kind?: NoteKind; limit?: number; offset?: number } = {},
+  vid = 0,
 ) {
   const kind = opts.kind ?? ''
   return useQuery({
@@ -35,18 +36,18 @@ export function useNotes(
     enabled: !!projectRef,
     queryFn: async (): Promise<Note[]> => {
       // ★★ 个人版：本地边车（列表里没有正文，正文按需再取）
-      return personalApi.notes(projectRef!, { kind: kind || undefined })
+      return personalApi.notes(projectRef!, { kind: kind || undefined }, vid)
     },
   })
 }
 
 /** GET /api/notes/<id>/（② 型）⇒ {note, blocks} */
-export function useNote(noteId?: string | null) {
+export function useNote(projectRef?: string | null, noteId?: string | null, vid = 0) {
   return useQuery({
-    queryKey: ['note', noteId],
-    enabled: !!noteId,
+    queryKey: ['note', projectRef, noteId, vid],
+    enabled: !!projectRef && !!noteId,
     queryFn: async (): Promise<NoteDetailData> =>
-      personalApi.note(noteId!) as unknown as Promise<NoteDetailData>,
+      personalApi.note(projectRef!, noteId!, vid) as unknown as Promise<NoteDetailData>,
   })
 }
 
@@ -102,11 +103,11 @@ export interface UpdateNoteBody {
  * `POST /api/projects/<ref>/notes/batch-visibility/`
  * body: `{is_public, exclude_ids}` —— 勾上的那些**不动**，其余全改
  */
-export function useUpdateNote(noteId?: string | null) {
+export function useUpdateNote(projectRef?: string | null, noteId?: string | null, vid = 0) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (body: UpdateNoteBody): Promise<NoteDetailData> =>
-      personalApi.updateNote(noteId!, body) as unknown as Promise<NoteDetailData>,
+      personalApi.updateNote(projectRef!, noteId!, body, vid) as unknown as Promise<NoteDetailData>,
     onSuccess: (data) => {
       qc.setQueryData(['note', noteId], data)
       // ★★ 只改列表里那一条，⛔ 不 invalidateQueries(['notes'])
@@ -132,11 +133,11 @@ export function useUpdateNote(noteId?: string | null) {
  * ⚠ 删完不级联消失：段落 / 评论 / 点赞**原样留着**，恢复即全文回来 ✅
  * ⚠ 删除确认框必须写明「可从回收站恢复」（`D86`③）—— ❌ 不许承诺「彻底删除」⚠
  */
-export function useDeleteNote() {
+export function useDeleteNote(projectRef?: string | null, vid = 0) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (noteId: string): Promise<{ deleted: boolean }> =>
-      personalApi.deleteNote(noteId).then(() => ({ deleted: true })),
+      personalApi.deleteNote(projectRef!, noteId, vid).then(() => ({ deleted: true })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['notes'] })
       void qc.invalidateQueries({ queryKey: ['deleted-notes'] })

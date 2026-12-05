@@ -300,7 +300,7 @@ export const personalApi = {
     signal?: AbortSignal,
   ) =>
     post<{ text: string }>(
-      `/api/projects/${encodeURIComponent(ref)}/ai/complete/`,
+      `/api/projects/${encodeURIComponent(ref)}/nodes/${body.vid}/ai/complete/`,
       body,
       signal,
     ),
@@ -334,9 +334,9 @@ export const personalApi = {
     }>(`/api/projects/${encodeURIComponent(ref)}/ai/score/`, body),
 
 
-    cancelAi: (ref: string, token: string) =>
+    cancelAi: (ref: string, vid: number, token: string) =>
       post<{ cancelled: boolean }>(
-        `/api/projects/${encodeURIComponent(ref)}/ai/cancel/`,
+        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/ai/cancel/`,
         { token },
       ),
 
@@ -365,34 +365,32 @@ export const personalApi = {
      * ★ 仿写：文件在 `<数据目录>/imitations/0001-main.go`，这里是存取接口。
      *   编号由后端分配（永不复用），所以同名文件不会互相覆盖。
      */
-    listImitations: (ref: string, vid?: number) =>
+    listImitations: (ref: string, vid = 0) =>
       get<{ items: ImitationMeta[] }>(
-        `/api/projects/${encodeURIComponent(ref)}/imitations/${
-          vid ? `?vid=${vid}` : ''
-        }`,
+        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/`,
       ),
-    readImitation: (ref: string, no: number) =>
+    readImitation: (ref: string, vid: number, no: number) =>
       get<ImitationMeta & { text: string }>(
-        `/api/projects/${encodeURIComponent(ref)}/imitations/?no=${no}`,
+        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/${no}/`,
       ),
     createImitation: (ref: string, vid: number, name: string) =>
       post<ImitationMeta>(
-        `/api/projects/${encodeURIComponent(ref)}/imitations/`,
+        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/`,
         { vid, name },
       ),
-    saveImitation: (ref: string, no: number, text: string) =>
+    saveImitation: (ref: string, vid: number, no: number, text: string) =>
       post<{ no: number; saved: boolean; size: number }>(
-        `/api/projects/${encodeURIComponent(ref)}/imitations/`,
+        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/${no}/`,
         { no, text },
       ),
-    deleteImitation: (ref: string, no: number) =>
+    deleteImitation: (ref: string, vid: number, no: number) =>
       del<{ no: number; deleted: boolean }>(
-        `/api/projects/${encodeURIComponent(ref)}/imitations/?no=${no}`,
+        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/${no}/`,
       ),
     /** ★ 重命名：编号不变，只换后半段（同节点内不允许重名） */
-    renameImitation: (ref: string, no: number, name: string) =>
+    renameImitation: (ref: string, vid: number, no: number, name: string) =>
       post<ImitationMeta>(
-        `/api/projects/${encodeURIComponent(ref)}/imitations/`,
+        `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/imitations/${no}/`,
         { no, name },
       ),
 
@@ -401,7 +399,7 @@ export const personalApi = {
   /** ★ scope: main=问答 tab / challenge=节点浮窗（两份历史互不读写） */
   qaList: (ref: string, vid: number, scope: 'main' | 'challenge' = 'main') =>
     get<{ vid: number; items: { id: string; q: string; a: string; at: string; model: string }[] }>(
-      `/api/projects/${encodeURIComponent(ref)}/qa/?vid=${vid}&scope=${scope}`,
+      `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/qa/?scope=${scope}`,
     ),
   qaAppend: (
     ref: string,
@@ -442,17 +440,17 @@ export const personalApi = {
     },
   ) =>
     post<{ vid: number; items: { id: string; q: string; a: string; at: string; model: string }[] }>(
-      `/api/projects/${encodeURIComponent(ref)}/qa/`,
+      `/api/projects/${encodeURIComponent(ref)}/nodes/${body.vid}/qa/`,
       body,
     ),
   /** ★ 删一条（「重新回答」前先删旧的） */
   qaRemove: (ref: string, vid: number, id: string, scope: 'main' | 'challenge' = 'main') =>
     del<{ vid: number; items: unknown[] }>(
-      `/api/projects/${encodeURIComponent(ref)}/qa/?vid=${vid}&id=${encodeURIComponent(id)}&scope=${scope}`,
+      `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/qa/?id=${encodeURIComponent(id)}&scope=${scope}`,
     ),
   qaClear: (ref: string, vid: number, scope: 'main' | 'challenge' = 'main') =>
     del<{ vid: number; items: unknown[] }>(
-      `/api/projects/${encodeURIComponent(ref)}/qa/?vid=${vid}&scope=${scope}`,
+      `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/qa/?scope=${scope}`,
     ),
 
   /** ★ 用户确认「源码改动提示」：记住当前指纹，之后不再重复打扰 */
@@ -528,19 +526,25 @@ export const personalApi = {
   },
 
   // ---- 笔记
-  notes: async (ref: string, opts: { kind?: string; limit?: number; offset?: number } = {}) => {
+  notes: async (
+    ref: string,
+    opts: { kind?: string; limit?: number; offset?: number } = {},
+    vid = 0, // 0 = 全项目；节点相关请求必须传真实 vid
+  ) => {
     const q = new URLSearchParams()
     if (opts.kind) q.set('kind', opts.kind)
     const qs = q.toString()
     const d = await get<{ items: any[] }>(
-      `/api/projects/${encodeURIComponent(ref)}/notes/${qs ? '?' + qs : ''}`,
+      `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/notes/${qs ? '?' + qs : ''}`,
     )
     // ⚠ 列表里没有正文（正文在单独文件里）⇒ body 留空，组件需要正文时会再取一次
     return (d.items || []).map((n) => toNote(n, ''))
   },
 
-  note: async (ref: string) => {
-    const d = await get<{ note: any; body: string }>(`/api/notes/${encodeURIComponent(ref)}/`)
+  note: async (projectRef: string, noteRef: string, vid = 0) => {
+    const d = await get<{ note: any; body: string }>(
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/notes/${encodeURIComponent(noteRef)}/`,
+    )
     return { note: toNote(d.note, d.body), body: d.body }
   },
 
@@ -556,7 +560,7 @@ export const personalApi = {
     },
   ) => {
     const d = await post<{ note: any }>(
-      `/api/projects/${encodeURIComponent(projectRef)}/notes/`,
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${body.node_id}/notes/`,
       {
         node_vid: body.node_id,
         kind: body.kind,
@@ -569,17 +573,25 @@ export const personalApi = {
   },
 
   updateNote: async (
-    ref: string,
+    projectRef: string,
+    noteRef: string,
     patchBody: { body?: string; title?: string; kind?: string; node_id?: number },
+    vid = 0,
   ) => {
     // ★ 前端口径 `node_id` ⇒ 后端口径 `node_vid`（D125 改锚点）
     const { node_id, ...rest } = patchBody
     const payload = node_id === undefined ? rest : { ...rest, node_vid: node_id }
-    const d = await patch<{ note: any }>(`/api/notes/${encodeURIComponent(ref)}/`, payload)
+    const d = await patch<{ note: any }>(
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/notes/${encodeURIComponent(noteRef)}/`,
+      payload,
+    )
     return { note: toNote(d.note, patchBody.body || ''), body: patchBody.body || '' }
   },
 
-  deleteNote: (ref: string) => del<{ deleted: string }>(`/api/notes/${encodeURIComponent(ref)}/`),
+  deleteNote: (projectRef: string, noteRef: string, vid = 0) =>
+    del<{ deleted: string }>(
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/notes/${encodeURIComponent(noteRef)}/`,
+    ),
 
   // ---- 代码展示（见 sidecar/source.py）
   /** ★ 列项目根下**全部**文件与目录（⛔ 不按 .gitignore 过滤）*/
@@ -628,27 +640,32 @@ export const personalApi = {
     ),
 
   // ★★★ 思考白板（存后端；按**白板 id** 读写，一个节点可挂多块）
-  board: (projectRef: string, boardId: string) =>
+  board: (projectRef: string, vid: number, boardId: string) =>
     get<BoardLayout | null>(
-      `/api/projects/${encodeURIComponent(projectRef)}/board/${encodeURIComponent(boardId)}/`,
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/boards/${encodeURIComponent(boardId)}/`,
     ),
-  saveBoard: (projectRef: string, boardId: string, layout: BoardLayout) =>
-    put(`/api/projects/${encodeURIComponent(projectRef)}/board/${encodeURIComponent(boardId)}/`, { layout }),
+  saveBoard: (projectRef: string, vid: number, boardId: string, layout: BoardLayout) =>
+    put(
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/boards/${encodeURIComponent(boardId)}/`,
+      { layout },
+    ),
 
   /** ★ 新建一块空白白板，挂到指定节点（跟「新建笔记」一样） */
   newBoard: (projectRef: string, vid: number) =>
     post<{ item: BoardItem }>(
-      `/api/projects/${encodeURIComponent(projectRef)}/boards/`,
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/boards/`,
       { node_vid: vid },
     ),
 
   /** ★ 删除一块白板（思考模式列表里的 ×） */
-  deleteBoard: (projectRef: string, boardId: string) =>
+  deleteBoard: (projectRef: string, vid: number, boardId: string) =>
     del<{ deleted: string }>(
-      `/api/projects/${encodeURIComponent(projectRef)}/board/${encodeURIComponent(boardId)}/`,
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/boards/${encodeURIComponent(boardId)}/`,
     ),
 
   /** ★ 项目里的白板列表（思考模式面板按 vid 过滤；节点名后端已补） */
-  listBoards: (projectRef: string) =>
-    get<{ items: BoardItem[] }>(`/api/projects/${encodeURIComponent(projectRef)}/boards/`),
+  listBoards: (projectRef: string, vid = 0) =>
+    get<{ items: BoardItem[] }>(
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/boards/`,
+    ),
 }

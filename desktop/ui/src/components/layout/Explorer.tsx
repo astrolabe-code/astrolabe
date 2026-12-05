@@ -129,7 +129,7 @@ export default function Explorer({
     y: number
     kind: NoteKind
     /** ★ 右键点的是某一篇具体笔记（有它就显示「自动取名 / 删除」） */
-    note?: { ref: string; title: string }
+    note?: { ref: string; title: string; node_id?: number }
   } | null>(null)
 
   const byKind = useMemo(() => {
@@ -340,7 +340,7 @@ export default function Explorer({
                     if (!name || name === it.name) return
                     void (async () => {
                       try {
-                        const meta = await personalApi.renameImitation(projectRef, it.no, name)
+                        const meta = await personalApi.renameImitation(projectRef, it.node_vid, it.no, name)
                         setImits((prev) => prev.map((x) => (x.no === it.no ? meta : x)))
                         ribbonActions().imitationRenamed?.(meta.no, meta.name, meta.lang)
                         setImitErr('')
@@ -460,7 +460,7 @@ export default function Explorer({
                     setImitMenu(null)
                     void (async () => {
                       try {
-                        await personalApi.deleteImitation(projectRef, t.no)
+                        await personalApi.deleteImitation(projectRef, t.node_vid, t.no)
                         setImits((prev) => prev.filter((x) => x.no !== t.no))
                         ribbonActions().imitationDeleted?.(t.no)
                         setImitErr('')
@@ -564,7 +564,7 @@ export default function Explorer({
                   void (async () => {
                     try {
                       // ★ 列表接口不带正文 ⇒ 先读一次，再让 AI 起名
-                      const d = await personalApi.note(t.ref)
+                      const d = await personalApi.note(projectRef, t.ref, t.node_id ?? 0)
                       const body = String((d as { body?: string })?.body || '')
                       if (!body.trim()) {
                         setImitErr('正文为空，没法起名')
@@ -576,7 +576,7 @@ export default function Explorer({
                       })
                       const title = String(r?.title || '').trim()
                       if (!title) return
-                      const saved = await personalApi.updateNote(t.ref, { title })
+                      const saved = await personalApi.updateNote(projectRef, t.ref, { title }, t.node_id ?? 0)
                       // ★★ 就地更新列表那一条（⛔ 不整体重拉）
                       const meta = (saved as { note?: typeof t })?.note
                       qc.setQueriesData<typeof notesQ.data>(
@@ -612,7 +612,7 @@ export default function Explorer({
                   if (!window.confirm(`删除「${t.title || '（无标题）'}」？可从回收站恢复。`)) return
                   void (async () => {
                     try {
-                      await personalApi.deleteNote(t.ref)
+                      await personalApi.deleteNote(projectRef, t.ref, t.node_id ?? 0)
                       notesQ.refetch()
                     } catch (e) {
                       setImitErr(String((e as Error)?.message || e))

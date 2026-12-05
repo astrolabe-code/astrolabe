@@ -314,6 +314,17 @@ atexit.register(_shutdown_workers)
 R_PROJECT = re.compile(r"^/api/projects/([^/]+)/$")
 R_PSET = re.compile(r"^/api/projects/([^/]+)/settings/$")
 R_NODES = re.compile(r"^/api/projects/([^/]+)/nodes/$")
+# ★★ 节点作用域 URL：projectRef + vid 都在 URL 上
+R_N_NODE_NOTES = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/notes/$")
+R_N_NODE_NOTE = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/notes/([^/]+)/$")
+R_N_NODE_IMITS = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/imitations/$")
+R_N_NODE_IMIT = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/imitations/(\d+)/$")
+R_N_NODE_BOARDS = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/boards/$")
+R_N_NODE_BOARD = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/boards/([^/]+)/$")
+R_N_NODE_QA = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/qa/$")
+R_N_NODE_AIASK = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/ai/ask/$")
+R_N_NODE_AICANCEL = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/ai/cancel/$")
+R_N_NODE_AICOMPLETE = re.compile(r"^/api/projects/([^/]+)/nodes/([^/]+)/ai/complete/$")
 R_FIELDS = re.compile(r"^/api/projects/([^/]+)/fields/$")
 R_PNOTES = re.compile(r"^/api/projects/([^/]+)/notes/$")
 R_PORPHANS = re.compile(r"^/api/projects/([^/]+)/notes/orphans/$")
@@ -481,6 +492,45 @@ def _project(ref: str):
     return entry
 
 
+def _normalize_node_scoped_path(path: str, body: dict, method: str = "") -> str:
+    """把 project+vid 的 URL 转成现有 handler 的内部路径。
+
+    ⚠ 只做路径归一化，不改变业务语义；vid 写进 body 供原 handler 使用。
+    """
+    m = R_N_NODE_NOTE.match(path)
+    if m:
+        body.setdefault("project", m.group(1))
+        body.setdefault("vid", int(m.group(2) or 0))
+        if method != "PATCH":
+            body.setdefault("node_vid", int(m.group(2) or 0))
+        return f"/api/notes/{m.group(3)}/"
+
+    rules = [
+        (R_N_NODE_NOTES, lambda g: f"/api/projects/{g[0]}/notes/"),
+        (R_N_NODE_IMITS, lambda g: f"/api/projects/{g[0]}/imitations/"),
+        (R_N_NODE_IMIT, lambda g: f"/api/projects/{g[0]}/imitations/"),
+        (R_N_NODE_BOARDS, lambda g: f"/api/projects/{g[0]}/boards/"),
+        (R_N_NODE_BOARD, lambda g: f"/api/projects/{g[0]}/board/{g[2]}/"),
+        (R_N_NODE_QA, lambda g: f"/api/projects/{g[0]}/qa/"),
+        (R_N_NODE_AIASK, lambda g: f"/api/projects/{g[0]}/ai/ask/"),
+        (R_N_NODE_AICANCEL, lambda g: f"/api/projects/{g[0]}/ai/cancel/"),
+        (R_N_NODE_AICOMPLETE, lambda g: f"/api/projects/{g[0]}/ai/complete/"),
+    ]
+    for rx, make in rules:
+        m = rx.match(path)
+        if m:
+            g = m.groups()
+            body.setdefault("project", g[0])
+            body.setdefault("vid", int(g[1] or 0))
+            # ★ PATCH 里的 node_vid 是「改锚点」语义；URL 上的 vid 只是作用域
+            if method != "PATCH":
+                body.setdefault("node_vid", int(g[1] or 0))
+            if rx is R_N_NODE_IMIT:
+                body.setdefault("no", int(g[2] or 0))
+            return make(g)
+    return path
+
+
 def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int, dict]:
     # ★ 换库要改这两个全局量 ⇒ global 声明必须放在函数最前面（Python 规则）
     body = dict(body or {})
@@ -488,6 +538,8 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     # ★ GET 没有 body ⇒ 把 query 合进 body，后面的分支只认 body 一种取法
     for k, v in query.items():
         body.setdefault(k, v)
+    # ★ 新 URL 规范：projectRef + vid 都在 URL 上，这里归一化给旧 handler
+    path = _normalize_node_scoped_path(path, body, method)
 
     # ------------------------------------------------ 固定几个
     if path == "/api/site-config/":

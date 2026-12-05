@@ -134,7 +134,7 @@ export default function NodePanel({
     }
   }, [node?.vid, node?.kind, projectRef])
 
-  const del = useDeleteNote()
+  const del = useDeleteNote(projectRef, node?.vid ?? 0)
 
   if (!node) {
     return (

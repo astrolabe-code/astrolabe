@@ -158,7 +158,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   const rawFrom = isEmbedded ? '' : sp.get('from') || ''
   const from = rawFrom.startsWith('/') && !rawFrom.startsWith('//') ? stripBase(rawFrom) : ''
 
-  const noteQ = useNote(id)
+  const noteQ = useNote(projectRef, id, nodeId)
   const note = noteQ.data?.note
 
   // ★ 改锚点（D125）：每篇必须挂在某个节点上，挂错了能两步改掉
@@ -240,8 +240,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   }
 
   const create = useCreateNote(projectRef)
-  const update = useUpdateNote(id)
-  const del = useDeleteNote()
+  const update = useUpdateNote(projectRef, id, nodeId)
+  const del = useDeleteNote(projectRef, nodeId)
   const busy = create.isPending || update.isPending || del.isPending
 
   /**

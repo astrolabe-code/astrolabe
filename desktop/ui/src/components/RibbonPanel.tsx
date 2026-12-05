@@ -248,7 +248,7 @@ function ThinkingPane({ projectRef, curVid, onOpen }: {
     if (!projectRef) return
     let alive = true
     personalApi
-      .listBoards(projectRef)
+      .listBoards(projectRef, curVid ?? 0)
       .then((d) => {
         if (alive) setItems(d.items || [])
       })
@@ -267,7 +267,7 @@ function ThinkingPane({ projectRef, curVid, onOpen }: {
     setDelBusy(true)
     setDelErr('')
     try {
-      await personalApi.deleteBoard(projectRef, id)
+      await personalApi.deleteBoard(projectRef, curVid ?? 0, id)
       setItems((prev) => (prev ?? []).filter((x) => x.id !== id))
       const path = `/p/${encodeURIComponent(projectRef)}/board/${encodeURIComponent(id)}`
       closeTab(path)

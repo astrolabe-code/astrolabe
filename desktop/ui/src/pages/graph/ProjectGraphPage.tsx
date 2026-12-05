@@ -373,6 +373,7 @@ export default function ProjectGraphPage() {
         id: string
         /** ★ 后端编号（保存/删除都靠它，永不复用） */
         no: number
+        node_vid: number
         name: string
         lang: string
         nodeName: string
@@ -443,6 +444,7 @@ export default function ProjectGraphPage() {
             kind: 'imitation',
             id,
             no: meta.no,
+            node_vid: meta.node_vid,
             name: meta.name,
             initial: '', // 先空，读到内容后再灌
             text: '',
@@ -454,7 +456,7 @@ export default function ProjectGraphPage() {
         // ★ 从磁盘读内容（文件是真相）
         void (async () => {
           try {
-            const r = await personalApi.readImitation(projectRef, meta.no)
+            const r = await personalApi.readImitation(projectRef, meta.node_vid, meta.no)
             patchImit(id, { initial: r.text || '', text: r.text || '' })
           } catch {
             patchImit(id, { initial: '', text: '' })
@@ -530,7 +532,7 @@ export default function ProjectGraphPage() {
     if (cur.text === cur.initial) return // 没改就不写
     const text = cur.text
     try {
-      await personalApi.saveImitation(projectRef, cur.no, text)
+      await personalApi.saveImitation(projectRef, cur.node_vid, cur.no, text)
       patchImit(cur.id, { initial: text })
       setSaveErr('')
     } catch (e) {

@@ -52,7 +52,7 @@ export default function AskPanel({ projectRef, vid, open, onClose }: Props) {
     let got = false
     try {
       await streamCall(
-        `/api/projects/${encodeURIComponent(projectRef)}/ai/ask/`,
+        `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/ai/ask/`,
         { vid, question: q },
         (evt) => {
           if (evt.event === 'delta') {

@@ -198,7 +198,7 @@ export default function ThinkingBoard({
     const name = draftTitle.trim() || boardName
     setBoardName(name)
     personalApi
-      .saveBoard(projectRef, boardId, {
+      .saveBoard(projectRef, nodeId, boardId, {
         pos, board: [...onBoard], sizes, canvas,
         ...(name ? { name } : {}),
       })
@@ -218,7 +218,7 @@ export default function ThinkingBoard({
     ;(async () => {
       let layout: BoardLayout | null = null
       try {
-        layout = await personalApi.board(projectRef, boardId)
+        layout = await personalApi.board(projectRef, nodeId, boardId)
       } catch {
         layout = null
       }
@@ -275,7 +275,7 @@ export default function ThinkingBoard({
     const t = setTimeout(() => {
       const name = boardName.trim()
       personalApi
-        .saveBoard(projectRef, boardId, {
+        .saveBoard(projectRef, nodeId, boardId, {
           pos, board: [...onBoard], sizes, canvas,
           ...(name ? { name } : {}),
         })

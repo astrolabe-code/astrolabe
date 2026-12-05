@@ -185,7 +185,7 @@ export function useAiChat(
 
       try {
         await streamCall(
-          `/api/projects/${encodeURIComponent(projectRef)}/ai/ask/`,
+          `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid ?? 0}/ai/ask/`,
           { vid, question: q, system },
           (evt) => {
             if (evt.event === 'started') {
@@ -302,7 +302,7 @@ export function useAiChat(
   const stop = useCallback(() => {
     const token = backendTokenRef.current
     if (token && projectRef) {
-      void personalApi.cancelAi(projectRef, token).catch(() => {})
+      void personalApi.cancelAi(projectRef, vid ?? 0, token).catch(() => {})
     }
     abortRef.current?.abort()
     abortRef.current = null

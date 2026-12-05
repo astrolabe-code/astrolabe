@@ -2076,38 +2076,22 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     m = R_NOTE.match(path)
     if m:
         ref = m.group(1)
-        # ★★★ 笔记 URL 里**没有项目信息**（`/api/notes/<ref>/`）⇒ 得挨个库里找 ⚠
-        #   之前直接查全局 CONN，有多个项目时会查到别的项目的库里去（踩过：404）
-        #
-        # ★★ 2026-12-03：加了**快路径** —— 前端知道这条笔记属于哪个项目时带
-        #   `?project=<ref>`，直接定位；⛔ 不再为了保存一篇笔记把所有项目的库
-        #   逐个打开（自动保存 800ms 一次，那是灾难）。
-        #   没有 project 参数时才回退到遍历（兼容旧链接 / 手拼 URL）。
-        note = None
-        owner = None
+        # ★★ 链路要求：单篇笔记必须带明确 projectRef。
+        #   node-scoped URL 会归一化出 body["project"]；⛔ 不再遍历所有项目库。
         hint = str(body.get("project") or "").strip()
-        if hint:
-            entry = projectstore.get(hint)
-            if entry is not None:
-                try:
-                    _activate(entry)
-                    note = store.find_note(_conn(), ref)
-                    if note is not None:
-                        owner = entry
-                except Exception:  # noqa: BLE001
-                    note = None
-        if note is None:
-            for entry in projectstore.list_all():
-                try:
-                    _activate(entry)
-                except Exception:  # noqa: BLE001
-                    continue
-                note = store.find_note(_conn(), ref)
-                if note is not None:
-                    owner = entry
-                    break
+        if not hint:
+            return bad("缺少 projectRef，不能定位笔记", 400)
+        entry = projectstore.get(hint)
+        if entry is None:
+            return bad("项目不存在", 404)
+        try:
+            _activate(entry)
+        except Exception as exc:  # noqa: BLE001
+            return bad(f"项目库无法打开：{exc}", 500)
+        note = store.find_note(_conn(), ref)
         if note is None:
             return bad("笔记不存在", 404)
+        owner = entry
         _fill_note_nodes([note], owner["data"])
         abs_path = os.path.join(owner["data"], note["rel_path"])
 

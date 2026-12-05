@@ -269,10 +269,6 @@ def main() -> None:
         r = sc.call("GET", f"/api/projects/{proj['ref']}/edges/?vid={new_vid}")
         check("边的出入表", len(r["body"]["data"]["out"]) == 1)
 
-        r = sc.call("GET", f"/api/projects/{proj['ref']}/manual/")
-        m = r["body"]["data"]
-        check("人工项被标记", new_vid in m["nodes"] and eid in m["edges"], json.dumps(m["nodes"]))
-
         r = sc.call(
             "POST",
             f"/api/projects/{proj['ref']}/curate/",
@@ -286,9 +282,6 @@ def main() -> None:
             {"action": "remove_node", "vid": new_vid, "reason": "多余节点"},
         )
         check("删节点", r["body"].get("ok") is True)
-
-        r = sc.call("GET", f"/api/projects/{proj['ref']}/manual/")
-        check("修补历史有记录", len(r["body"]["data"]["log"]) >= 4, str(len(r["body"]["data"]["log"])))
 
         # ★★ 回归：重新解析必须**保住**人补的节点
         #   之前的 bug：replace_graph 无条件 DELETE ⇒ 手补的节点和边全被清光

@@ -148,6 +148,13 @@ def stream_call(module: str, fn: str, args: tuple = (), kwargs: dict | None = No
     return _db_worker().stream("stream_call", payload, timeout=timeout)
 
 
+def preview_scan(path: str, limit: int = 200000) -> dict:
+    """建项目前预览目录：core 只发路径，真正遍历在 IO worker。"""
+    return _db_worker().request(
+        "fs_preview", {"path": str(path or ""), "limit": int(limit or 200000)}
+    )
+
+
 def cancel_scan(scan_id: str) -> dict:
     """★ 取消 IO worker 里的源码扫描（不拿 DB 锁，专门给扫描期间用）。"""
     return _db_worker().request("scan_cancel", {"scan_id": str(scan_id or "")})

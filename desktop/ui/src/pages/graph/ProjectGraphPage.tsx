@@ -85,7 +85,7 @@ export default function ProjectGraphPage() {
   const removeFromPath = useRemoveFromPath(projectRef)
   const replace = useReplacePath(projectRef)
   // ★★★ 2026-11-05：个人版**没有"用户设置"**（那是网页版账号体系的东西）
-  //   ⇒ 流星参数用固定值（与网页版的默认档一致），不再请求 `/api/me/settings/`
+  //   ⇒ 流星参数用固定值（与网页版的默认档一致）
   const meteorSpeed = 0.005 // ×1000 存储的那个 5，换算成 0.005
   const meteorSizeRatio = 0.25 // 25%
   const nodeSizePx = 14

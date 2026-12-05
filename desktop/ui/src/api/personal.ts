@@ -455,10 +455,6 @@ export const personalApi = {
       `/api/projects/${encodeURIComponent(ref)}/nodes/${vid}/qa/?scope=${scope}`,
     ),
 
-  /** ★ 用户确认「源码改动提示」：记住当前指纹，之后不再重复打扰 */
-  ackSource: (ref: string) =>
-    post<{ acked: boolean }>(`/api/projects/${encodeURIComponent(ref)}/source-ack/`),
-
   /** ★ 解析代码目录 → 图（个人版唯一的重活） */
   parseProject: (ref: string) =>
     post<{ stats: any; project: any }>(`/api/projects/${encodeURIComponent(ref)}/parse`),

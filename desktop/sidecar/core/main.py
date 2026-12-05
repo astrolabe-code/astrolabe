@@ -39,7 +39,6 @@ from concurrent.futures import ThreadPoolExecutor
 import urllib.parse
 
 from notes import autotitle
-from parsing import filefilter
 from data import library
 from data import db_client as db
 # ★★ 数据访问全部走代理（拆 db 进程第 2 步）：
@@ -340,7 +339,6 @@ R_GPATH = re.compile(r"^/api/projects/([^/]+)/graph/path/$")
 R_GFLOW = re.compile(r"^/api/projects/([^/]+)/graph/flows/$")
 R_GCOMM = re.compile(r"^/api/projects/([^/]+)/graph/communities/$")
 R_CURATE = re.compile(r"^/api/projects/([^/]+)/curate/$")
-R_MANUAL = re.compile(r"^/api/projects/([^/]+)/manual/$")
 R_AICFG = re.compile(r"^/api/ai/config/$")
 R_AIPROBE = re.compile(r"^/api/ai/probe/$")
 R_AIMODELS = re.compile(r"^/api/ai/models/$")
@@ -626,9 +624,9 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     # ------------------------------------------------ 扫描目录（建项目前先看一眼）
     if R_SCAN.match(path) and method == "POST":
         root = str(body.get("path") or "").strip()
-        if not root or not os.path.isdir(root):
-            return bad("目录不存在或不可读")
-        return ok(_scan_dir(root))
+        if not root:
+            return bad("缺少目录")
+        return ok(db.preview_scan(root))
 
     # ------------------------------------------------ 解析（把代码目录变成图）
     m = R_PARSE.match(path)
@@ -1899,13 +1897,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         except Exception as exc:  # noqa: BLE001
             return bad(f"探测失败：{ai.redact(exc)}", 500)
 
-        m = R_MANUAL.match(path)
-    if m:
-        p = _project(m.group(1))
-        data = p["data"] if p else ""
-        if not p:
-            return bad("项目不存在", 404)
-        return ok({**graphdb.manual_ids(data), "log": store.curate_history(_conn(), 20)})
+
 
     # ★ 某节点的出入边（改图面板用）
     m = R_EDGES.match(path)
@@ -2182,47 +2174,7 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
     return bad(f"未实现：{method} {path}", 404)
 
 
-# ---------------------------------------------------------------- 扫描（建项目前的预览）
-
-_EXTS = {
-    ".py": "Python", ".c": "C", ".h": "C/C++", ".cpp": "C++", ".cc": "C++",
-    ".java": "Java", ".js": "JS", ".ts": "TS", ".tsx": "TSX", ".jsx": "JSX",
-    ".go": "Go", ".rs": "Rust", ".md": "Markdown",
-}
-_SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "target"}
-
-
-def _scan_dir(root: str, limit: int = 200000) -> dict:
-    """★ 选目录后"看一眼能读多少" —— ⚠ 过滤规则与解析器**完全一致**
-    （默认忽略 + .gitignore + 隐藏项 + 软链/硬链 + 300KB + 扩展名白名单）
-    ⇒ 这里报的数字就是真正会被解析的文件数，⛔ 不给假数字
-    """
-    t0 = time.time()
-    counts: dict[str, int] = {}
-    other: dict[str, int] = {}
-    total = 0
-    other_total = 0
-    for rel, _size in filefilter.iter_code_files(root):
-        ext = os.path.splitext(rel)[1].lower()
-        if ext in filefilter.PARSABLE_EXTS:
-            counts[ext] = counts.get(ext, 0) + 1
-            total += 1
-        else:
-            # ⚠ 是代码，但这一版解析器不支持（Go/Rust/TS…）⇒ 单独报，⛔ 不能混进"可读"
-            other[ext] = other.get(ext, 0) + 1
-            other_total += 1
-        if total + other_total >= limit:
-            break
-    return {
-        "root": root,
-        "files": total,
-        "byExt": [{"ext": k, "n": v} for k, v in sorted(counts.items(), key=lambda x: -x[1])],
-        "otherFiles": other_total,
-        "otherByExt": [{"ext": k, "n": v} for k, v in sorted(other.items(), key=lambda x: -x[1])][:6],
-        "elapsedMs": int((time.time() - t0) * 1000),
-    }
-
-
+# ---------------------------------------------------------------- 主循环
 # ---------------------------------------------------------------- 主循环
 
 # ---------------------------------------------------------------- 流式

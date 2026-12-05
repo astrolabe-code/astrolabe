@@ -33,6 +33,7 @@ import os
 import sqlite3
 import sys
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -194,6 +195,43 @@ def op_call(args: dict) -> dict:
         return {"value": _jsonable(fn(*a, **kw))}
 
 
+def op_fs_preview(args: dict) -> dict:
+    """选目录后的「看一眼能解析多少」—— 在 IO worker 内遍历目录。
+
+    ⛔ core 不直接扫磁盘；它只把 root 发给这里。
+    """
+    from parsing import filefilter
+
+    root = str((args or {}).get("path") or "").strip()
+    if not root or not os.path.isdir(root):
+        raise ValueError("目录不存在或不可读")
+    limit = int((args or {}).get("limit") or 200000)
+
+    t0 = time.time()
+    counts: dict[str, int] = {}
+    other: dict[str, int] = {}
+    total = 0
+    other_total = 0
+    for rel, _size in filefilter.iter_code_files(root):
+        ext = os.path.splitext(rel)[1].lower()
+        if ext in filefilter.PARSABLE_EXTS:
+            counts[ext] = counts.get(ext, 0) + 1
+            total += 1
+        else:
+            other[ext] = other.get(ext, 0) + 1
+            other_total += 1
+        if total + other_total >= limit:
+            break
+    return {
+        "root": root,
+        "files": total,
+        "byExt": [{"ext": k, "n": v} for k, v in sorted(counts.items(), key=lambda x: -x[1])],
+        "otherFiles": other_total,
+        "otherByExt": [{"ext": k, "n": v} for k, v in sorted(other.items(), key=lambda x: -x[1])][:6],
+        "elapsedMs": int((time.time() - t0) * 1000),
+    }
+
+
 def op_stream_call(args: dict, emit) -> None:
     """db worker 的流式调用入口（目前只允许 snapshot.scan_start）。"""
     target = str((args or {}).get("target") or "").strip()
@@ -218,6 +256,7 @@ op_stream_call.streaming = True
 
 HANDLERS = {
     "call": op_call,
+    "fs_preview": op_fs_preview,
     "stream_call": op_stream_call,
     "scan_cancel": op_scan_cancel,
 }

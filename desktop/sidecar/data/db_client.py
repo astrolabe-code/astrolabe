@@ -191,6 +191,9 @@ class GstoreAPI:
     def set_parse_state(self, *args, **kwargs):
         return _call("gstore", "set_parse_state", args, kwargs)
 
+    def set_counts(self, *args, **kwargs):
+        return _call("gstore", "set_counts", args, kwargs)
+
     def unique_name(self, *args, **kwargs):
         return _call("gstore", "unique_name", args, kwargs)
 

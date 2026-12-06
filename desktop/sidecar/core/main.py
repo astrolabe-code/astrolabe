@@ -826,7 +826,9 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             #   ⛔ 不再接受 `body["data_dir"]`（曾经允许放到别处，代价是
             #      「拷走源码目录却带不走笔记」，换机器后还会自愈成一个空目录）。
             data_dir = library.data_subdir(code_root)
-            if os.path.isdir(data_dir) and not body.get("adopt"):
+            # ★ 接管旧目录：全局库里没记录，但磁盘上已有 .astrolabe。
+            adopting_existing = os.path.isdir(data_dir)
+            if adopting_existing and not body.get("adopt"):
                 return 409, {
                     "ok": False,
                     "code": "data_exists",
@@ -881,6 +883,31 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             except Exception as exc:  # noqa: BLE001
                 # 记录已落库 ⇒ 项目存在；激活失败只影响索引，用户可重新解析
                 _log("create(project): activate failed:", exc)
+
+            # ★★ 接管旧目录：parse_state 在全局库，不在 .astrolabe 里。
+            #   旧图还在 ⇒ 直接恢复 ok + 统计缓存；图坏了/空了 ⇒ 明确要求重新解析。
+            if adopting_existing:
+                try:
+                    g = graphdb.counts(data_home)
+                    nodes = int(g.get("code") or 0)
+                except Exception as exc:  # noqa: BLE001
+                    nodes = 0
+                    _log("adopt: graph check failed:", exc)
+                try:
+                    notes = store.note_count(_conn())
+                except Exception:  # noqa: BLE001
+                    notes = 0
+                if nodes > 0:
+                    projectstore.set_parse_state(
+                        entry["ref"], "ok", "", {"nodes": nodes}
+                    )
+                    projectstore.set_counts(
+                        entry["ref"], note_count=notes, node_count=nodes
+                    )
+                else:
+                    msg = "接管的旧目录没有可用图，请重新解析"
+                    projectstore.set_parse_state(entry["ref"], "failed", msg)
+                    projectstore.set_counts(entry["ref"], note_count=notes, node_count=0)
             return ok({"project": dict(projectstore.get(entry["ref"]) or entry)})
 
     # ★★★ 卡片盒（D139）：全局 links.json、卡片 id 带项目、可跨项目 ⚠

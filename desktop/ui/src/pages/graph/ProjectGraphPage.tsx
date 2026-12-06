@@ -5,8 +5,6 @@ import {
   ChevronUp,
   List,
   Loader2,
-  Maximize2,
-  Minimize2,
   Route,
   Search,
   Trash2,
@@ -32,7 +30,6 @@ import {
 } from '../../query/readingPath'
 import AppLayout from '../../components/AppLayout'
 import { PageBar, RailButton } from '../../components/PageBar'
-import SplitPane from '../../components/SplitPane'
 import { FileCode2 } from 'lucide-react'
 import { patchRibbon, clearRibbon } from '../../lib/ribbonBus'
 import Button from '../../components/ui/Button'
@@ -148,27 +145,17 @@ export default function ProjectGraphPage() {
   const [searchOpen, setSearchOpen] = useState(false)
   // ★ 画布全屏（* 形似 code_network：右上角圆形按钮，* 全屏时隐藏右侧面板）⚠
   const [fullscreen, setFullscreen] = useState(false)
-  // ★★ 写作区全屏（* 与图全屏**互斥**）——* 右侧面板占满整个主区 ⚠
-  const [panelFull, setPanelFull] = useState(false)
-  /** ★ 右侧写作面板被拖到边缘收起（与写作全屏是两种不同状态） */
-  const [writingCollapsed, setWritingCollapsed] = useState(false)
   // ★★ 画布全屏交给全局 ribbon 的 ⋮ 菜单
   useEffect(() => {
     patchRibbon({
       projectRef,
-      toggleCanvasFullscreen: () => {
-        setPanelFull(false)
-        setWritingCollapsed(false)
-        setFullscreen((v) => !v)
-      },
+      toggleCanvasFullscreen: () => setFullscreen((v) => !v),
     })
     return () => clearRibbon(['toggleCanvasFullscreen'])
   }, [projectRef])
 
   // ★★★ 窄屏断点仍保留（写作区内部布局用），但外层不再做左右三栏。
   const isNarrow = useMediaQuery('(max-width: 900px)')
-  // ★ 右栏上下分栏：图谱在上，写作/代码/详情在下；拖拽交给 SplitPane。
-  const mainRef = useRef<HTMLDivElement>(null)
 
   const [hint, setHint] = useState('')
   // ★ 画布当前阶段（* 布局动画中 / 布局完成 / 流星已启动）——* 用来验证效果真的跑了 ⚠
@@ -332,6 +319,7 @@ export default function ProjectGraphPage() {
    *   打开 = 往数组里加一项，关闭 = 从数组里删一项，脏标记 = 各自字段算。
    */
   type PaneTab =
+    | { kind: 'graph'; id: 'graph' }
     | { kind: 'source'; id: 'source' }
     | {
         kind: 'imitation'
@@ -366,8 +354,11 @@ export default function ProjectGraphPage() {
   type ImitTab = Extract<PaneTab, { kind: 'imitation' }>
   type NoteTab = Extract<PaneTab, { kind: 'note' }>
 
-  const [paneTabs, setPaneTabs] = useState<PaneTab[]>([{ kind: 'source', id: 'source' }])
-  const [activeTab, setActiveTab] = useState<string>('source')
+  const [paneTabs, setPaneTabs] = useState<PaneTab[]>([
+    { kind: 'graph', id: 'graph' },
+    { kind: 'source', id: 'source' },
+  ])
+  const [activeTab, setActiveTab] = useState<string>('graph')
 
   /** ★ 同步镜像：ribbon 回调 / 关闭动作里要**立刻**读到最新值（state 还没提交） */
   const paneTabsRef = useRef<PaneTab[]>(paneTabs)
@@ -614,8 +605,14 @@ export default function ProjectGraphPage() {
       paneTabs.map((t) => ({
         id: t.id,
         name:
-          t.kind === 'source' ? sourceTabName : t.kind === 'imitation' ? t.name : t.title,
-        closeable: true,
+          t.kind === 'graph'
+            ? '图谱'
+            : t.kind === 'source'
+              ? sourceTabName
+              : t.kind === 'imitation'
+                ? t.name
+                : t.title,
+        closeable: t.kind !== 'graph',
         dirty:
           t.kind === 'imitation'
             ? t.dirty
@@ -772,6 +769,207 @@ export default function ProjectGraphPage() {
   //   默认焦点 effect 再设成「它+邻居」⇒ graph prop 变两次 ⇒ 建图两次 ⇒ 一闪而过。
   //   ⇒ 等 deepVid 确定（URL 带来 或 默认节点设好）再挂载 GraphCanvas，一次到位 ⚠
   const loading = graph.isLoading || pathQ.isLoading || !view || deepVid == null || shownCount == null
+  const graphPanel = (
+    <div
+      style={{
+        flex: 1,
+        minWidth: 0,
+        // ★★★ 必须 `minHeight:0` ——* flex 列里默认 `min-height:auto`，
+        //   * 图区会被 canvas 撑住、* 挤不下去（* 写作区上提时图不缩）⚠
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        position: 'relative',
+      }}
+    >
+      {/* ★★★ 左上角两颗胶囊（* 形似 code_network：悬浮、圆角、点开才展开，
+          压在图谱上、不占高度）⚠ */}
+
+      <div
+        className="card"
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflow: 'hidden',
+          padding: 0,
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          // ★ 这张卡在 SplitPane 顶层子元素**内部**，decorate 覆盖不到它；
+          //   圆角/边框/阴影在这里一并去掉（所有者截图圈出的右上角圆角）
+          border: 'none',
+          borderRadius: 0,
+          boxShadow: 'none',
+        }}
+      >
+        {/* ★★★ 2026-11-06：提示/路径面板移到**卡片内部** ⚠
+            原来它们在卡片之前占高度，把左栏卡片往下推 ⇒ 右栏没这行 ⇒ 两栏顶部错开，
+            且绝对定位的全屏按钮正好被左栏卡片的上边框横穿（所有者截图反馈）。
+            现在两栏卡片都从各自容器顶部开始，始终对齐、顶格。 */}
+        <div style={{ flexShrink: 0, padding: '8px 12px 0 12px' }}>
+          {/* ★★ `D107`：失效 vid 提示 + 一键清理（* ⛔ 不自动删）⚠ */}
+          {stale.length > 0 && (
+            <div
+              className="card flex items-center gap-2 flex-wrap"
+              style={{ padding: '8px 12px', marginBottom: 8, borderColor: 'var(--warn)' }}
+            >
+              <span style={{ fontSize: 12.5 }}>
+                学习路径里有 <b>{stale.length}</b> 个节点已不在图中（代码可能变了）：
+                <code style={{ marginLeft: 6, fontSize: 11 }}>{stale.slice(0, 5).join('、')}</code>
+                {stale.length > 5 ? ' …' : ''}
+              </span>
+              <Button
+                icon={<Trash2 size={12} />}
+                style={{ marginLeft: 'auto' }}
+                disabled={!canWrite || replace.isPending}
+                onClick={cleanStale}
+              >
+                一键清理
+              </Button>
+            </div>
+          )}
+
+          {/* ★★ 没有路径时的提示（* 作者自己排；* 读者看到度数兜底）⚠ */}
+          {!loading && !hasPath && (
+            <div className="faint" style={{ fontSize: 11.5, marginBottom: 6 }}>
+              作者还没有排学习路径 —— 现在按「连接数」展示前 {view?.nodes.length ?? 0} 个。
+              {canWrite && '在节点面板点「加入路径」即可开始编排。'}
+            </div>
+          )}
+
+          {hint && (
+            <div className="faint" style={{ fontSize: 11.5, marginBottom: 6 }}>
+              {hint}
+            </div>
+          )}
+
+          {/* ★★ `D106`：路径面板（* 作者可排序，* 其他人只读）⚠ */}
+          {pathOpen && (
+            <div className="card" style={{ padding: 10, marginBottom: 8, maxHeight: 200, overflow: 'auto' }}>
+              {pathItems.length === 0 ? (
+                <div className="faint" style={{ fontSize: 12 }}>
+                  还没有排学习路径 —— 在节点面板点「加入路径」开始。
+                </div>
+              ) : (
+                pathItems.map((item, i) => (
+                  <div
+                    key={item.vid}
+                    className="flex items-center gap-2"
+                    style={{ padding: '3px 0', fontSize: 12 }}
+                  >
+                    <span className="faint" style={{ width: 22, textAlign: 'right' }}>
+                      {i + 1}
+                    </span>
+                    <button
+                      type="button"
+                      style={{ cursor: 'pointer', background: 'none', border: 'none', color: 'var(--accent)' }}
+                      onClick={() => {
+                        setSelectedVid(item.vid)
+                        setFocusVid(item.vid)
+                      }}
+                    >
+                      {item.name}
+                    </button>
+                    <span className="faint" style={{ fontSize: 10.5 }}>
+                      {item.rel_path}:{item.line}
+                    </span>
+                    {canWrite && (
+                      <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          title="上移"
+                          disabled={i === 0 || replace.isPending}
+                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-sub)' }}
+                          onClick={() => move(i, -1)}
+                        >
+                          <ChevronUp size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          title="下移"
+                          disabled={i === pathItems.length - 1 || replace.isPending}
+                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-sub)' }}
+                          onClick={() => move(i, 1)}
+                        >
+                          <ChevronDown size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          title="移除"
+                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--err)' }}
+                          onClick={() => removeNode({ vid: item.vid, name: item.name } as GraphNode)}
+                        >
+                          <X size={13} />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+            {/* AI 学习路径面板 */}
+            {learnPathOpen && (
+              <div className="card" style={{ padding: 10, marginBottom: 8 }}>
+                <LearningPathPanel
+                  projectRef={projectRef}
+                  selectedVid={selectedVid}
+                  onPick={(vid) => { setSelectedVid(vid); setFocusVid(vid) }}
+                />
+              </div>
+            )}
+        </div>
+        <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+          {loading ? (
+            <div className="flex items-center justify-center h-full gap-2">
+              <Loader2 size={16} className="animate-spin" style={{ color: 'var(--text-sub)' }} />
+              <span className="faint" style={{ fontSize: 12.5 }}>
+                正在拉取整张图（节点 / 边 / 补丁）…
+              </span>
+            </div>
+          ) : view && view.nodes.length === 0 ? (
+            <div className="flex items-center justify-center h-full">
+              <EmptyState
+                title="这个项目还没有图"
+                hint="先去工作区触发拉取代码并解析"
+                icon={<Workflow size={28} />}
+                action={
+                  <Link to="/workspace">
+                    <Button variant="primary">去工作区</Button>
+                  </Link>
+                }
+              />
+            </div>
+          ) : (
+            <>
+            {/* ★ 统计已移到页脚托底条（* 避免和图例叠在左下角）⚠ */}
+                          <GraphCanvas
+              graph={view}
+              meteors={meteors}
+              meteorSpeed={meteorSpeed}
+              meteorSizeRatio={meteorSizeRatio}
+              nodeSizePx={nodeSizePx}
+              onPhase={setPhase}
+              fullGraph={g}
+              selectedVid={selectedVid}
+              highlightVids={flowVids}
+              onSelect={setSelectedVid}
+              // ★ 全屏代码区已废弃 ⇒ 选中节点并把右栏切到「代码」
+              onOpenCode={(vid) => setSelectedVid(vid)}
+              onAddToPath={(vid) => {
+                const node = view?.nodes.find((n) => n.vid === vid)
+                if (node) void addToPath(node)
+              }}
+              focusVid={focusVid}
+            />
+            </>
+          )}
+        </div>
+      </div>
+
+    </div>
+  )
+
 
   return (
     <AppLayout
@@ -808,17 +1006,6 @@ export default function ProjectGraphPage() {
             active={learnPathOpen}
             onClick={() => setLearnPathOpen((v) => !v)}
           />
-        <RailButton
-          icon={panelFull ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-          label={panelFull ? '退出全屏' : '写作全屏'}
-          title={panelFull ? '退出写作区全屏' : '写作区占满主区域（隐藏图谱）'}
-          active={panelFull}
-          onClick={() => {
-            setFullscreen(false)
-            setWritingCollapsed(false)
-            setPanelFull((v) => !v)
-          }}
-        />
         {(showAllNodes || (shownCount != null && shownCount < orderVids.length)) && (
           <RailButton
             icon={showAllNodes ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -847,257 +1034,16 @@ export default function ProjectGraphPage() {
         }}
       >
         {/* ★ 主区 **不留 gap**：* 间距全给分隔条，* 否则 12 + 6 会空出一条大缝 ⚠ */}
-        <SplitPane
-          containerRef={mainRef}
-          direction="vertical"
-          fixed="right"
-          initial={360}
-          min={220}
-          otherMin={240}
-          collapsed={panelFull || writingCollapsed}
-          collapsedSide={panelFull ? 'left' : 'right'}
-          divider={!panelFull && !writingCollapsed}
-          resizable={!panelFull && !writingCollapsed}
-          snap
-          onCollapsedChange={(next, side) => {
-            if (side === 'left') {
-              setPanelFull(next)
-              if (!next) setWritingCollapsed(false)
-              return
-            }
-            if (side === 'right') {
-              setWritingCollapsed(next)
-              if (!next) setPanelFull(false)
-            }
-          }}
-          style={{ flex: 1, minHeight: 0, minWidth: 0 }}
-        >
-        {/* 写作区全屏时画布隐藏（* 两者互斥）⚠ */}
-        <div
-          style={{
-            flex: 1,
-            minWidth: 0,
-            // ★★★ 必须 `minHeight:0` ——* flex 列里默认 `min-height:auto`，
-            //   * 图区会被 canvas 撑住、* 挤不下去（* 写作区上提时图不缩）⚠
-            minHeight: 0,
-            display: panelFull ? 'none' : 'flex',
-            flexDirection: 'column',
-            position: 'relative',
-          }}
-        >
-          {/* ★★★ 左上角两颗胶囊（* 形似 code_network：悬浮、圆角、点开才展开，
-              压在图谱上、不占高度）⚠ */}
-
-          <div
-            className="card"
-            style={{
-              flex: 1,
-              minHeight: 0,
-              overflow: 'hidden',
-              padding: 0,
-              position: 'relative',
-              display: 'flex',
-              flexDirection: 'column',
-              // ★ 这张卡在 SplitPane 顶层子元素**内部**，decorate 覆盖不到它；
-              //   圆角/边框/阴影在这里一并去掉（所有者截图圈出的右上角圆角）
-              border: 'none',
-              borderRadius: 0,
-              boxShadow: 'none',
-            }}
-          >
-            {/* ★★★ 2026-11-06：提示/路径面板移到**卡片内部** ⚠
-                原来它们在卡片之前占高度，把左栏卡片往下推 ⇒ 右栏没这行 ⇒ 两栏顶部错开，
-                且绝对定位的全屏按钮正好被左栏卡片的上边框横穿（所有者截图反馈）。
-                现在两栏卡片都从各自容器顶部开始，始终对齐、顶格。 */}
-            <div style={{ flexShrink: 0, padding: '8px 12px 0 12px' }}>
-              {/* ★★ `D107`：失效 vid 提示 + 一键清理（* ⛔ 不自动删）⚠ */}
-              {stale.length > 0 && (
-                <div
-                  className="card flex items-center gap-2 flex-wrap"
-                  style={{ padding: '8px 12px', marginBottom: 8, borderColor: 'var(--warn)' }}
-                >
-                  <span style={{ fontSize: 12.5 }}>
-                    学习路径里有 <b>{stale.length}</b> 个节点已不在图中（代码可能变了）：
-                    <code style={{ marginLeft: 6, fontSize: 11 }}>{stale.slice(0, 5).join('、')}</code>
-                    {stale.length > 5 ? ' …' : ''}
-                  </span>
-                  <Button
-                    icon={<Trash2 size={12} />}
-                    style={{ marginLeft: 'auto' }}
-                    disabled={!canWrite || replace.isPending}
-                    onClick={cleanStale}
-                  >
-                    一键清理
-                  </Button>
-                </div>
-              )}
-
-              {/* ★★ 没有路径时的提示（* 作者自己排；* 读者看到度数兜底）⚠ */}
-              {!loading && !hasPath && (
-                <div className="faint" style={{ fontSize: 11.5, marginBottom: 6 }}>
-                  作者还没有排学习路径 —— 现在按「连接数」展示前 {view?.nodes.length ?? 0} 个。
-                  {canWrite && '在节点面板点「加入路径」即可开始编排。'}
-                </div>
-              )}
-
-              {hint && (
-                <div className="faint" style={{ fontSize: 11.5, marginBottom: 6 }}>
-                  {hint}
-                </div>
-              )}
-
-              {/* ★★ `D106`：路径面板（* 作者可排序，* 其他人只读）⚠ */}
-              {pathOpen && (
-                <div className="card" style={{ padding: 10, marginBottom: 8, maxHeight: 200, overflow: 'auto' }}>
-                  {pathItems.length === 0 ? (
-                    <div className="faint" style={{ fontSize: 12 }}>
-                      还没有排学习路径 —— 在节点面板点「加入路径」开始。
-                    </div>
-                  ) : (
-                    pathItems.map((item, i) => (
-                      <div
-                        key={item.vid}
-                        className="flex items-center gap-2"
-                        style={{ padding: '3px 0', fontSize: 12 }}
-                      >
-                        <span className="faint" style={{ width: 22, textAlign: 'right' }}>
-                          {i + 1}
-                        </span>
-                        <button
-                          type="button"
-                          style={{ cursor: 'pointer', background: 'none', border: 'none', color: 'var(--accent)' }}
-                          onClick={() => {
-                            setSelectedVid(item.vid)
-                            setFocusVid(item.vid)
-                          }}
-                        >
-                          {item.name}
-                        </button>
-                        <span className="faint" style={{ fontSize: 10.5 }}>
-                          {item.rel_path}:{item.line}
-                        </span>
-                        {canWrite && (
-                          <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
-                            <button
-                              type="button"
-                              title="上移"
-                              disabled={i === 0 || replace.isPending}
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-sub)' }}
-                              onClick={() => move(i, -1)}
-                            >
-                              <ChevronUp size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              title="下移"
-                              disabled={i === pathItems.length - 1 || replace.isPending}
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-sub)' }}
-                              onClick={() => move(i, 1)}
-                            >
-                              <ChevronDown size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              title="移除"
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--err)' }}
-                              onClick={() => removeNode({ vid: item.vid, name: item.name } as GraphNode)}
-                            >
-                              <X size={13} />
-                            </button>
-                          </span>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-                {/* AI 学习路径面板 */}
-                {learnPathOpen && (
-                  <div className="card" style={{ padding: 10, marginBottom: 8 }}>
-                    <LearningPathPanel
-                      projectRef={projectRef}
-                      selectedVid={selectedVid}
-                      onPick={(vid) => { setSelectedVid(vid); setFocusVid(vid) }}
-                    />
-                  </div>
-                )}
-            </div>
-            <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
-              {loading ? (
-                <div className="flex items-center justify-center h-full gap-2">
-                  <Loader2 size={16} className="animate-spin" style={{ color: 'var(--text-sub)' }} />
-                  <span className="faint" style={{ fontSize: 12.5 }}>
-                    正在拉取整张图（节点 / 边 / 补丁）…
-                  </span>
-                </div>
-              ) : view && view.nodes.length === 0 ? (
-                <div className="flex items-center justify-center h-full">
-                  <EmptyState
-                    title="这个项目还没有图"
-                    hint="先去工作区触发拉取代码并解析"
-                    icon={<Workflow size={28} />}
-                    action={
-                      <Link to="/workspace">
-                        <Button variant="primary">去工作区</Button>
-                      </Link>
-                    }
-                  />
-                </div>
-              ) : (
-                <>
-                {/* ★ 统计已移到页脚托底条（* 避免和图例叠在左下角）⚠ */}
-                              <GraphCanvas
-                  graph={view}
-                  meteors={meteors}
-                  meteorSpeed={meteorSpeed}
-                  meteorSizeRatio={meteorSizeRatio}
-                  nodeSizePx={nodeSizePx}
-                  onPhase={setPhase}
-                  fullGraph={g}
-                  selectedVid={selectedVid}
-                  highlightVids={flowVids}
-                  onSelect={setSelectedVid}
-                  // ★ 全屏代码区已废弃 ⇒ 选中节点并把右栏切到「代码」
-                  onOpenCode={(vid) => setSelectedVid(vid)}
-                  onAddToPath={(vid) => {
-                    const node = view?.nodes.find((n) => n.vid === vid)
-                    if (node) void addToPath(node)
-                  }}
-                  focusVid={focusVid}
-                />
-                </>
-              )}
-            </div>
-          </div>
-
-        </div>
-
-        {!fullscreen && (
-        <div
-          style={{
-            flex: 1,
-            minHeight: 0,
-            minWidth: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            position: 'relative',
-            background: 'var(--card)',
-            // ★ 工作台面板不是卡片：⛔ 无圆角、无阴影，只留结构分界线。
-            borderTop: '1px solid var(--card-border)',
-            borderRadius: 0,
-            boxShadow: 'none',
-            overflow: 'hidden',
-          }}
-        >
-            {/* ★★ 右栏下半：有笔记/白板时为正文，否则是代码 + 节点信息上下分栏 */}
+        {fullscreen ? (
+          graphPanel
+        ) : (
+          <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative', overflow: 'hidden' }}>
             {noteView || boardView ? (
               <DetailPane
                 projectRef={projectRef}
                 node={selected}
                 canWrite={canWrite}
-                noteView={
-                  noteView ? { ...noteView, nodeId: noteNodeId, parent: noteParent } : undefined
-                }
+                noteView={noteView ? { ...noteView, nodeId: noteNodeId, parent: noteParent } : undefined}
                 boardView={boardView ?? undefined}
               />
             ) : (
@@ -1131,6 +1077,7 @@ export default function ProjectGraphPage() {
                 }}
                 saveError={saveErr}
                 activeNote={activeNote}
+                graphPanel={graphPanel}
                 registerNoteFlush={(fn) => {
                   noteFlushRef.current = fn
                 }}
@@ -1145,9 +1092,8 @@ export default function ProjectGraphPage() {
                 }
               />
             )}
-        </div>
+          </div>
         )}
-        </SplitPane>
 
         {/* ★★★ **托底状态条**（* 所有者：「我页面底下也有一块的，你写的界面没了，
             整个画布都是悬空的」）——* 一条固定高度，占住底部，画布不再悬空 ⚠ */}

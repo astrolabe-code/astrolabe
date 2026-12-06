@@ -263,6 +263,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   const lastAskedRef = useRef('')
   /** ★ 上一个补全请求的取消器（新请求来了就 abort 掉） */
   const ghostAbortRef = useRef<AbortController | null>(null)
+    /** 补全刚显示后的短暂保护期，避免迟到 markdownUpdated 清掉灰字 */
+    const ghostShownUntilRef = useRef(0)
   /** 当前笔记类型 —— 补全的「心理状态」要跟着标签走 */
   const kindRef = useRef(kind)
   kindRef.current = kind
@@ -306,8 +308,11 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
       // ★★ 过期结果丢弃：这期间用户又打了字 / 光标挪走了 ⇒ 不显示
       //   （VS Code 也是这么做的；否则会出现「补全内容和光标位置对不上」）
       const now = api.getContext()
-      if (!now.atEnd || now.doc !== askedDoc || api.isComposing()) return
-      if (r.text) setGhostText(r.text)
+        if (!now.atEnd || !now.context.trim().startsWith(before) || api.isComposing()) return
+        if (r.text) {
+          ghostShownUntilRef.current = Date.now() + 300
+          setGhostText(r.text)
+        }
     } catch (e) {
       // ⚠ 静默：补全失败不能打断用户写字
       //   主动取消（abort）不是错误，直接忽略
@@ -862,7 +867,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             onDismissGhost={() => setGhostText('')}
             onChange={(md: string) => {
               // 文档变了：补全 overlay 立即失效；保存仍走 800ms debounce。
-              setGhostText('')
+              if (Date.now() >= ghostShownUntilRef.current) setGhostText('')
               scheduleCount(md)
               scheduleGhost()
               if (isEmbedded) {

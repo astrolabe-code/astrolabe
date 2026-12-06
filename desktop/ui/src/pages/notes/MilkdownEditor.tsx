@@ -169,6 +169,7 @@ export default function MilkdownEditor({
   onRejectUpload,
   onChange,
   onCaretMove,
+  onUserActivity,
   ghostText,
   onAcceptGhost,
   onDismissGhost,
@@ -178,6 +179,8 @@ export default function MilkdownEditor({
   onRejectUpload?: () => void
   onChange?: (markdown: string) => void
   onCaretMove?: () => void
+  /** DOM 用户活动（打字 / 光标 / 输入法 / 粘贴）—— 补全调度只用这个 */
+  onUserActivity?: () => void
   /** 外部补全文字；只是 overlay，不进 ProseMirror 文档 */
   ghostText?: string
   onAcceptGhost?: () => void
@@ -191,6 +194,7 @@ export default function MilkdownEditor({
         onRejectUpload={onRejectUpload}
         onChange={onChange}
         onCaretMove={onCaretMove}
+        onUserActivity={onUserActivity}
         ghostText={ghostText}
         onAcceptGhost={onAcceptGhost}
         onDismissGhost={onDismissGhost}
@@ -205,15 +209,17 @@ function Inner({
   onRejectUpload,
   onChange,
   onCaretMove,
+  onUserActivity,
   ghostText,
   onAcceptGhost,
   onDismissGhost,
-}: {
+  }: {
   initial: string
   apiRef: React.MutableRefObject<MilkdownEditorApi | null>
   onRejectUpload?: () => void
   onChange?: (markdown: string) => void
   onCaretMove?: () => void
+  onUserActivity?: () => void
   ghostText?: string
   onAcceptGhost?: () => void
   onDismissGhost?: () => void
@@ -222,6 +228,8 @@ function Inner({
   onChangeRef.current = onChange
   const onCaretMoveRef = useRef(onCaretMove)
   onCaretMoveRef.current = onCaretMove
+  const onUserActivityRef = useRef(onUserActivity)
+  onUserActivityRef.current = onUserActivity
 
   const viewRef = useRef<PmEditorView | null>(null)
   const composingRef = useRef(false)

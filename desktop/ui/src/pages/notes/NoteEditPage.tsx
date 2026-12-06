@@ -255,77 +255,63 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
    *     ⇒ `useEditor` 的依赖不变 ⇒ 编辑器不会被重建 ✅
    *   · · 再加上 1 秒防抖：长文连打时也不会频繁重渲染 ⚠
    */
-  // ★★ 行内补全：停顿 800ms + 光标在段末 + 距上次 ≥3 秒 才请求
-  //   ⚠ 失败一律静默 —— 补全出错不能打断用户写字
-    const [ghostText, setGhostText] = useState('')
+  // ★★ 行内补全：DOM 用户活动驱动；停止 1 秒后请求；新活动取消旧请求。
+  //   ⚠ 不依赖 markdownUpdated —— 那是保存/字数用的事件，不该拖着补全走。
+  const [ghostText, setGhostText] = useState('')
   const ghostTimer = useRef(0)
-  /** 上次请求用的「光标向上文字」—— 同一段不重复问（光标来回动不烧 token） */
+  const ghostGenerationRef = useRef(0)
   const lastAskedRef = useRef('')
-  /** ★ 上一个补全请求的取消器（新请求来了就 abort 掉） */
   const ghostAbortRef = useRef<AbortController | null>(null)
-    /** 补全刚显示后的短暂保护期，避免迟到 markdownUpdated 清掉灰字 */
-    const ghostShownUntilRef = useRef(0)
-  /** 当前笔记类型 —— 补全的「心理状态」要跟着标签走 */
   const kindRef = useRef(kind)
   kindRef.current = kind
 
-  const runGhost = async () => {
+  const cancelGhost = useCallback(() => {
+    ghostGenerationRef.current += 1
+    window.clearTimeout(ghostTimer.current)
+    ghostAbortRef.current?.abort()
+    setGhostText('')
+  }, [])
+
+  const runGhost = async (generation: number) => {
     const api = editorApi.current
-    // ⚠ 条件不满足一律**静默**返回：补全不该往界面写字（会打断用户看正文）
     if (!api || !projectRef || !nodeId) return
+    if (generation !== ghostGenerationRef.current) return
     if (api.isComposing()) return
     const ctx = api.getContext()
     if (!ctx.ready || !ctx.atEnd) return
-    // ★★ 以「光标向上的文字」为基础（不只是当前段落）——
-    //   上一段说过什么，决定了下一句该往哪写；只看当前段会重复已写过的内容。
     const before = ctx.context.trim()
     if (before.length < 2) return
-    // ★ 记下发起那一刻的全文：回来时如果变了 ⇒ 结果是过期的，丢弃
-    const askedDoc = ctx.doc
-    // ★「同一段文字 + 同一类型」才不重复问：
-    //   切换标签后心理状态变了，应该重新要一次（⛔ 不能只比文字）
+
     const askKey = `${kindRef.current}|${before}`
-    // ⚠ 同一段文字不重复问；不再用「有请求在跑」挡着 ——
-    //   旧请求会被 abort，新请求应该立刻发（否则补全永远慢半拍）
     if (askKey === lastAskedRef.current) return
     lastAskedRef.current = askKey
-    setGhostText('')
-    // ★★ 取消上一次还没回来的请求（VS Code 同款：新请求优先，旧的作废）
-    //   ⛔ 等旧请求跑完才发新的，会表现为「补全永远慢半拍」
+
     ghostAbortRef.current?.abort()
     const ac = new AbortController()
     ghostAbortRef.current = ac
     try {
       const r = await personalApi.aiComplete(
         projectRef,
-        {
-          vid: nodeId,
-          before,
-          kind: kindRef.current,
-        },
+        { vid: nodeId, before, kind: kindRef.current },
         ac.signal,
       )
-      // ★★ 过期结果丢弃：这期间用户又打了字 / 光标挪走了 ⇒ 不显示
-      //   （VS Code 也是这么做的；否则会出现「补全内容和光标位置对不上」）
-      const now = api.getContext()
-        if (!now.atEnd || !now.context.trim().startsWith(before) || api.isComposing()) return
-        if (r.text) {
-          ghostShownUntilRef.current = Date.now() + 300
-          setGhostText(r.text)
-        }
+      // ★ 只认最后一次请求；用户活动会让 generation 变化。
+      if (generation !== ghostGenerationRef.current) return
+      if (api.isComposing()) return
+      if (r.text) setGhostText(r.text)
     } catch (e) {
-      // ⚠ 静默：补全失败不能打断用户写字
-      //   主动取消（abort）不是错误，直接忽略
       if ((e as Error)?.name === 'AbortError') return
-    } finally {
-      // 取消器留给下一次 abort 用；这里不用清
+      // 失败后允许同一段重试，别把 lastAskedRef 卡死。
+      if (generation === ghostGenerationRef.current) lastAskedRef.current = ''
     }
   }
 
-  const scheduleGhost = () => {
-    window.clearTimeout(ghostTimer.current)
-    ghostTimer.current = window.setTimeout(() => void runGhost(), 800)
-  }
+  const handleGhostActivity = useCallback(() => {
+    cancelGhost()
+    const generation = ghostGenerationRef.current
+    ghostTimer.current = window.setTimeout(() => void runGhost(generation), 1000)
+  }, [cancelGhost])
+
 
   // 卸载时清掉未触发的定时器 + 取消在飞的请求（换笔记/关页不留尾巴）
   useEffect(
@@ -794,7 +780,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
               onClick={() => {
                 const i = NOTE_KINDS.indexOf(kind)
                 setKind(NOTE_KINDS[(i + 1) % NOTE_KINDS.length])
-                scheduleGhost()
+                handleGhostActivity()
               }}
               style={{
                 fontSize: 10.5,
@@ -861,24 +847,17 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
               const text = ghostText
               if (!text) return
               editorApi.current?.insertText(text)
-              setGhostText('')
-              // 插入正文会触发 markdownUpdated，自动保存沿用原链路。
+              handleGhostActivity()
             }}
-            onDismissGhost={() => setGhostText('')}
+            onDismissGhost={cancelGhost}
+            onUserActivity={handleGhostActivity}
             onChange={(md: string) => {
-              // 文档变了：补全 overlay 立即失效；保存仍走 800ms debounce。
-              if (Date.now() >= ghostShownUntilRef.current) setGhostText('')
+              // 保存 / 字数仍旧跟随 markdownUpdated；补全调度不在这里。
               scheduleCount(md)
-              scheduleGhost()
               if (isEmbedded) {
                 setDirty(true)
                 scheduleAutoSave()
               }
-            }}
-            onCaretMove={() => {
-              // 光标移动：旧补全位置不再可信，直接隐藏并重新调度。
-              setGhostText('')
-              scheduleGhost()
             }}
           />
           </>
@@ -903,7 +882,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
                   onClick={() => {
                     setKind(k)
                     // ★ 心理状态变了 ⇒ 让补全重新问一次
-                    scheduleGhost()
+                    handleGhostActivity()
                   }}
                   style={{
                     padding: '1px 8px',

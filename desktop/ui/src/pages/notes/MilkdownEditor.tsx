@@ -353,6 +353,8 @@ function Inner({
   }
 
   const onKeyDownCapture = (e: React.KeyboardEvent) => {
+    // ★ 只有编辑区内部按键才算补全活动；Tab/Escape 下面单独处理。
+    if (e.key !== 'Tab' && e.key !== 'Escape') onUserActivityRef.current?.()
     if (!ghostText || composingRef.current) return
     if (e.key === 'Tab') {
       e.preventDefault()
@@ -372,15 +374,18 @@ function Inner({
       ref={hostRef}
       className="milkdown-editor"
       style={{ position: 'relative' }}
-      onDropCapture={guard}
-      onPasteCapture={guard}
+      onDropCapture={(e) => { guard(e); onUserActivityRef.current?.() }}
+      onPasteCapture={(e) => { guard(e); onUserActivityRef.current?.() }}
       onKeyDownCapture={onKeyDownCapture}
+      onInputCapture={() => onUserActivityRef.current?.()}
+      onMouseUpCapture={() => onUserActivityRef.current?.()}
       onCompositionStartCapture={() => {
         composingRef.current = true
-        onDismissGhost?.()
+        onUserActivityRef.current?.()
       }}
       onCompositionEndCapture={() => {
         composingRef.current = false
+        onUserActivityRef.current?.()
         window.setTimeout(() => {
           onChangeRef.current?.(apiRef.current?.getMarkdown() ?? '')
         }, 0)

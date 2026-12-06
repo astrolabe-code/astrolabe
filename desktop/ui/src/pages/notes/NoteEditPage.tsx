@@ -780,7 +780,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
               onClick={() => {
                 const i = NOTE_KINDS.indexOf(kind)
                 setKind(NOTE_KINDS[(i + 1) % NOTE_KINDS.length])
-                handleGhostActivity()
+                // ★ 类型按钮不是编辑区活动：只取消旧补全，不触发新请求。
+                cancelGhost()
               }}
               style={{
                 fontSize: 10.5,
@@ -881,8 +882,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
                   title={kindMeta(k).hint}
                   onClick={() => {
                     setKind(k)
-                    // ★ 心理状态变了 ⇒ 让补全重新问一次
-                    handleGhostActivity()
+                    // ★ 类型按钮不是编辑区活动：只取消旧补全，不触发新请求。
+                    cancelGhost()
                   }}
                   style={{
                     padding: '1px 8px',

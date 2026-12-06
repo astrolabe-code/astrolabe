@@ -256,11 +256,11 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
    *   · · 再加上 1 秒防抖：长文连打时也不会频繁重渲染 ⚠
    */
   // ★★ 行内补全：DOM 用户活动驱动；停止 1 秒后请求；新活动取消旧请求。
-  //   ⚠ 不用递增计数：每次取消都换一个一次性 token，杜绝溢出/归零碰撞。
+  //   ⚠ 用简单递增计数：打开笔记 / 长时间空闲归零即可。
   const [ghostText, setGhostText] = useState('')
   const ghostTimer = useRef(0)
   const ghostIdleTimer = useRef(0)
-  const ghostTokenRef = useRef<object>({})
+  const ghostGenerationRef = useRef(0)
   const lastAskedRef = useRef('')
   const ghostAbortRef = useRef<AbortController | null>(null)
   const kindRef = useRef(kind)
@@ -268,20 +268,22 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
 
   const GHOST_IDLE_RESET_MS = 10 * 60 * 1000
 
-  /** 取消当前补全：换 token、停 timer、abort 请求、隐藏灰字 */
+  /** 取消当前补全：计数 +1、停 timer、abort 请求、隐藏灰字 */
   const cancelGhost = useCallback(() => {
-    ghostTokenRef.current = {}
+    ghostGenerationRef.current += 1
     window.clearTimeout(ghostTimer.current)
     ghostAbortRef.current?.abort()
     setGhostText('')
   }, [])
 
-  /** 彻底重置：打开笔记 / 长时间空闲时用 */
+  /** 彻底重置：打开笔记 / 长时间空闲时把计数归零 */
   const resetGhost = useCallback(() => {
-    cancelGhost()
+    ghostGenerationRef.current = 0
+    window.clearTimeout(ghostTimer.current)
+    ghostAbortRef.current?.abort()
     lastAskedRef.current = ''
-    window.clearTimeout(ghostIdleTimer.current)
-  }, [cancelGhost])
+    setGhostText('')
+  }, [])
 
   /** 长时间没操作也重置一次，避免 lastAskedRef 长期堆积 */
   const armGhostIdleReset = useCallback(() => {
@@ -289,10 +291,10 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     ghostIdleTimer.current = window.setTimeout(resetGhost, GHOST_IDLE_RESET_MS)
   }, [resetGhost])
 
-  const runGhost = useCallback(async (token: object) => {
+  const runGhost = useCallback(async (generation: number) => {
     const api = editorApi.current
     if (!api || !projectRef || !nodeId) return
-    if (token !== ghostTokenRef.current) return
+    if (generation !== ghostGenerationRef.current) return
     if (api.isComposing()) return
     const ctx = api.getContext()
     if (!ctx.ready || !ctx.atEnd) return
@@ -312,21 +314,20 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         { vid: nodeId, before, kind: kindRef.current },
         ac.signal,
       )
-      // ★ 只认最后一次 token；用户活动 / 打开笔记 / 空闲重置都会换 token。
-      if (token !== ghostTokenRef.current) return
+      // 只认最后一次请求；重置 / 新输入都会让 generation 变化。
+      if (generation !== ghostGenerationRef.current) return
       if (api.isComposing()) return
       if (r.text) setGhostText(r.text)
     } catch (e) {
       if ((e as Error)?.name === 'AbortError') return
-      // 失败后允许同一段重试，别把 lastAskedRef 卡死。
-      if (token === ghostTokenRef.current) lastAskedRef.current = ''
+      if (generation === ghostGenerationRef.current) lastAskedRef.current = ''
     }
-    }, [projectRef, nodeId])
+  }, [projectRef, nodeId])
 
   const handleGhostActivity = useCallback(() => {
     cancelGhost()
-    const token = ghostTokenRef.current
-    ghostTimer.current = window.setTimeout(() => void runGhost(token), 1000)
+    const generation = ghostGenerationRef.current
+    ghostTimer.current = window.setTimeout(() => void runGhost(generation), 800)
     armGhostIdleReset()
   }, [cancelGhost, armGhostIdleReset, runGhost])
 

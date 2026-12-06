@@ -9,6 +9,7 @@ import SettingsPage from './pages/settings/SettingsPage'
 import Ribbon from './components/Ribbon'
 import RibbonPanel from './components/RibbonPanel'
 import WorkbenchShell from './components/layout/WorkbenchShell'
+import AppStatusBar from './components/layout/AppStatusBar'
 import type { PanelKind } from './lib/ribbonBus'
 import { patchRibbon } from './lib/ribbonBus'
 
@@ -88,6 +89,8 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
         </WorkbenchShell>
+
+      <AppStatusBar />
     </div>
   )
 }

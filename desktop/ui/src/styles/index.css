@@ -668,4 +668,70 @@ a.profile-avatar:active {
   min-width: 0;
 }
 
+/* ============================================================================
+ * ★ 全局底部状态栏（VSCode 风格）
+ *   预留 left / center / right 三个区域；后续按钮按需添加。
+ * ========================================================================== */
+.app-status-bar {
+  flex: none;
+  height: 22px;
+  min-height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-top: 1px solid var(--card-border, #e5e7eb);
+  background: var(--bg-deep, #fafafa);
+  color: var(--text-faint, #999999);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  line-height: 1;
+  user-select: none;
+  overflow: hidden;
+}
 
+.app-status-bar__left,
+.app-status-bar__right,
+.app-status-bar__center {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+}
+
+.app-status-bar__left {
+  flex: 1 1 0;
+  justify-content: flex-start;
+}
+
+.app-status-bar__center {
+  flex: 0 1 auto;
+  justify-content: center;
+}
+
+.app-status-bar__right {
+  flex: 1 1 0;
+  justify-content: flex-end;
+}
+
+.app-status-item {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.app-status-bar button.app-status-item,
+.app-status-bar .app-status-item[role='button'] {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.app-status-bar button.app-status-item:hover,
+.app-status-bar .app-status-item[role='button']:hover {
+  background: var(--accent-dim, rgba(0, 0, 0, 0.05));
+  color: var(--text-sub, #555555);
+}

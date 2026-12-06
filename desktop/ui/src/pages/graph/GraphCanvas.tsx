@@ -507,10 +507,14 @@ export default function GraphCanvas({
       const w = box.clientWidth, h = box.clientHeight
       const key = `${w}x${h}`
       if (key === last) return
+      const wasZero = last === '' || last === '0x0' || last.endsWith('x0')
       last = key
       if (w > 0 && h > 0) {
         select(svgEl).attr('width', w).attr('height', h).attr('viewBox', `0 0 ${w} ${h}`)
         graphLog('resize', { w, h })
+        // ★ 从 0 高变成有效高度（例如 tab 首次显示）⇒ 重建图，否则只改 SVG 尺寸
+        //   节点仍按旧的 900x600 初始坐标居中，看起来像空白。
+        if (wasZero || !initedRef.current) setDataVersion((v) => v + 1)
       }
     })
     ro.observe(box)

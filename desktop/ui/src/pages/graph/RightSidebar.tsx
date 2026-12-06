@@ -350,7 +350,15 @@ export default function RightSidebar({
                 {saveError}
               </div>
             )}
-            <div style={{ flex: 1, minHeight: 0, overflow: activeNote ? 'hidden' : 'auto' }}>
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                display: activeTab === 'graph' ? 'flex' : 'block',
+                flexDirection: activeTab === 'graph' ? 'column' : undefined,
+                overflow: activeNote || activeTab === 'graph' ? 'hidden' : 'auto',
+              }}
+            >
               {activeTab === 'graph' ? (
                 graphPanel ?? (
                   <div style={{ padding: 20, fontSize: 12, color: 'var(--text-faint)' }}>图谱不可用</div>

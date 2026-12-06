@@ -773,6 +773,8 @@ export default function ProjectGraphPage() {
     <div
       style={{
         flex: 1,
+        width: '100%',
+        height: '100%',
         minWidth: 0,
         // ★★★ 必须 `minHeight:0` ——* flex 列里默认 `min-height:auto`，
         //   * 图区会被 canvas 撑住、* 挤不下去（* 写作区上提时图不缩）⚠

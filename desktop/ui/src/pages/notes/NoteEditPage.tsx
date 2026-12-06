@@ -256,26 +256,43 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
    *   · · 再加上 1 秒防抖：长文连打时也不会频繁重渲染 ⚠
    */
   // ★★ 行内补全：DOM 用户活动驱动；停止 1 秒后请求；新活动取消旧请求。
-  //   ⚠ 不依赖 markdownUpdated —— 那是保存/字数用的事件，不该拖着补全走。
+  //   ⚠ 不用递增计数：每次取消都换一个一次性 token，杜绝溢出/归零碰撞。
   const [ghostText, setGhostText] = useState('')
   const ghostTimer = useRef(0)
-  const ghostGenerationRef = useRef(0)
+  const ghostIdleTimer = useRef(0)
+  const ghostTokenRef = useRef<object>({})
   const lastAskedRef = useRef('')
   const ghostAbortRef = useRef<AbortController | null>(null)
   const kindRef = useRef(kind)
   kindRef.current = kind
 
+  const GHOST_IDLE_RESET_MS = 10 * 60 * 1000
+
+  /** 取消当前补全：换 token、停 timer、abort 请求、隐藏灰字 */
   const cancelGhost = useCallback(() => {
-    ghostGenerationRef.current += 1
+    ghostTokenRef.current = {}
     window.clearTimeout(ghostTimer.current)
     ghostAbortRef.current?.abort()
     setGhostText('')
   }, [])
 
-  const runGhost = async (generation: number) => {
+  /** 彻底重置：打开笔记 / 长时间空闲时用 */
+  const resetGhost = useCallback(() => {
+    cancelGhost()
+    lastAskedRef.current = ''
+    window.clearTimeout(ghostIdleTimer.current)
+  }, [cancelGhost])
+
+  /** 长时间没操作也重置一次，避免 lastAskedRef 长期堆积 */
+  const armGhostIdleReset = useCallback(() => {
+    window.clearTimeout(ghostIdleTimer.current)
+    ghostIdleTimer.current = window.setTimeout(resetGhost, GHOST_IDLE_RESET_MS)
+  }, [resetGhost])
+
+  const runGhost = useCallback(async (token: object) => {
     const api = editorApi.current
     if (!api || !projectRef || !nodeId) return
-    if (generation !== ghostGenerationRef.current) return
+    if (token !== ghostTokenRef.current) return
     if (api.isComposing()) return
     const ctx = api.getContext()
     if (!ctx.ready || !ctx.atEnd) return
@@ -295,23 +312,23 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         { vid: nodeId, before, kind: kindRef.current },
         ac.signal,
       )
-      // ★ 只认最后一次请求；用户活动会让 generation 变化。
-      if (generation !== ghostGenerationRef.current) return
+      // ★ 只认最后一次 token；用户活动 / 打开笔记 / 空闲重置都会换 token。
+      if (token !== ghostTokenRef.current) return
       if (api.isComposing()) return
       if (r.text) setGhostText(r.text)
     } catch (e) {
       if ((e as Error)?.name === 'AbortError') return
       // 失败后允许同一段重试，别把 lastAskedRef 卡死。
-      if (generation === ghostGenerationRef.current) lastAskedRef.current = ''
+      if (token === ghostTokenRef.current) lastAskedRef.current = ''
     }
-  }
+    }, [projectRef, nodeId])
 
   const handleGhostActivity = useCallback(() => {
     cancelGhost()
-    const generation = ghostGenerationRef.current
-    ghostTimer.current = window.setTimeout(() => void runGhost(generation), 1000)
-  }, [cancelGhost])
-
+    const token = ghostTokenRef.current
+    ghostTimer.current = window.setTimeout(() => void runGhost(token), 1000)
+    armGhostIdleReset()
+  }, [cancelGhost, armGhostIdleReset, runGhost])
 
   // 卸载时清掉未触发的定时器 + 取消在飞的请求（换笔记/关页不留尾巴）
   useEffect(
@@ -499,12 +516,15 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   const savedRef = useRef({ text: '', title: '' })
   const noteKey = noteQ.data?.note?.ref || ''
   useEffect(() => {
+    // 打开 / 切换笔记：补全状态彻底归零。
+    resetGhost()
+    armGhostIdleReset()
     const n = noteQ.data?.note
     if (!n) return
     // 只在「打开 / 切换笔记」时设基线，⛔ 别跟着输入变（否则永远判成"没改"）
     savedRef.current = { text: body, title: n.title || '' }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noteKey])
+  }, [noteKey, resetGhost, armGhostIdleReset])
 
   const doAutoSave = useCallback(
     async (md: string) => {

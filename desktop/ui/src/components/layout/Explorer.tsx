@@ -110,6 +110,8 @@ export default function Explorer({
   /** ★ 当前节点的仿写文件（后端返回；编号由后端分配） */
   const [imits, setImits] = useState<ImitationMeta[]>([])
   const [imitErr, setImitErr] = useState('')
+  /** ★ 笔记区错误：新建失败 / 没选节点时在这里显示，⛔ 不塞进仿写区 */
+  const [noteErr, setNoteErr] = useState('')
   const qc = useQueryClient()
   /**
    * ★ 仿写区右键菜单。
@@ -201,6 +203,11 @@ export default function Explorer({
         {/* ── 笔记 ── */}
         <Section title="笔记" count={`${total} 篇`}>
           <div style={{ height: '100%', overflowY: 'auto', minHeight: 0 }}>
+          {noteErr && (
+            <div style={{ padding: '4px 12px 8px 20px', fontSize: 10.5, color: 'var(--err, #dc2626)' }}>
+              {noteErr}
+            </div>
+          )}
           {NOTE_KINDS.map((k) => {
             const meta = KIND_META[k]
             const list = byKind.get(k) ?? []
@@ -500,9 +507,11 @@ export default function Explorer({
                 const k = noteMenu.kind
                 const label = KIND_META[k]?.label || k
                 setNoteMenu(null)
-                const vid = selectedVid
+                setNoteErr('')
+                // ★ 点击时现取一次，避免 props 比 ribbonBus 慢半拍。
+                const vid = selectedVid ?? ribbonActions().currentNodeVid
                 if (vid == null) {
-                  setImitErr('先在图谱里选一个节点（笔记要挂在节点下）')
+                  setNoteErr('先在图谱里选一个节点（笔记要挂在节点下）')
                   return
                 }
                 // ★★ 和仿写同一套：先建空文件（后端分配编号 + 落盘 + 写索引），
@@ -542,7 +551,7 @@ export default function Explorer({
                       )
                     }
                   } catch (e) {
-                    setImitErr(String((e as Error)?.message || e))
+                    setNoteErr(String((e as Error)?.message || e))
                   }
                 })()
               }}
@@ -567,7 +576,7 @@ export default function Explorer({
                       const d = await personalApi.note(projectRef, t.ref, t.node_id ?? 0)
                       const body = String((d as { body?: string })?.body || '')
                       if (!body.trim()) {
-                        setImitErr('正文为空，没法起名')
+                        setNoteErr('正文为空，没法起名')
                         return
                       }
                       const r = await personalApi.aiTitle(projectRef, {
@@ -589,7 +598,7 @@ export default function Explorer({
                             : list,
                       )
                     } catch (e) {
-                      setImitErr(String((e as Error)?.message || e))
+                      setNoteErr(String((e as Error)?.message || e))
                     }
                   })()
                 }}
@@ -615,7 +624,7 @@ export default function Explorer({
                       await personalApi.deleteNote(projectRef, t.ref, t.node_id ?? 0)
                       notesQ.refetch()
                     } catch (e) {
-                      setImitErr(String((e as Error)?.message || e))
+                      setNoteErr(String((e as Error)?.message || e))
                     }
                   })()
                 }}

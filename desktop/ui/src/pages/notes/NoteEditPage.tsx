@@ -291,18 +291,18 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     ghostIdleTimer.current = window.setTimeout(resetGhost, GHOST_IDLE_RESET_MS)
   }, [resetGhost])
 
-  const runGhost = useCallback(async (generation: number) => {
+  const runGhost = useCallback(async (generation: number, force = false) => {
     const api = editorApi.current
     if (!api || !projectRef || !nodeId) return
     if (generation !== ghostGenerationRef.current) return
     if (api.isComposing()) return
     const ctx = api.getContext()
-    if (!ctx.ready || !ctx.atEnd) return
+    if (!ctx.ready || (!force && !ctx.atEnd)) return
     const before = ctx.context.trim()
     if (before.length < 2) return
 
     const askKey = `${kindRef.current}|${before}`
-    if (askKey === lastAskedRef.current) return
+    if (!force && askKey === lastAskedRef.current) return
     lastAskedRef.current = askKey
 
     ghostAbortRef.current?.abort()
@@ -328,6 +328,14 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     cancelGhost()
     const generation = ghostGenerationRef.current
     ghostTimer.current = window.setTimeout(() => void runGhost(generation), 800)
+    armGhostIdleReset()
+  }, [cancelGhost, armGhostIdleReset, runGhost])
+
+  /** 主动触发：Ctrl/Cmd+Space，立即请求，绕过 atEnd / lastAsked 限制。 */
+  const triggerGhost = useCallback(() => {
+    cancelGhost()
+    const generation = ghostGenerationRef.current
+    void runGhost(generation, true)
     armGhostIdleReset()
   }, [cancelGhost, armGhostIdleReset, runGhost])
 
@@ -873,6 +881,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             }}
             onDismissGhost={cancelGhost}
             onUserActivity={handleGhostActivity}
+            onForceGhost={triggerGhost}
             onChange={(md: string) => {
               // 保存 / 字数仍旧跟随 markdownUpdated；补全调度不在这里。
               scheduleCount(md)

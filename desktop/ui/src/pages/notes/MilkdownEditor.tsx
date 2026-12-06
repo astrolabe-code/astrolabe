@@ -170,10 +170,11 @@ export default function MilkdownEditor({
   onChange,
   onCaretMove,
   onUserActivity,
+  onForceGhost,
   ghostText,
   onAcceptGhost,
   onDismissGhost,
-}: {
+  }: {
   initial: string
   apiRef: React.MutableRefObject<MilkdownEditorApi | null>
   onRejectUpload?: () => void
@@ -181,6 +182,8 @@ export default function MilkdownEditor({
   onCaretMove?: () => void
   /** DOM 用户活动（打字 / 光标 / 输入法 / 粘贴）—— 补全调度只用这个 */
   onUserActivity?: () => void
+  /** 主动触发补全：Ctrl/Cmd+Space */
+  onForceGhost?: () => void
   /** 外部补全文字；只是 overlay，不进 ProseMirror 文档 */
   ghostText?: string
   onAcceptGhost?: () => void
@@ -195,6 +198,7 @@ export default function MilkdownEditor({
         onChange={onChange}
         onCaretMove={onCaretMove}
         onUserActivity={onUserActivity}
+        onForceGhost={onForceGhost}
         ghostText={ghostText}
         onAcceptGhost={onAcceptGhost}
         onDismissGhost={onDismissGhost}
@@ -210,6 +214,7 @@ function Inner({
   onChange,
   onCaretMove,
   onUserActivity,
+  onForceGhost,
   ghostText,
   onAcceptGhost,
   onDismissGhost,
@@ -220,6 +225,7 @@ function Inner({
   onChange?: (markdown: string) => void
   onCaretMove?: () => void
   onUserActivity?: () => void
+  onForceGhost?: () => void
   ghostText?: string
   onAcceptGhost?: () => void
   onDismissGhost?: () => void
@@ -230,6 +236,8 @@ function Inner({
   onCaretMoveRef.current = onCaretMove
   const onUserActivityRef = useRef(onUserActivity)
   onUserActivityRef.current = onUserActivity
+  const onForceGhostRef = useRef(onForceGhost)
+  onForceGhostRef.current = onForceGhost
 
   const viewRef = useRef<PmEditorView | null>(null)
   const composingRef = useRef(false)
@@ -353,6 +361,13 @@ function Inner({
   }
 
   const onKeyDownCapture = (e: React.KeyboardEvent) => {
+    // ★ VSCode 风格：Ctrl/Cmd+Space 主动触发补全；Ctrl/Cmd+Alt+Space 也兼容。
+    if ((e.ctrlKey || e.metaKey) && e.code === 'Space') {
+      e.preventDefault()
+      e.stopPropagation()
+      onForceGhostRef.current?.()
+      return
+    }
     // ★ 只有编辑区内部按键才算补全活动；Tab/Escape 下面单独处理。
     if (e.key !== 'Tab' && e.key !== 'Escape') onUserActivityRef.current?.()
     if (!ghostText || composingRef.current) return

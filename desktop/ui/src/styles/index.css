@@ -680,7 +680,10 @@ a.profile-avatar:active {
   align-items: center;
   gap: 8px;
   padding: 0 8px;
+  border: 0;
   border-top: 1px solid var(--card-border, #e5e7eb);
+  border-radius: 0;
+  box-shadow: none;
   background: var(--bg-deep, #fafafa);
   color: var(--text-faint, #999999);
   font-family: var(--font-ui);
@@ -725,6 +728,7 @@ a.profile-avatar:active {
 .app-status-bar button.app-status-item,
 .app-status-bar .app-status-item[role='button'] {
   border: 0;
+  border-radius: 0;
   background: transparent;
   color: inherit;
   cursor: pointer;

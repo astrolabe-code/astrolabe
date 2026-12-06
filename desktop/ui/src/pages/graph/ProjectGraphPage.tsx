@@ -5,6 +5,8 @@ import {
   ChevronUp,
   List,
   Loader2,
+  Maximize2,
+  Minimize2,
   Route,
   Search,
   Trash2,
@@ -147,12 +149,15 @@ export default function ProjectGraphPage() {
   // ★ 画布全屏（* 形似 code_network：右上角圆形按钮，* 全屏时隐藏右侧面板）⚠
   const [fullscreen, setFullscreen] = useState(false)
   // ★★ 写作区全屏（* 与图全屏**互斥**）——* 右侧面板占满整个主区 ⚠
-  const [panelFull] = useState(false)
+  const [panelFull, setPanelFull] = useState(false)
   // ★★ 画布全屏交给全局 ribbon 的 ⋮ 菜单
   useEffect(() => {
     patchRibbon({
       projectRef,
-      toggleCanvasFullscreen: () => setFullscreen((v) => !v),
+      toggleCanvasFullscreen: () => {
+        setPanelFull(false)
+        setFullscreen((v) => !v)
+      },
     })
     return () => clearRibbon(['toggleCanvasFullscreen'])
   }, [projectRef])
@@ -843,6 +848,16 @@ export default function ProjectGraphPage() {
             active={learnPathOpen}
             onClick={() => setLearnPathOpen((v) => !v)}
           />
+        <RailButton
+          icon={panelFull ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+          label={panelFull ? '退出全屏' : '写作全屏'}
+          title={panelFull ? '退出写作区全屏' : '写作区占满主区域（隐藏图谱）'}
+          active={panelFull}
+          onClick={() => {
+            setFullscreen(false)
+            setPanelFull((v) => !v)
+          }}
+        />
         {(showAllNodes || (shownCount != null && shownCount < orderVids.length)) && (
           <RailButton
             icon={showAllNodes ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -877,6 +892,10 @@ export default function ProjectGraphPage() {
           initial={340}
           min={280}
           otherMin={320}
+          collapsed={panelFull}
+          collapsedSide="left"
+          divider={!panelFull}
+          resizable={!panelFull}
           style={{ flex: 1, minHeight: 0, minWidth: 0 }}
         >
         {/* 写作区全屏时画布隐藏（* 两者互斥）⚠ */}
@@ -1115,8 +1134,10 @@ export default function ProjectGraphPage() {
                 }
               : {
                   background: 'var(--card)',
-                  borderRadius: 12,
+                  // ★ 工作台面板不是卡片：⛔ 无圆角、无阴影，只留结构分界线。
+                  borderRadius: 0,
                   border: '1px solid var(--card-border)',
+                  boxShadow: 'none',
                   overflow: 'hidden',
                 }),
           }}

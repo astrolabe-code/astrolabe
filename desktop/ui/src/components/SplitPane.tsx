@@ -388,9 +388,17 @@ export default function SplitPane({
           title="拖动展开"
           style={{
             position: 'absolute',
-            top: 0,
-            bottom: 0,
-            ...(hiddenSide === 'left' ? { left: 0, width: 9 } : { right: 0, width: 9 }),
+            ...(vertical
+              ? {
+                  left: 0,
+                  right: 0,
+                  ...(hiddenSide === 'left' ? { top: 0, height: 9 } : { bottom: 0, height: 9 }),
+                }
+              : {
+                  top: 0,
+                  bottom: 0,
+                  ...(hiddenSide === 'left' ? { left: 0, width: 9 } : { right: 0, width: 9 }),
+                }),
             zIndex: 7,
             cursor: vertical ? 'row-resize' : 'col-resize',
             touchAction: 'none',
@@ -399,9 +407,13 @@ export default function SplitPane({
           <div
             style={{
               position: 'absolute',
-              ...(hiddenSide === 'left'
-                ? { left: 0, top: 0, bottom: 0, width: 1 }
-                : { right: 0, top: 0, bottom: 0, width: 1 }),
+              ...(vertical
+                ? hiddenSide === 'left'
+                  ? { left: 0, top: 0, right: 0, height: 1 }
+                  : { left: 0, bottom: 0, right: 0, height: 1 }
+                : hiddenSide === 'left'
+                  ? { left: 0, top: 0, bottom: 0, width: 1 }
+                  : { right: 0, top: 0, bottom: 0, width: 1 }),
               background: 'var(--accent)',
               opacity: hover || dragging ? 1 : 0,
               transition: 'opacity .12s',

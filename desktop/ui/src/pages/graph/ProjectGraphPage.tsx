@@ -165,52 +165,9 @@ export default function ProjectGraphPage() {
     return () => clearRibbon(['toggleCanvasFullscreen'])
   }, [projectRef])
 
-  // ★★★ **移动端响应式**（* 窄屏 ⇒ 单列 + 写作区抽屉）⚠
+  // ★★★ 窄屏断点仍保留（写作区内部布局用），但外层不再做左右三栏。
   const isNarrow = useMediaQuery('(max-width: 900px)')
-  // ★★★ 移动端 = **上下式**（* 照原型：图在上、* 写作区在下）⚠
-  //   · · ★ 可**上下拖拽**调高度（* 抓手条 / 标题区，* 25%~85%）✅
-  //   · · ★ 可**收起**（* 高度 0 + 过渡动画）；* 选中节点自动展开 ✅
-  const [panelPct, setPanelPct] = useState(62)
-  const [panelCollapsed, setPanelCollapsed] = useState(false)
-  const [panelDragging, setPanelDragging] = useState(false)
-  const gripRef = useRef<{ startY: number; startPct: number } | null>(null)
-  // ★★ 拖拽过就不能再触发 onClick（* 否则松手瞬间被当点击 ⇒ 面板收起）⚠
-  const didDragRef = useRef(false)
-
-  const onGripDown = (e: React.PointerEvent) => {
-    e.preventDefault()
-    didDragRef.current = false
-    if (panelCollapsed) {
-      setPanelCollapsed(false)
-      gripRef.current = { startY: e.clientY, startPct: panelPct }
-    } else {
-      gripRef.current = { startY: e.clientY, startPct: panelPct }
-    }
-    setPanelDragging(true)
-    window.addEventListener('pointermove', onGripMove)
-    window.addEventListener('pointerup', onGripUp)
-  }
-  const onGripMove = (e: PointerEvent) => {
-    if (!gripRef.current) return
-    // 移动超过 3px 才算拖拽（* 避免手抖被当点击）
-    if (Math.abs(e.clientY - gripRef.current.startY) > 3) didDragRef.current = true
-    const h = mainRef.current?.clientHeight ?? window.innerHeight
-    const d = ((gripRef.current.startY - e.clientY) / h) * 100
-    // ★★ 上限 **100%**（* 所有者：「向上提升可以把图谱高度挤没的」）⚠
-    setPanelPct(Math.min(100, Math.max(15, gripRef.current.startPct + d)))
-  }
-  const onGripUp = () => {
-    gripRef.current = null
-    setPanelDragging(false)
-    window.removeEventListener('pointermove', onGripMove)
-    window.removeEventListener('pointerup', onGripUp)
-  }
-
-  // ★ 窄屏选中节点 ⇒ 自动展开写作区（* 原型：点头像节点弹面板）⚠
-  useEffect(() => {
-    if (isNarrow && selectedVid != null) setPanelCollapsed(false)
-  }, [isNarrow, selectedVid])
-  // ★ mainRef 仍由窄屏上下拖用；左右两栏 + 拖拽交给 components/SplitPane
+  // ★ 右栏上下分栏：图谱在上，写作/代码/详情在下；拖拽交给 SplitPane。
   const mainRef = useRef<HTMLDivElement>(null)
 
   const [hint, setHint] = useState('')
@@ -892,10 +849,11 @@ export default function ProjectGraphPage() {
         {/* ★ 主区 **不留 gap**：* 间距全给分隔条，* 否则 12 + 6 会空出一条大缝 ⚠ */}
         <SplitPane
           containerRef={mainRef}
+          direction="vertical"
           fixed="right"
-          initial={340}
-          min={280}
-          otherMin={320}
+          initial={360}
+          min={220}
+          otherMin={240}
           collapsed={panelFull || writingCollapsed}
           collapsedSide={panelFull ? 'left' : 'right'}
           divider={!panelFull && !writingCollapsed}
@@ -1117,86 +1075,21 @@ export default function ProjectGraphPage() {
         {!fullscreen && (
         <div
           style={{
-            flexShrink: 0,
+            flex: 1,
+            minHeight: 0,
+            minWidth: 0,
             display: 'flex',
             flexDirection: 'column',
-            minHeight: 0,
             position: 'relative',
-            // ★★★ 窄屏 ⇒ **两个平行盒子**（* 所有者：「写作区与图谱区是两个平行的
-            //   盒子。提上去使用下面写作区的盒子把上面图谱区的盒子的高度挤掉，
-            //   就像覆盖一样了」）⚠
-            //   · · ★ 写作区 `height` 变大 ⇒ 图区（flex:1）**自动被挤矮** ✅
-            //   · · ★ `marginTop:-12` + 上圆角 + 阴影 = 视觉上"浮在图上" ✅
-            // ★★★ 桌面端：* 写作区**本身就是一整块白色面板**（* 即使没选节点）——
-            //   · · 所有者：「右边写作区没有白色内容，能看见背景，但是呢，却有全屏
-            //     按钮？全屏按钮不应该和白色面版区一起的吗？本来就是全屏白色面版区」
-            //   · · ⇒ 背景/圆角/边框**由容器统一给**，* NodePanel 不再自己画卡片 ⚠
-            ...(isNarrow
-              ? {
-                  // ★ 收起时只留抓手高度（* 否则抓手被裁掉、再也拉不开）⚠
-                  height: panelFull ? undefined : panelCollapsed ? 22 : `${panelPct}%`,
-                  marginTop: panelCollapsed || panelPct >= 99 ? 0 : -12,
-                  zIndex: 5,
-                  background: 'var(--card)',
-                  // ★★ 所有者：「写作区与图谱区，就用一条横线分割就行，不要整些阴影效果」
-                  //   ⇒ * 无圆角、* 无阴影，* 只留 1px 上边框 ⚠
-                  borderTop: panelCollapsed ? 'none' : '1px solid var(--card-border)',
-                  borderRadius: 0,
-                  boxShadow: 'none',
-                  overflow: 'hidden',
-                  transition: panelDragging
-                    ? 'none'
-                    : 'height .32s cubic-bezier(.25,.8,.35,1), margin-top .32s ease',
-                }
-              : {
-                  background: 'var(--card)',
-                  // ★ 工作台面板不是卡片：⛔ 无圆角、无阴影，只留结构分界线。
-                  borderRadius: 0,
-                  border: '1px solid var(--card-border)',
-                  boxShadow: 'none',
-                  overflow: 'hidden',
-                }),
+            background: 'var(--card)',
+            // ★ 工作台面板不是卡片：⛔ 无圆角、无阴影，只留结构分界线。
+            borderTop: '1px solid var(--card-border)',
+            borderRadius: 0,
+            boxShadow: 'none',
+            overflow: 'hidden',
           }}
         >
-          {isNarrow && !panelFull && (
-            <>
-              {/* ★★ 抓手条：* 按住上下拖 = 调高度；* 点一下 = 收起/展开 ⚠ */}
-              <div
-                onPointerDown={onGripDown}
-                onClick={() => {
-                  // ★ 拖拽结束的那次 click 不算（* 否则一拖就收起）⚠
-                  if (didDragRef.current) {
-                    didDragRef.current = false
-                    return
-                  }
-                  setPanelCollapsed((v) => !v)
-                }}
-                style={{
-                  height: 22,
-                  flexShrink: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'grab',
-                  touchAction: 'none',
-                  // ★ 手指友好：* 上下各留 4px 命中区
-                  padding: '4px 0',
-                  // ★ 原型 .panel-grip：* 4px 圆角横条
-                }}
-              >
-                <div
-                  style={{
-                    width: 36,
-                    height: 4,
-                    borderRadius: 2,
-                    background: 'var(--card-border)',
-                  }}
-                />
-              </div>
-            </>
-          )}
-          {/* ★★ 右栏：上下分栏（上=代码/学习路径，下=知识点/社区/执行流/问答） */}
-            {/* ★★ 右栏：有笔记/白板时为正文，否则是代码 + 节点信息上下分栏 */}
+            {/* ★★ 右栏下半：有笔记/白板时为正文，否则是代码 + 节点信息上下分栏 */}
             {noteView || boardView ? (
               <DetailPane
                 projectRef={projectRef}

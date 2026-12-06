@@ -32,7 +32,7 @@ export function useNotes(
 ) {
   const kind = opts.kind ?? ''
   return useQuery({
-    queryKey: ['notes', projectRef, { kind, limit: opts.limit, offset: opts.offset }],
+    queryKey: ['notes', projectRef, { kind, limit: opts.limit, offset: opts.offset, vid }],
     enabled: !!projectRef,
     queryFn: async (): Promise<Note[]> => {
       // ★★ 个人版：本地边车（列表里没有正文，正文按需再取）

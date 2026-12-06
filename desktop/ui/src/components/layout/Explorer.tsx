@@ -103,7 +103,8 @@ export default function Explorer({
 }: ExplorerProps) {
   const nav = useNavigate()
   const loc = useLocation()
-  const notesQ = useNotes(projectRef, { limit: 2000 })
+  // ★ 侧栏笔记列表按当前节点过滤；vid=0 才表示全项目（其它页面仍用默认）。
+  const notesQ = useNotes(projectRef, { limit: 2000 }, selectedVid ?? 0)
   const [openKind, setOpenKind] = useState<NoteKind | null>(null)
   /** ★ 仿写：正在输入的文件名（null = 没在新建） */
   const [newImitation, setNewImitation] = useState<string | null>(null)

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
 import QuickNote from './pages/notes/QuickNote'
@@ -29,7 +29,13 @@ const ProjectGraphPage = lazy(() => import('./pages/graph/ProjectGraphPage'))
 export default function App() {
   const location = useLocation()
   const [panel, setPanel] = useState<PanelKind | null>(null)
-  const togglePanel = (k: PanelKind) => setPanel((cur) => (cur === k ? null : k))
+  /** 记住最后打开的侧栏，供拖边缘展开时恢复 */
+  const lastPanelRef = useRef<PanelKind>('explorer')
+  const togglePanel = (k: PanelKind) => setPanel((cur) => {
+    const next = cur === k ? null : k
+    if (next) lastPanelRef.current = next
+    return next
+  })
   useEffect(() => {
     patchRibbon({ closePanel: () => setPanel(null) })
   }, [])
@@ -68,6 +74,9 @@ export default function App() {
         <WorkbenchShell
           activityBar={<Ribbon active={panel} onToggle={togglePanel} />}
           sideBar={panel ? <RibbonPanel kind={panel} onClose={() => setPanel(null)} /> : null}
+          onSideBarCollapsedChange={(next) => {
+            setPanel(next ? null : lastPanelRef.current)
+          }}
         >
       <Routes>
         <Route path="/" element={<PersonalHome />} />

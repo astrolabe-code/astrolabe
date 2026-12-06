@@ -37,6 +37,8 @@ interface WorkbenchShellProps {
   /** 侧边栏初始/最小宽度 */
   sideBarInitialWidth?: number
   sideBarMinWidth?: number
+  /** 拖到边缘自动收起 / 从边缘拖出自动展开 */
+  onSideBarCollapsedChange?: (next: boolean) => void
   children: ReactNode
 }
 
@@ -46,6 +48,7 @@ export default function WorkbenchShell({
   activityBarWidth = 36,
   sideBarInitialWidth = 260,
   sideBarMinWidth = 200,
+  onSideBarCollapsedChange,
   children,
 }: WorkbenchShellProps) {
   return (
@@ -71,6 +74,8 @@ export default function WorkbenchShell({
         storageKey="astrolabe.workbench.sideBarWidth"
         collapsed={!sideBar}
         collapsedSide="left"
+        snap
+        onCollapsedChange={onSideBarCollapsedChange}
       >
         {sideBar ?? <div />}
         <div

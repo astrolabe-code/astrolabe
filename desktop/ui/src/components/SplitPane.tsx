@@ -47,7 +47,7 @@ interface SplitPaneProps {
    * `renderToggle` 是预留的按钮插槽 —— 本批都不使用，只在接口上留好位置。
    */
   collapsed?: boolean
-  onCollapsedChange?: (next: boolean) => void
+  onCollapsedChange?: (next: boolean, side?: 'left' | 'right') => void
   renderToggle?: () => ReactNode
   /** 收起时隐藏哪一栏（默认隐藏固定宽那一栏 = 侧栏） */
   collapsedSide?: 'fixed' | 'left' | 'right'
@@ -59,6 +59,10 @@ interface SplitPaneProps {
   resizable?: boolean
   /** 是否画分隔线（默认 true；子栏自带 borderRight 时传 false 避免双线） */
   divider?: boolean
+  /** ★ VSCode 风格：拖到边缘可吸附收起，从边缘拖出可展开 */
+  snap?: boolean
+  /** 吸附阈值（默认 48px） */
+  snapThreshold?: number
   /** ★ 传了就自动持久化宽度到 localStorage（键名由调用方给，避免多处冲突） */
   storageKey?: string
 }
@@ -131,6 +135,8 @@ export default function SplitPane({
   breakpoint = 520,
   resizable = true,
   divider = true,
+  snap = false,
+  snapThreshold = 48,
   storageKey,
 }: SplitPaneProps) {
   const innerRef = useRef<HTMLDivElement>(null)
@@ -145,6 +151,9 @@ export default function SplitPane({
     }
     return initial
   })
+  /** 当前尺寸 ref：全局 pointer 监听只注册一次，避免闭包拿到旧 size */
+  const sizeRef = useRef(size)
+  sizeRef.current = size
   /**
    * ★★ 2026-11-11 修「把手都不见了」：断点必须看**容器宽度**，⛔ 不是窗口宽度。
    *   嵌套到第 4 层时容器只有 500 多 px，但窗口可能有 1080px —— 用
@@ -178,44 +187,89 @@ export default function SplitPane({
     return () => ro.disconnect()
   }, [ref])
   const dragRef = useRef<{ startX: number; startY: number; startSize: number } | null>(null)
+  /** 收起前的宽度：展开时恢复，不要从 0 慢慢拖 */
+  const lastSizeRef = useRef(initial)
   /** ★ hover / 拖动时的蓝色反馈（VSCode sash 口径）：常驻仍是 1px 灰线 */
   const [hover, setHover] = useState(false)
   const [dragging, setDragging] = useState(false)
-  // ★ 监听只注册一次 ⇒ 配置放 ref，避免闭包拿到旧的 min / fixed
-  const cfg = useRef({ min, otherMin, fixed, vertical })
-  cfg.current = { min, otherMin, fixed, vertical }
 
-  // 预留接口：本批没有任何调用方使用，避免未使用变量告警
-  void onCollapsedChange
+  /** 收起时隐藏哪一栏 */
+  const hiddenSide: 'left' | 'right' | null = collapsed
+    ? collapsedSide === 'fixed' ? fixed : collapsedSide
+    : null
+
+  // ★ 监听只注册一次 ⇒ 配置放 ref，避免闭包拿到旧配置
+  const cfg = useRef({ min, otherMin, fixed, vertical, snap, snapThreshold, collapsed, hiddenSide })
+  cfg.current = { min, otherMin, fixed, vertical, snap, snapThreshold, collapsed, hiddenSide }
 
   useEffect(() => {
+    const innerOf = () => {
+      const el = ref.current
+      return cfg.current.vertical
+        ? (el?.clientHeight ?? window.innerHeight)
+        : (el?.clientWidth ?? window.innerWidth)
+    }
+    const maxSize = (inner: number, mn: number, om: number | undefined, canSnap: boolean) =>
+      canSnap
+        ? Math.max(0, inner - HANDLE_WIDTH)
+        : clampWidth(Number.MAX_SAFE_INTEGER, mn, om, inner)
+
     const onMove = (e: PointerEvent) => {
       const drag = dragRef.current
       if (!drag) return
-      const { min: mn, otherMin: om, fixed: fx } = cfg.current
-      const el = ref.current
-      const isV = (cfg.current as { vertical?: boolean }).vertical
-      const inner = isV
-        ? (el?.clientHeight ?? window.innerHeight)
-        : (el?.clientWidth ?? window.innerWidth)
-      // ★ base 必须是「当前这一栏的尺寸」（width state），
-      //   ⛔ 不是容器尺寸 —— 否则一拖就从容器高度起算，直接撞上限（跳变）
+      const { min: mn, otherMin: om, fixed: fx, vertical: isV, snap: canSnap } = cfg.current
+      const inner = innerOf()
       const delta = isV ? e.clientY - drag.startY : e.clientX - drag.startX
-      const base = drag.startSize
-      const next = clampWidth(base + (fx === 'left' ? delta : -delta), mn, om, inner)
+      const low = canSnap ? 0 : mn
+      const next = Math.min(
+        maxSize(inner, mn, om, canSnap),
+        Math.max(low, drag.startSize + (fx === 'left' ? delta : -delta)),
+      )
       setSize(next)
     }
+
     const onUp = () => {
+      const drag = dragRef.current
       dragRef.current = null
       setDragging(false)
+      if (!drag) return
+
+      const {
+        min: mn, otherMin: om, fixed: fx, snap: canSnap,
+        snapThreshold: th, collapsed: isCollapsed, hiddenSide: hidden,
+      } = cfg.current
+      if (!canSnap || !onCollapsedChange) return
+      const inner = innerOf()
+      const max = maxSize(inner, mn, om, canSnap)
+
+      if (isCollapsed) {
+        const openedEnough = hidden === fx ? sizeRef.current >= th : inner - sizeRef.current >= th
+        if (openedEnough) {
+          onCollapsedChange(false, hidden ?? undefined)
+          setSize((w) => Math.max(mn, hidden === fx && w < th ? lastSizeRef.current : w))
+        } else {
+          setSize(hidden === fx ? 0 : inner)
+        }
+        return
+      }
+
+      const collapseFixed = sizeRef.current <= th
+      const collapseOther = sizeRef.current >= max - th
+      if (collapseFixed || collapseOther) {
+        lastSizeRef.current = Math.max(mn, drag.startSize || initial)
+        onCollapsedChange(
+          true,
+          collapseFixed ? fx : (fx === 'left' ? 'right' : 'left'),
+        )
+        setSize(collapseFixed ? 0 : inner)
+      }
     }
+
     const onWin = () => {
-      const { min: mn, otherMin: om, vertical: isV } = cfg.current
-      const el = ref.current
-      const inner = isV
-        ? (el?.clientHeight ?? window.innerHeight)
-        : (el?.clientWidth ?? window.innerWidth)
-      setSize((w) => clampWidth(w, mn, om, inner))
+      const { min: mn, otherMin: om, snap: canSnap } = cfg.current
+      const inner = innerOf()
+      const low = canSnap ? 0 : mn
+      setSize((w) => Math.min(maxSize(inner, mn, om, canSnap), Math.max(low, w)))
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -226,6 +280,7 @@ export default function SplitPane({
       window.removeEventListener('resize', onWin)
       dragRef.current = null
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ref])
 
   const onPointerDown = useCallback(
@@ -246,14 +301,6 @@ export default function SplitPane({
   /** ★ 只有一个有效子元素（面板收起 / 画布全屏 / 嵌套少一栏）⇒ 铺满，
    *  ⛔ 不能给它套固定栏宽度；原来图谱页靠 fixed=right 隐式绕过，现统一处理 */
   const sole = kids.length === 1
-
-  /** 收起时：整块不渲染、分隔条也消失、另一栏铺满（⛔ 不留占位） */
-  const hiddenSide: 'left' | 'right' | null = collapsed
-    ? collapsedSide === 'fixed'
-      ? fixed
-      : collapsedSide
-    : null
-
 
     /**
      * ★★★ 给每一栏套一层**自己的** wrapper div，尺寸只作用在这层上。
@@ -319,6 +366,50 @@ export default function SplitPane({
       }}
     >
       {decorate(leftEl, true)}
+      {/* ★ 收起后保留边缘 sash：从这里往外拖即可展开 */}
+      {snap && hiddenSide && resizable && !autoStacked && !sole && (
+        <div
+          onPointerDown={(e) => {
+            e.preventDefault()
+            const el = ref.current
+            const inner = cfg.current.vertical
+              ? (el?.clientHeight ?? window.innerHeight)
+              : (el?.clientWidth ?? window.innerWidth)
+            dragRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              // 收起的是固定栏 ⇒ 从 0 长出来；收起的是另一侧 ⇒ 固定栏从满宽缩回来
+              startSize: hiddenSide === fixed ? 0 : inner,
+            }
+            setDragging(true)
+          }}
+          onMouseEnter={() => setHover(true)}
+          onMouseLeave={() => setHover(false)}
+          title="拖动展开"
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            ...(hiddenSide === 'left' ? { left: 0, width: 9 } : { right: 0, width: 9 }),
+            zIndex: 7,
+            cursor: vertical ? 'row-resize' : 'col-resize',
+            touchAction: 'none',
+          }}
+        >
+          <div
+            style={{
+              position: 'absolute',
+              ...(hiddenSide === 'left'
+                ? { left: 0, top: 0, bottom: 0, width: 1 }
+                : { right: 0, top: 0, bottom: 0, width: 1 }),
+              background: 'var(--accent)',
+              opacity: hover || dragging ? 1 : 0,
+              transition: 'opacity .12s',
+              pointerEvents: 'none',
+            }}
+          />
+        </div>
+      )}
       {divider && !autoStacked && !hiddenSide && !sole && rightEl && (
         <div
           onPointerDown={resizable ? onPointerDown : undefined}

@@ -150,12 +150,15 @@ export default function ProjectGraphPage() {
   const [fullscreen, setFullscreen] = useState(false)
   // ★★ 写作区全屏（* 与图全屏**互斥**）——* 右侧面板占满整个主区 ⚠
   const [panelFull, setPanelFull] = useState(false)
+  /** ★ 右侧写作面板被拖到边缘收起（与写作全屏是两种不同状态） */
+  const [writingCollapsed, setWritingCollapsed] = useState(false)
   // ★★ 画布全屏交给全局 ribbon 的 ⋮ 菜单
   useEffect(() => {
     patchRibbon({
       projectRef,
       toggleCanvasFullscreen: () => {
         setPanelFull(false)
+        setWritingCollapsed(false)
         setFullscreen((v) => !v)
       },
     })
@@ -855,6 +858,7 @@ export default function ProjectGraphPage() {
           active={panelFull}
           onClick={() => {
             setFullscreen(false)
+            setWritingCollapsed(false)
             setPanelFull((v) => !v)
           }}
         />
@@ -892,10 +896,22 @@ export default function ProjectGraphPage() {
           initial={340}
           min={280}
           otherMin={320}
-          collapsed={panelFull}
-          collapsedSide="left"
-          divider={!panelFull}
-          resizable={!panelFull}
+          collapsed={panelFull || writingCollapsed}
+          collapsedSide={panelFull ? 'left' : 'right'}
+          divider={!panelFull && !writingCollapsed}
+          resizable={!panelFull && !writingCollapsed}
+          snap
+          onCollapsedChange={(next, side) => {
+            if (side === 'left') {
+              setPanelFull(next)
+              if (!next) setWritingCollapsed(false)
+              return
+            }
+            if (side === 'right') {
+              setWritingCollapsed(next)
+              if (!next) setPanelFull(false)
+            }
+          }}
           style={{ flex: 1, minHeight: 0, minWidth: 0 }}
         >
         {/* 写作区全屏时画布隐藏（* 两者互斥）⚠ */}

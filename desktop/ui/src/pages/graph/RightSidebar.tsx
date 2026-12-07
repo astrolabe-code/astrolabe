@@ -180,24 +180,28 @@ export default function RightSidebar({
     }
   }
 
-  const nodeLabel = node?.qname && node.qname !== node.name ? node.qname : node?.name || '未选中节点'
+  const nodeLabel = node?.qname && node.qname !== node.name ? node.qname : node?.name || ''
   const breadcrumbItems: Crumb[] = (() => {
+    // ★ VSCode 口径：没有展示文件 ⇒ 没有 breadcrumb。
+    if (!activeTab) return []
     if (activeNote) {
       return [
-        { label: nodeLabel, title: node?.rel_path },
+        { label: nodeLabel || '节点', title: node?.rel_path },
         { label: activeNote.title || activeNote.id, muted: false },
       ]
     }
     if (imitation) {
       return [
-        { label: nodeLabel, title: node?.rel_path },
+        { label: nodeLabel || imitation.nodeName || '节点', title: node?.rel_path },
         { label: imitation.name, mono: true, muted: false },
       ]
     }
-    const path = node?.rel_path ? node.rel_path.split('/').filter(Boolean) : []
-    const items: Crumb[] = [{ label: nodeLabel, title: node?.rel_path }]
+    // 只有源码 tab 正在展示时才显示路径；其它空状态/未知 tab 一律不显示。
+    if (activeTab !== 'source' || !node?.rel_path) return []
+    const path = node.rel_path.split('/').filter(Boolean)
+    const items: Crumb[] = [{ label: nodeLabel || path[0] || '源码', title: node.rel_path }]
     for (const seg of path) items.push({ label: seg, mono: true })
-    if (node?.line) items.push({ label: `:${node.line}`, mono: true, muted: true })
+    if (node.line) items.push({ label: `:${node.line}`, mono: true, muted: true })
     return items
   })()
 

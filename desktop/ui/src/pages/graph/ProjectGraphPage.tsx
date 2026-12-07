@@ -164,6 +164,7 @@ export default function ProjectGraphPage() {
 
   const p = project.data
   const g = graph.data
+
   // ★ 个人版：没有身份，能打开就能改图
   const canWrite = true
 
@@ -293,6 +294,34 @@ export default function ProjectGraphPage() {
     if (!g || selectedVid == null) return null
     return g.nodes.find((n) => n.vid === selectedVid) || null
   }, [g, selectedVid])
+  // ★ 底部状态栏：项目 / 解析状态 / 当前节点。
+  useEffect(() => {
+    patchRibbon({
+      workbenchStatus: {
+        projectName: p?.name || projectRef,
+        projectRef,
+        parseState: (p as any)?.parse_state,
+        parseError: (p as any)?.parse_error,
+        nodeLabel: selected ? (selected.qname && selected.qname !== selected.name ? selected.qname : selected.name) : '',
+        nodeVid: selected?.vid,
+        nodeKind: selected?.kind,
+        nodePath: selected?.rel_path ? selected.rel_path + ':' + selected.line : '',
+      },
+    })
+  }, [
+    projectRef,
+    p?.name,
+    (p as any)?.parse_state,
+    (p as any)?.parse_error,
+    selected?.vid,
+    selected?.qname,
+    selected?.name,
+    selected?.kind,
+    selected?.rel_path,
+    selected?.line,
+  ])
+  useEffect(() => () => clearRibbon(['workbenchStatus']), [])
+
   const codeData = useCodeData(projectRef, selected)
 
   /**

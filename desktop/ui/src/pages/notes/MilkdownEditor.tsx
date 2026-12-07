@@ -19,6 +19,8 @@ export interface MilkdownEditorApi {
   insertText: (text: string) => void
   /** 输入法组合中禁止补全 */
   isComposing: () => boolean
+  /** 当前光标行列（状态栏用） */
+  getCaret: () => { line: number; column: number }
   /** 光标前的内容 + 整篇 + 是否在段落末尾（决定要不要请求补全） */
   getContext: () => {
     before: string
@@ -322,6 +324,14 @@ function Inner({
           view.focus()
         },
         isComposing: () => composingRef.current,
+        getCaret: () => {
+          const view = viewRef.current
+          if (!view) return { line: 1, column: 1 }
+          const { from } = view.state.selection
+            const before = view.state.doc.textBetween(0, from, String.fromCharCode(10), ' ')
+            const lines = before.split(String.fromCharCode(10))
+          return { line: lines.length, column: (lines[lines.length - 1] || '').length + 1 }
+        },
         getContext: () => {
           const view = viewRef.current
           if (!view) {

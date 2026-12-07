@@ -16,7 +16,7 @@ import MilkdownEditor, { type MilkdownEditorApi } from './MilkdownEditor'
 import { useAutoSave } from '../../lib/useAutoSave'
 import MilkdownLazy from './MilkdownLazy'
 import { closeTab, replaceTab, setTabTitle } from '../../lib/tabBus'
-import { ribbonActions } from '../../lib/ribbonBus'
+import { patchRibbon, clearRibbon, ribbonActions } from '../../lib/ribbonBus'
 
 import { NOTE_KINDS, KIND_META, kindMeta } from '../../lib/kindMeta'
 import { autoTitle } from './autoTitle'
@@ -227,6 +227,15 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   /** ★ 初值灌进编辑器**只做一次**（* 否则一改就重建编辑器、光标丢失）⚠ */
   const [ready, setReady] = useState(!editing)
   const editorApi = useRef<MilkdownEditorApi | null>(null)
+  const reportCaret = useCallback(() => {
+    const caret = editorApi.current?.getCaret?.() || { line: 1, column: 1 }
+    patchRibbon({ caretStatus: { ...caret, language: 'Markdown' } })
+  }, [])
+
+  useEffect(() => {
+    reportCaret()
+    return () => clearRibbon(['caretStatus'])
+  }, [reportCaret])
 
   // ★ 2026-11-11（所有者：「阅读和编辑合一，像 obsidian」）：同一页内切换
   //   编辑（所见即所得）/ 阅读（只读沉浸 + 段评气泡），⛔ 不跳路由、⛔ 不丢未保存
@@ -882,6 +891,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             onDismissGhost={cancelGhost}
             onUserActivity={handleGhostActivity}
             onForceGhost={triggerGhost}
+              onCaretMove={reportCaret}
             onChange={(md: string) => {
               // 保存 / 字数仍旧跟随 markdownUpdated；补全调度不在这里。
               scheduleCount(md)

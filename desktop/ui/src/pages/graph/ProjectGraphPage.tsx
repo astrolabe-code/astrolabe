@@ -319,7 +319,6 @@ export default function ProjectGraphPage() {
    *   打开 = 往数组里加一项，关闭 = 从数组里删一项，脏标记 = 各自字段算。
    */
   type PaneTab =
-    | { kind: 'graph'; id: 'graph' }
     | { kind: 'source'; id: 'source' }
     | {
         kind: 'imitation'
@@ -355,10 +354,9 @@ export default function ProjectGraphPage() {
   type NoteTab = Extract<PaneTab, { kind: 'note' }>
 
   const [paneTabs, setPaneTabs] = useState<PaneTab[]>([
-    { kind: 'graph', id: 'graph' },
     { kind: 'source', id: 'source' },
   ])
-  const [activeTab, setActiveTab] = useState<string>('graph')
+  const [activeTab, setActiveTab] = useState<string>('source')
 
   /** ★ 同步镜像：ribbon 回调 / 关闭动作里要**立刻**读到最新值（state 还没提交） */
   const paneTabsRef = useRef<PaneTab[]>(paneTabs)
@@ -604,15 +602,8 @@ export default function ProjectGraphPage() {
     () =>
       paneTabs.map((t) => ({
         id: t.id,
-        name:
-          t.kind === 'graph'
-            ? '图谱'
-            : t.kind === 'source'
-              ? sourceTabName
-              : t.kind === 'imitation'
-                ? t.name
-                : t.title,
-        closeable: t.kind !== 'graph',
+        name: t.kind === 'source' ? sourceTabName : t.kind === 'imitation' ? t.name : t.title,
+        closeable: true,
         dirty:
           t.kind === 'imitation'
             ? t.dirty
@@ -973,6 +964,12 @@ export default function ProjectGraphPage() {
   )
 
 
+  // ★★ 图谱页把图谱面板注册给左侧 ribbon；点最左「图谱」按钮即显示。
+  useEffect(() => {
+    patchRibbon({ graphView: graphPanel })
+    return () => clearRibbon(['graphView'])
+  }, [graphPanel])
+
   return (
     <AppLayout
       page={false}
@@ -1079,7 +1076,6 @@ export default function ProjectGraphPage() {
                 }}
                 saveError={saveErr}
                 activeNote={activeNote}
-                graphPanel={graphPanel}
                 registerNoteFlush={(fn) => {
                   noteFlushRef.current = fn
                 }}

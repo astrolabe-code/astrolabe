@@ -17,7 +17,8 @@ interface RibbonPanelProps {
 const TITLE: Record<PanelKind, string> = {
   search: '搜索',
   thinking: '思考模式',
-    explorer: '目录',
+  explorer: '目录',
+  graph: '图谱',
 }
 
 /**
@@ -32,6 +33,7 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
   const projectRef = m ? decodeURIComponent(m[1]) : ''
   const curVid = useSyncExternalStore(subscribeRibbon, () => ribbonActions().currentNodeVid)
   const codeData = useSyncExternalStore(subscribeRibbon, () => ribbonActions().codeData)
+    const graphView = useSyncExternalStore(subscribeRibbon, () => ribbonActions().graphView)
 
   /** ★ 搜索结果跳笔记：命中里就有标题，直接拿它开标签 */
   const go = (path: string, title?: string) => {
@@ -122,7 +124,15 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
         </div>
       )}
 
-      <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+<div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: kind === 'graph' ? 'flex' : 'block',
+          flexDirection: kind === 'graph' ? 'column' : undefined,
+          overflow: kind === 'graph' ? 'hidden' : 'auto',
+        }}
+      >
           {kind === 'explorer' && !codeData && (
             <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)', lineHeight: 1.8 }}>
               目录会在打开图谱页后出现。
@@ -152,6 +162,13 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
               onSelectNode={(vid) => ribbonActions().selectNode?.(vid)}
             />
           )}
+        {kind === 'graph' && (
+          graphView ?? (
+            <div style={{ padding: 20, fontSize: 12, color: 'var(--text-faint)' }}>
+              打开图谱页后在这里显示图谱。
+            </div>
+          )
+        )}
         {kind === 'search' && <SearchPane onNavigate={go} />}
         {kind === 'thinking' && (
           <ThinkingPane projectRef={projectRef} curVid={curVid} onOpen={openBoard} />

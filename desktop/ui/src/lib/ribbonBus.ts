@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { CodeData } from './codeData'
 
 /**
@@ -39,7 +40,9 @@ export interface RibbonActions {
   openPath?: (path: string) => void
   /** ★ 图谱页共享的文件树/源码数据（RibbonPanel 的目录面板要用）⚠ */
   codeData?: CodeData
-}
+  /** ★ 图谱页注册的可视化面板；左侧 ribbon 的「图谱」按钮显示它 */
+  graphView?: ReactNode
+  }
 
 let current: RibbonActions = {}
 const listeners = new Set<() => void>()
@@ -71,4 +74,4 @@ export function subscribeRibbon(l: () => void): () => void {
   }
 }
 
-export type PanelKind = 'search' | 'thinking' | 'explorer'
+export type PanelKind = 'search' | 'thinking' | 'explorer' | 'graph'

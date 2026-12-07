@@ -9,6 +9,7 @@ import {
   Search,
   SquareChevronDown,
   Settings,
+  Workflow,
 } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
@@ -123,6 +124,15 @@ export default function Ribbon({ active, onToggle }: RibbonProps) {
             onToggle('explorer')
           }}
         />
+      <Item
+        icon={<Workflow size={ICON} strokeWidth={1.5} />}
+        label="图谱 · 在左侧面板显示"
+        selected={active === 'graph'}
+        onClick={() => {
+          setMenu(false)
+          onToggle('graph')
+        }}
+      />
       <Item
         icon={<Search size={ICON} strokeWidth={1.5} />}
         label="搜索 · 打开功能面板"

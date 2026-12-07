@@ -49,8 +49,6 @@ interface Props {
   onCloseTab: (id: string) => void
   /** ★ 保存失败的原因（空 = 正常） */
   saveError: string
-    /** ★ 图谱 tab 内容（由 ProjectGraphPage 组装后传进来） */
-    graphPanel?: ReactNode
   /** ★ 当前激活的笔记 tab（null = 不是笔记） */
   activeNote: { id: string; ref: string; nodeId: number; title: string } | null
   /** ★ 笔记页把「关闭前落盘」函数交给容器 */
@@ -96,7 +94,6 @@ export default function RightSidebar({
   onSelectTab,
   onCloseTab,
   saveError,
-    graphPanel,
   activeNote,
   registerNoteFlush,
   onNoteState,
@@ -354,16 +351,9 @@ export default function RightSidebar({
               style={{
                 flex: 1,
                 minHeight: 0,
-                display: activeTab === 'graph' ? 'flex' : 'block',
-                flexDirection: activeTab === 'graph' ? 'column' : undefined,
-                overflow: activeNote || activeTab === 'graph' ? 'hidden' : 'auto',
               }}
             >
-              {activeTab === 'graph' ? (
-                graphPanel ?? (
-                  <div style={{ padding: 20, fontSize: 12, color: 'var(--text-faint)' }}>图谱不可用</div>
-                )
-              ) : activeNote ? (
+                {activeNote ? (
                 // ★ 笔记编辑页嵌入（和仿写一样在右栏里写，⛔ 不跳独立页面）
                 <NoteEditPage
                   key={activeNote.id}

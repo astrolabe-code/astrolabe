@@ -15,6 +15,7 @@ import CodeViewer from '../code/CodeViewer'
 import NoteEditPage from '../notes/NoteEditPage'
 import QaPanel from '../code/QaPanel'
 import MarkdownText from '../../components/ui/MarkdownText'
+  import EditorBreadcrumb, { type Crumb } from '../../components/layout/EditorBreadcrumb'
 import CommunityPanel from './CommunityPanel'
 import FlowPanel from './FlowPanel'
 import LearningPathPanel from './LearningPathPanel'
@@ -179,60 +180,30 @@ export default function RightSidebar({
     }
   }
 
+  const nodeLabel = node?.qname && node.qname !== node.name ? node.qname : node?.name || '未选中节点'
+  const breadcrumbItems: Crumb[] = (() => {
+    if (activeNote) {
+      return [
+        { label: nodeLabel, title: node?.rel_path },
+        { label: activeNote.title || activeNote.id, muted: false },
+      ]
+    }
+    if (imitation) {
+      return [
+        { label: nodeLabel, title: node?.rel_path },
+        { label: imitation.name, mono: true, muted: false },
+      ]
+    }
+    const path = node?.rel_path ? node.rel_path.split('/').filter(Boolean) : []
+    const items: Crumb[] = [{ label: nodeLabel, title: node?.rel_path }]
+    for (const seg of path) items.push({ label: seg, mono: true })
+    if (node?.line) items.push({ label: `:${node.line}`, mono: true, muted: true })
+    return items
+  })()
+
+
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
-      {/* ── 节点摘要（所有面板共用）── */}
-      <div
-        style={{
-          padding: '8px 12px',
-          flex: 'none',
-          borderBottom: '1px solid var(--divider, #eef2f7)',
-          background: 'var(--surface, #fcfdff)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: 9,
-              flex: 'none',
-              background: node?.kind ? kindColorOf(node.kind) : '#94a3b8',
-            }}
-          />
-          <b style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {node?.qname && node.qname !== node.name ? node.qname : node?.name || '未选中节点'}
-          </b>
-          {node?.kind && (
-            <span
-              style={{
-                fontSize: 10,
-                padding: '1px 7px',
-                borderRadius: 999,
-                border: '1px solid var(--card-border, #c7d2fe)',
-                color: 'var(--accent, #3730a3)',
-                background: 'var(--accent-soft, #eef2ff)',
-                flex: 'none',
-              }}
-            >
-              {node.kind}
-            </span>
-          )}
-        </div>
-        {node?.rel_path && (
-          <div
-            style={{
-              fontSize: 10.5,
-              color: 'var(--text-faint, #94a3b8)',
-              marginTop: 2,
-              fontFamily: 'ui-monospace, monospace',
-            }}
-          >
-            {node.rel_path}:{node.line}
-          </div>
-        )}
-      </div>
-
       {/* ── 上下分栏（通用组件，direction=vertical）── */}
       <SplitPane
         direction="vertical"
@@ -336,6 +307,8 @@ export default function RightSidebar({
                 )
               })}
             </div>
+
+              <EditorBreadcrumb items={breadcrumbItems} />
 
             {saveError && (
               <div

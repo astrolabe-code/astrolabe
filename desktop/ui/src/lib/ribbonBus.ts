@@ -44,6 +44,8 @@ export interface RibbonActions {
   graphView?: ReactNode
   /** ★ 图谱面板标题区的业务工具（改图 / 学习路径等） */
   graphTools?: ReactNode
+  /** ★ 全局底部 Panel 内容（RightSidebar 注册；WorkbenchShell 渲染） */
+  panelView?: ReactNode
   /** ★ 命令面板入口（CommandPalette 注册；顶栏按钮调用） */
   openCommandPalette?: () => void
   /** ★ 布局控制（App / RightSidebar 注册，顶栏按钮调用） */

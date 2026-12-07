@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
 import QuickNote from './pages/notes/QuickNote'
@@ -11,7 +11,7 @@ import RibbonPanel from './components/RibbonPanel'
 import WorkbenchShell from './components/layout/WorkbenchShell'
 import AppStatusBar from './components/layout/AppStatusBar'
 import type { PanelKind } from './lib/ribbonBus'
-import { patchRibbon, clearRibbon, ribbonActions } from './lib/ribbonBus'
+import { patchRibbon, clearRibbon, ribbonActions, subscribeRibbon } from './lib/ribbonBus'
 
 /** ★★ 图谱页懒加载 —— G6 是大件，只在打开图谱时才下载 ⚠ */
 const ProjectGraphPage = lazy(() => import('./pages/graph/ProjectGraphPage'))
@@ -29,6 +29,9 @@ const ProjectGraphPage = lazy(() => import('./pages/graph/ProjectGraphPage'))
 export default function App() {
   const location = useLocation()
   const [panel, setPanel] = useState<PanelKind | null>(null)
+    /** ★ 全局底部 Panel 可见性（VSCode Ctrl+J） */
+    const [panelCollapsed, setPanelCollapsed] = useState(false)
+    const panelView = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelView)
   /** 记住最后打开的侧栏，供拖边缘展开时恢复 */
   const lastPanelRef = useRef<PanelKind>('explorer')
   const togglePanel = (k: PanelKind) => setPanel((cur) => {
@@ -45,8 +48,10 @@ export default function App() {
       patchRibbon({
         sideBarVisible: !!panel,
         toggleSideBar: () => setPanel((cur) => (cur ? null : lastPanelRef.current)),
+        panelCollapsed,
+        togglePanel: () => setPanelCollapsed((v) => !v),
       })
-    }, [panel])
+    }, [panel, panelCollapsed])
 
     // ★ VSCode 风格布局快捷键：Ctrl+B 侧栏，Ctrl+J 下方面板。
     useEffect(() => {
@@ -67,19 +72,22 @@ export default function App() {
       return () => window.removeEventListener('keydown', onKey)
     }, [])
 
-    useEffect(() => () => clearRibbon(['sideBarVisible', 'toggleSideBar']), [])
+    useEffect(() => () => clearRibbon(['sideBarVisible', 'toggleSideBar', 'panelCollapsed', 'togglePanel']), [])
 
   /** 图谱页懒加载 + 统一 fallback（项目内所有路由共用） */
-  const graphRoute = (
-    <Suspense
-      fallback={
-        <div className="faint" style={{ padding: 48, textAlign: 'center', fontSize: 13 }}>
-          正在加载图谱引擎…
-        </div>
-      }
-    >
-      <ProjectGraphPage />
-    </Suspense>
+  const graphRoute = useMemo(
+    () => (
+      <Suspense
+        fallback={
+          <div className="faint" style={{ padding: 48, textAlign: 'center', fontSize: 13 }}>
+            正在加载图谱引擎…
+          </div>
+        }
+      >
+        <ProjectGraphPage />
+      </Suspense>
+    ),
+    [],
   )
 
   return (
@@ -107,7 +115,10 @@ export default function App() {
           onSideBarCollapsedChange={(next) => {
             setPanel(next ? null : lastPanelRef.current)
           }}
-        >
+          panel={panelView ?? null}
+          panelCollapsed={panelCollapsed}
+          onPanelCollapsedChange={setPanelCollapsed}
+          >
       <Routes>
         <Route path="/" element={<PersonalHome />} />
 

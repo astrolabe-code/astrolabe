@@ -4,14 +4,14 @@
  *   上 = 代码（你正在读的东西）
  *   下 = 关于当前节点的信息（知识点 / 社区 / 执行流 / 学习路径 / 问答）
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { personalApi } from '../../api/personal'
+  import { ribbonActions, subscribeRibbon } from '../../lib/ribbonBus'
   import { patchRibbon, clearRibbon } from '../../lib/ribbonBus'
 import { useAiChat } from '../../lib/useAiChat'
 import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
-import SplitPane from '../../components/SplitPane'
 import CodeViewer from '../code/CodeViewer'
 import NoteEditPage from '../notes/NoteEditPage'
 import QaPanel from '../code/QaPanel'
@@ -101,16 +101,7 @@ export default function RightSidebar({
   onNoteState,
 }: Props) {
   const [lower, setLower] = useState<LowerTab>('detail')
-  const [lowerCollapsed, setLowerCollapsed] = useState(false)
-
-    // ★ 顶栏布局按钮 / Ctrl+J 用：当前右栏下方面板状态。
-    useEffect(() => {
-      patchRibbon({
-        panelCollapsed: lowerCollapsed,
-        togglePanel: () => setLowerCollapsed((v) => !v),
-      })
-    }, [lowerCollapsed])
-    useEffect(() => () => clearRibbon(['panelCollapsed', 'togglePanel']), [])
+    const panelCollapsed = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelCollapsed)
 
 
   /**
@@ -217,21 +208,304 @@ export default function RightSidebar({
   })()
 
 
+    // ★★ 下半 panel 注册给全局 Workbench；状态仍由 RightSidebar 持有。
+    const panelView: ReactNode = (
+      <>
+          {/* 下半：知识点 / 社区 / 执行流 / 问答 */}
+          <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
+            <div
+              style={{
+                height: 30,
+                flex: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 2,
+                padding: '0 8px',
+                borderBottom: '1px solid var(--divider, #eef2f7)',
+              }}
+            >
+              {(Object.keys(LOWER_LABEL) as LowerTab[]).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    setLower(k)
+                    if (panelCollapsed) ribbonActions().togglePanel?.()
+                  }}
+                  style={tabStyle(lower === k)}
+                >
+                  {LOWER_LABEL[k]}
+                </button>
+              ))}
+              <span style={{ flex: 1 }} />
+              <button
+                type="button"
+                onClick={() => ribbonActions().togglePanel?.()}
+                title={panelCollapsed ? '展开' : '收起'}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                  color: 'var(--text-faint, #cbd5e1)',
+                  fontSize: 10,
+                  padding: '2px 4px',
+                }}
+              >
+                {panelCollapsed ? '▸' : '▾'}
+              </button>
+            </div>
+
+              <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+                {lower === 'detail' ? (
+                  <div style={{ padding: '8px 12px 12px' }}>
+                    {!node ? (
+                      <div style={{ fontSize: 11.5, color: 'var(--text-faint, #cbd5e1)', lineHeight: 2 }}>
+                        在图谱里点一个节点
+                        <br />
+                        这里显示它的完整信息
+                      </div>
+                    ) : (
+                      <>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                        <thead>
+                          <tr>
+                            <th
+                              align="left"
+                              style={{
+                                padding: '2px 8px 6px 0',
+                                fontWeight: 600,
+                                fontSize: 11,
+                                color: 'var(--text-sub, #475569)',
+                                width: 68,
+                              }}
+                            >
+                              Key
+                            </th>
+                            <th
+                              align="left"
+                              style={{
+                                padding: '2px 8px 6px 0',
+                                fontWeight: 600,
+                                fontSize: 11,
+                                color: 'var(--text-sub, #475569)',
+                              }}
+                            >
+                              Value
+                            </th>
+                            <th style={{ width: 22 }} />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[
+                            {
+                              k: '名称',
+                              v: node.qname && node.qname !== node.name ? node.qname : node.name,
+                            },
+                            { k: '类型', v: node.kind },
+                            {
+                              k: '位置',
+                              v: node.rel_path
+                                ? `${node.rel_path}:${node.line}${node.line_end ? `-${node.line_end}` : ''}`
+                                : '—',
+                            },
+                            { k: '语言', v: node.lang || '—' },
+                            ...(node.signature ? [{ k: '签名', v: node.signature }] : []),
+                            { k: '来源', v: node.origin === 'manual' ? '手动添加' : '解析生成' },
+                            ...(node.patched ? [{ k: '状态', v: '已被修改' }] : []),
+                            { k: 'id', v: String(node.vid) },
+                          ].map((r) => (
+                            <tr
+                              key={r.k}
+                              style={{ borderTop: '1px solid var(--divider, #eef2f7)' }}
+                            >
+                              <td
+                                style={{
+                                  padding: '6px 8px 6px 0',
+                                  fontWeight: 600,
+                                  color: 'var(--text, #1f2937)',
+                                  verticalAlign: 'top',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {r.k}
+                              </td>
+                              <td
+                                style={{
+                                  padding: '6px 8px 6px 0',
+                                  color: 'var(--text, #1f2937)',
+                                  verticalAlign: 'top',
+                                  wordBreak: 'break-word',
+                                  lineHeight: 1.6,
+                                }}
+                              >
+                                {r.v}
+                              </td>
+                              <td style={{ verticalAlign: 'top', paddingTop: 6 }}>
+                                <CopyCell text={r.v} />
+                              </td>
+                            </tr>
+                          ))}
+
+                          {/* ── 知识点（值里有「标注」动作，所以单独一行）── */}
+                          <tr style={{ borderTop: '1px solid var(--divider, #eef2f7)' }}>
+                            <td
+                              style={{
+                                padding: '6px 8px 6px 0',
+                                fontWeight: 600,
+                                color: 'var(--text, #1f2937)',
+                                verticalAlign: 'top',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              知识点
+                            </td>
+                            <td
+                              style={{
+                                padding: '6px 8px 6px 0',
+                                verticalAlign: 'top',
+                                wordBreak: 'break-word',
+                                lineHeight: 1.6,
+                                color: concepts
+                                  ? 'var(--text, #1f2937)'
+                                  : 'var(--text-faint, #cbd5e1)',
+                              }}
+                            >
+                              {concepts || '（未标注）'}
+                              {conceptErr && (
+                                <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 3 }}>
+                                  {conceptErr}
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ verticalAlign: 'top', paddingTop: 6, whiteSpace: 'nowrap' }}>
+                              <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                                <IconCell
+                                  title={concepts ? '重新标注' : '标注知识点'}
+                                  busy={conceptBusy}
+                                  disabled={!node.vid}
+                                  onClick={() => void annotate()}
+                                />
+                                {concepts ? <CopyCell text={concepts} /> : null}
+                              </span>
+                            </td>
+                          </tr>
+
+                        </tbody>
+                      </table>
+
+                      {/* ── AI 出题：独立区块（⛔ 不放表格里，免得 Key 列吃掉宽度）── */}
+                      <div
+                        style={{
+                          marginTop: 22,
+                          paddingTop: 14,
+                          borderTop: '1px solid var(--divider, #eef2f7)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
+                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text, #1f2937)' }}>
+                            出题
+                          </span>
+                          <span
+                            style={{
+                              marginLeft: 'auto',
+                              display: 'inline-flex',
+                              gap: 4,
+                              alignItems: 'center',
+                            }}
+                          >
+                            <IconCell
+                              title={quizText ? '换一批题目' : 'AI 出题'}
+                              busy={quiz.busy}
+                              disabled={!node.vid}
+                              onClick={() => {
+                                if (!quiz.busy) {
+                                  void quiz.ask(
+                                    '请按 system 的要求，对这个节点出题。',
+                                    undefined,
+                                    'questions',
+                                  )
+                                }
+                              }}
+                            />
+                            {quizText ? <CopyCell text={quizText} /> : null}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            color: quizText ? 'var(--text, #1f2937)' : 'var(--text-faint, #cbd5e1)',
+                          }}
+                        >
+                          {quiz.busy ? (
+                            <span style={{ fontSize: 12.5 }}>出题中…</span>
+                          ) : quizText ? (
+                            <>
+                              <MarkdownText text={quizText} loose />
+                              {quiz.items.length > 0 &&
+                                quiz.items[quiz.items.length - 1].truncated &&
+                                !quiz.busy && (
+                                  <div
+                                    style={{
+                                      fontSize: 11,
+                                      color: 'var(--text-faint, #94a3b8)',
+                                      marginTop: 4,
+                                    }}
+                                  >
+                                    （{quiz.items[quiz.items.length - 1].truncated}）
+                                  </div>
+                                  )}
+                            </>
+                          ) : (
+                            <span style={{ fontSize: 12 }}>（未出题 —— 点右上角图标让 AI 针对这段代码提问）</span>
+                          )}
+                        </div>
+                        {quiz.err && (
+                          <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 4 }}>
+                            {quiz.err}
+                          </div>
+                        )}
+                      </div>
+                      </>
+
+                    )}
+                  </div>
+
+                ) : lower === 'community' ? (
+                  <div style={{ padding: 8 }}>
+                    <CommunityPanel projectRef={projectRef} onPick={onPickHighlight} activeKey={activeKey} />
+                  </div>
+                ) : lower === 'flow' ? (
+                  <div style={{ padding: 8 }}>
+                    <FlowPanel
+                      projectRef={projectRef}
+                      vid={node?.vid ?? null}
+                      nameOf={nameOf}
+                      onPick={onPickHighlight}
+                      activeKey={activeKey}
+                    />
+                  </div>
+                ) : lower === 'path' ? (
+                  <div style={{ padding: 10 }}>
+                    <LearningPathPanel
+                      projectRef={projectRef}
+                      selectedVid={node?.vid ?? null}
+                      onPick={(vid) => onPickNode?.(vid)}
+                    />
+                  </div>
+                ) : (
+                  <QaPanel projectRef={projectRef} vid={node?.vid ?? null} name={node?.name} />
+                )}
+              </div>
+              </div>
+              </>
+              )
+
+    useEffect(() => {
+      patchRibbon({ panelView })
+    }, [panelView])
+    useEffect(() => () => clearRibbon(['panelView']), [])
+
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
-      {/* ── 上下分栏（通用组件，direction=vertical）── */}
-      <SplitPane
-        direction="vertical"
-        fixed="right"
-        initial={220}
-        min={90}
-        breakpoint={0}
-        collapsed={lowerCollapsed}
-        collapsedSide="right"
-        snap
-        onCollapsedChange={(next) => setLowerCollapsed(next)}
-      >
-        {/* 上半：代码（唯一内容，⛔ 不需要 tab） */}
           <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
               {/* ★★ 顶部 tab 栏（VS Code 风格）：源码 + 各仿写文件 */}
               {tabs.length > 0 && (
@@ -424,294 +698,6 @@ export default function RightSidebar({
             </div>
           </div>
 
-        {/* 下半：知识点 / 社区 / 执行流 / 问答 */}
-        <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
-          <div
-            style={{
-              height: 30,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 2,
-              padding: '0 8px',
-              borderBottom: '1px solid var(--divider, #eef2f7)',
-            }}
-          >
-            {(Object.keys(LOWER_LABEL) as LowerTab[]).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  setLower(k)
-                  setLowerCollapsed(false)
-                }}
-                style={tabStyle(lower === k)}
-              >
-                {LOWER_LABEL[k]}
-              </button>
-            ))}
-            <span style={{ flex: 1 }} />
-            <button
-              type="button"
-              onClick={() => setLowerCollapsed((v) => !v)}
-              title={lowerCollapsed ? '展开' : '收起'}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                cursor: 'pointer',
-                color: 'var(--text-faint, #cbd5e1)',
-                fontSize: 10,
-                padding: '2px 4px',
-              }}
-            >
-              {lowerCollapsed ? '▸' : '▾'}
-            </button>
-          </div>
-
-          {!lowerCollapsed && (
-            <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
-              {lower === 'detail' ? (
-                <div style={{ padding: '8px 12px 12px' }}>
-                  {!node ? (
-                    <div style={{ fontSize: 11.5, color: 'var(--text-faint, #cbd5e1)', lineHeight: 2 }}>
-                      在图谱里点一个节点
-                      <br />
-                      这里显示它的完整信息
-                    </div>
-                  ) : (
-                    <>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                      <thead>
-                        <tr>
-                          <th
-                            align="left"
-                            style={{
-                              padding: '2px 8px 6px 0',
-                              fontWeight: 600,
-                              fontSize: 11,
-                              color: 'var(--text-sub, #475569)',
-                              width: 68,
-                            }}
-                          >
-                            Key
-                          </th>
-                          <th
-                            align="left"
-                            style={{
-                              padding: '2px 8px 6px 0',
-                              fontWeight: 600,
-                              fontSize: 11,
-                              color: 'var(--text-sub, #475569)',
-                            }}
-                          >
-                            Value
-                          </th>
-                          <th style={{ width: 22 }} />
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[
-                          {
-                            k: '名称',
-                            v: node.qname && node.qname !== node.name ? node.qname : node.name,
-                          },
-                          { k: '类型', v: node.kind },
-                          {
-                            k: '位置',
-                            v: node.rel_path
-                              ? `${node.rel_path}:${node.line}${node.line_end ? `-${node.line_end}` : ''}`
-                              : '—',
-                          },
-                          { k: '语言', v: node.lang || '—' },
-                          ...(node.signature ? [{ k: '签名', v: node.signature }] : []),
-                          { k: '来源', v: node.origin === 'manual' ? '手动添加' : '解析生成' },
-                          ...(node.patched ? [{ k: '状态', v: '已被修改' }] : []),
-                          { k: 'id', v: String(node.vid) },
-                        ].map((r) => (
-                          <tr
-                            key={r.k}
-                            style={{ borderTop: '1px solid var(--divider, #eef2f7)' }}
-                          >
-                            <td
-                              style={{
-                                padding: '6px 8px 6px 0',
-                                fontWeight: 600,
-                                color: 'var(--text, #1f2937)',
-                                verticalAlign: 'top',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {r.k}
-                            </td>
-                            <td
-                              style={{
-                                padding: '6px 8px 6px 0',
-                                color: 'var(--text, #1f2937)',
-                                verticalAlign: 'top',
-                                wordBreak: 'break-word',
-                                lineHeight: 1.6,
-                              }}
-                            >
-                              {r.v}
-                            </td>
-                            <td style={{ verticalAlign: 'top', paddingTop: 6 }}>
-                              <CopyCell text={r.v} />
-                            </td>
-                          </tr>
-                        ))}
-
-                        {/* ── 知识点（值里有「标注」动作，所以单独一行）── */}
-                        <tr style={{ borderTop: '1px solid var(--divider, #eef2f7)' }}>
-                          <td
-                            style={{
-                              padding: '6px 8px 6px 0',
-                              fontWeight: 600,
-                              color: 'var(--text, #1f2937)',
-                              verticalAlign: 'top',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            知识点
-                          </td>
-                          <td
-                            style={{
-                              padding: '6px 8px 6px 0',
-                              verticalAlign: 'top',
-                              wordBreak: 'break-word',
-                              lineHeight: 1.6,
-                              color: concepts
-                                ? 'var(--text, #1f2937)'
-                                : 'var(--text-faint, #cbd5e1)',
-                            }}
-                          >
-                            {concepts || '（未标注）'}
-                            {conceptErr && (
-                              <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 3 }}>
-                                {conceptErr}
-                              </div>
-                            )}
-                          </td>
-                          <td style={{ verticalAlign: 'top', paddingTop: 6, whiteSpace: 'nowrap' }}>
-                            <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-                              <IconCell
-                                title={concepts ? '重新标注' : '标注知识点'}
-                                busy={conceptBusy}
-                                disabled={!node.vid}
-                                onClick={() => void annotate()}
-                              />
-                              {concepts ? <CopyCell text={concepts} /> : null}
-                            </span>
-                          </td>
-                        </tr>
-
-                      </tbody>
-                    </table>
-
-                    {/* ── AI 出题：独立区块（⛔ 不放表格里，免得 Key 列吃掉宽度）── */}
-                    <div
-                      style={{
-                        marginTop: 22,
-                        paddingTop: 14,
-                        borderTop: '1px solid var(--divider, #eef2f7)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
-                        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text, #1f2937)' }}>
-                          出题
-                        </span>
-                        <span
-                          style={{
-                            marginLeft: 'auto',
-                            display: 'inline-flex',
-                            gap: 4,
-                            alignItems: 'center',
-                          }}
-                        >
-                          <IconCell
-                            title={quizText ? '换一批题目' : 'AI 出题'}
-                            busy={quiz.busy}
-                            disabled={!node.vid}
-                            onClick={() => {
-                              if (!quiz.busy) {
-                                void quiz.ask(
-                                  '请按 system 的要求，对这个节点出题。',
-                                  undefined,
-                                  'questions',
-                                )
-                              }
-                            }}
-                          />
-                          {quizText ? <CopyCell text={quizText} /> : null}
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          color: quizText ? 'var(--text, #1f2937)' : 'var(--text-faint, #cbd5e1)',
-                        }}
-                      >
-                        {quiz.busy ? (
-                          <span style={{ fontSize: 12.5 }}>出题中…</span>
-                        ) : quizText ? (
-                          <>
-                            <MarkdownText text={quizText} loose />
-                            {quiz.items.length > 0 &&
-                              quiz.items[quiz.items.length - 1].truncated &&
-                              !quiz.busy && (
-                                <div
-                                  style={{
-                                    fontSize: 11,
-                                    color: 'var(--text-faint, #94a3b8)',
-                                    marginTop: 4,
-                                  }}
-                                >
-                                  （{quiz.items[quiz.items.length - 1].truncated}）
-                                </div>
-                              )}
-                          </>
-                        ) : (
-                          <span style={{ fontSize: 12 }}>（未出题 —— 点右上角图标让 AI 针对这段代码提问）</span>
-                        )}
-                      </div>
-                      {quiz.err && (
-                        <div style={{ fontSize: 11, color: 'var(--err, #ef4444)', marginTop: 4 }}>
-                          {quiz.err}
-                        </div>
-                      )}
-                    </div>
-                    </>
-
-                  )}
-                </div>
-
-              ) : lower === 'community' ? (
-                <div style={{ padding: 8 }}>
-                  <CommunityPanel projectRef={projectRef} onPick={onPickHighlight} activeKey={activeKey} />
-                </div>
-              ) : lower === 'flow' ? (
-                <div style={{ padding: 8 }}>
-                  <FlowPanel
-                    projectRef={projectRef}
-                    vid={node?.vid ?? null}
-                    nameOf={nameOf}
-                    onPick={onPickHighlight}
-                    activeKey={activeKey}
-                  />
-                </div>
-              ) : lower === 'path' ? (
-                <div style={{ padding: 10 }}>
-                  <LearningPathPanel
-                    projectRef={projectRef}
-                    selectedVid={node?.vid ?? null}
-                    onPick={(vid) => onPickNode?.(vid)}
-                  />
-                </div>
-              ) : (
-                <QaPanel projectRef={projectRef} vid={node?.vid ?? null} name={node?.name} />
-              )}
-            </div>
-          )}
-        </div>
-      </SplitPane>
     </div>
   )
 }

@@ -39,6 +39,10 @@ interface WorkbenchShellProps {
   sideBarMinWidth?: number
   /** 拖到边缘自动收起 / 从边缘拖出自动展开 */
   onSideBarCollapsedChange?: (next: boolean) => void
+  /** ★ 全局底部 Panel（编辑器区域下方，不跨左栏） */
+  panel?: ReactNode | null
+  panelCollapsed?: boolean
+  onPanelCollapsedChange?: (next: boolean) => void
   children: ReactNode
 }
 
@@ -49,6 +53,9 @@ export default function WorkbenchShell({
   sideBarInitialWidth = 300,
   sideBarMinWidth = 170,
   onSideBarCollapsedChange,
+  panel,
+  panelCollapsed = false,
+  onPanelCollapsedChange,
   children,
 }: WorkbenchShellProps) {
   return (
@@ -78,12 +85,30 @@ export default function WorkbenchShell({
         onCollapsedChange={onSideBarCollapsedChange}
       >
         {sideBar ?? <div />}
-        <div
-          className="app-scroll"
-          style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}
-        >
-          {children}
-        </div>
+          <SplitPane
+            direction="vertical"
+            fixed="right"
+            initial={260}
+            min={90}
+            otherMin={240}
+            breakpoint={0}
+            collapsed={!panel || panelCollapsed}
+            collapsedSide="right"
+            snap
+            onCollapsedChange={(next, side) => {
+              if (!panel || side !== 'right') return
+              onPanelCollapsedChange?.(next)
+            }}
+            style={{ flex: 1, minHeight: 0, minWidth: 0 }}
+          >
+            <div
+              className="app-scroll"
+              style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}
+            >
+              {children}
+            </div>
+            {panel ?? <div />}
+          </SplitPane>
       </SplitPane>
     </div>
   )

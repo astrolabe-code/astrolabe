@@ -221,195 +221,197 @@ export default function RightSidebar({
         onCollapsedChange={(next) => setLowerCollapsed(next)}
       >
         {/* 上半：代码（唯一内容，⛔ 不需要 tab） */}
-        <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
-            {/* ★★ 顶部 tab 栏（VS Code 风格）：源码 + 各仿写文件 */}
-            <div
-              style={{
-                flex: 'none',
-                display: 'flex',
-                alignItems: 'stretch',
-                height: 35,                       // ★ VSCode EDITOR_TAB_HEIGHT.normal = 35
-                background: 'var(--bg, #eef3f9)',
-                borderBottom: '1px solid var(--card-border, rgba(30,64,105,.1))',
-                overflowX: 'auto',
-                overflowY: 'hidden',
-              }}
-            >
-              {tabs.map((t) => {
-                const on = t.id === activeTab
-                const dot = LANG_DOT[(t.name.split('.').pop() || '').toLowerCase()] || '#94a3b8'
-                return (
-                  <div
-                    key={t.id}
-                    onClick={() => onSelectTab(t.id)}
-                    title={t.name}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '0 8px 0 10px',        // ★ VSCode: padding-left 10px
-                      maxWidth: 190,
-                      fontSize: 13,                    // ★ VSCode 用 13px
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap',
-                      color: on ? 'var(--text-main, #101d33)' : 'var(--text-sub, #57687f)',
-                      // ★ 活动 tab 与编辑区同色；非活动透出栏底色（VSCode 无竖分隔线）
-                      background: on ? '#fff' : 'transparent',
-                      borderTop: on ? '1px solid var(--accent, #0891b2)' : '1px solid transparent',
-                      borderBottom: on ? '1px solid #fff' : '1px solid transparent',
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!on) e.currentTarget.style.background = 'rgba(255,255,255,.55)'
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!on) e.currentTarget.style.background = 'transparent'
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: 8, height: 8, borderRadius: 2, flex: 'none',
-                        background: dot, opacity: on ? 1 : 0.55,
-                      }}
-                    />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {t.name}
-                    </span>
-                    {/* ★ 未保存标记（和 VS Code 一样：● 表示还没写盘） */}
-                    {t.dirty && (
-                      <span
-                        title="有未保存的修改（Ctrl+S 立即保存）"
-                        style={{ flex: 'none', fontSize: 9, opacity: 0.75 }}
-                      >
-                        ●
-                      </span>
-                    )}
-                    {t.closeable && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onCloseTab(t.id)
-                        }}
-                        title="关闭"
+          <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
+              {/* ★★ 顶部 tab 栏（VS Code 风格）：源码 + 各仿写文件 */}
+              {tabs.length > 0 && (
+                <div
+                  style={{
+                    flex: 'none',
+                    display: 'flex',
+                    alignItems: 'stretch',
+                    height: 35,                       // ★ VSCode EDITOR_TAB_HEIGHT.normal = 35
+                    background: 'var(--bg, #eef3f9)',
+                    borderBottom: '1px solid var(--card-border, rgba(30,64,105,.1))',
+                    overflowX: 'auto',
+                    overflowY: 'hidden',
+                  }}
+                >
+                  {tabs.map((t) => {
+                    const on = t.id === activeTab
+                    const dot = LANG_DOT[(t.name.split('.').pop() || '').toLowerCase()] || '#94a3b8'
+                    return (
+                      <div
+                        key={t.id}
+                        onClick={() => onSelectTab(t.id)}
+                        title={t.name}
                         style={{
-                          border: 'none', background: 'transparent', cursor: 'pointer',
-                          color: 'inherit', fontSize: 15, lineHeight: 1,
-                          padding: '0 1px', marginLeft: 2,
-                          opacity: on ? 0.45 : 0.2,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '0 8px 0 10px',        // ★ VSCode: padding-left 10px
+                          maxWidth: 190,
+                          fontSize: 13,                    // ★ VSCode 用 13px
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          color: on ? 'var(--text-main, #101d33)' : 'var(--text-sub, #57687f)',
+                          // ★ 活动 tab 与编辑区同色；非活动透出栏底色（VSCode 无竖分隔线）
+                          background: on ? '#fff' : 'transparent',
+                          borderTop: on ? '1px solid var(--accent, #0891b2)' : '1px solid transparent',
+                          borderBottom: on ? '1px solid #fff' : '1px solid transparent',
                         }}
                         onMouseEnter={(e) => {
-                          e.currentTarget.style.opacity = '0.9'
+                          if (!on) e.currentTarget.style.background = 'rgba(255,255,255,.55)'
                         }}
                         onMouseLeave={(e) => {
-                          e.currentTarget.style.opacity = on ? '0.45' : '0.2'
+                          if (!on) e.currentTarget.style.background = 'transparent'
                         }}
                       >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
+                        <span
+                          style={{
+                            width: 8, height: 8, borderRadius: 2, flex: 'none',
+                            background: dot, opacity: on ? 1 : 0.55,
+                          }}
+                        />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {t.name}
+                        </span>
+                        {/* ★ 未保存标记（和 VS Code 一样：● 表示还没写盘） */}
+                        {t.dirty && (
+                          <span
+                            title="有未保存的修改（Ctrl+S 立即保存）"
+                            style={{ flex: 'none', fontSize: 9, opacity: 0.75 }}
+                          >
+                            ●
+                          </span>
+                        )}
+                        {t.closeable && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onCloseTab(t.id)
+                            }}
+                            title="关闭"
+                            style={{
+                              border: 'none', background: 'transparent', cursor: 'pointer',
+                              color: 'inherit', fontSize: 15, lineHeight: 1,
+                              padding: '0 1px', marginLeft: 2,
+                              opacity: on ? 0.45 : 0.2,
+                            }}
+                            onMouseEnter={(e) => {
+                              e.currentTarget.style.opacity = '0.9'
+                            }}
+                            onMouseLeave={(e) => {
+                              e.currentTarget.style.opacity = on ? '0.45' : '0.2'
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
 
-              <EditorBreadcrumb items={breadcrumbItems} />
+                <EditorBreadcrumb items={breadcrumbItems} />
 
-            {saveError && (
+              {saveError && (
+                <div
+                  style={{
+                    flex: 'none', padding: '3px 10px', fontSize: 11,
+                    color: 'var(--err, #dc2626)',
+                    background: 'rgba(220,38,38,.06)',
+                    borderBottom: '1px solid rgba(220,38,38,.15)',
+                  }}
+                >
+                  {saveError}
+                </div>
+              )}
               <div
                 style={{
-                  flex: 'none', padding: '3px 10px', fontSize: 11,
-                  color: 'var(--err, #dc2626)',
-                  background: 'rgba(220,38,38,.06)',
-                  borderBottom: '1px solid rgba(220,38,38,.15)',
+                  flex: 1,
+                  minHeight: 0,
                 }}
               >
-                {saveError}
-              </div>
-            )}
-            <div
-              style={{
-                flex: 1,
-                minHeight: 0,
-              }}
-            >
-                {activeNote ? (
-                // ★ 笔记编辑页嵌入（和仿写一样在右栏里写，⛔ 不跳独立页面）
-                <NoteEditPage
-                  key={activeNote.id}
-                  projectRef={projectRef}
-                  noteRef={activeNote.ref}
-                  nodeId={activeNote.nodeId}
-                  initialMode="edit"
-                  // ★ 保存后的跳转在这里不生效（右栏没有可跳的页面）⇒ 忽略
-                  onNavigate={() => undefined}
-                  // ★ 关 tab 前先落盘（和仿写一致）
-                  registerClose={registerNoteFlush}
-                  onNoteState={
-                    onNoteState
-                      ? (s) => onNoteState(activeNote.id, s)
-                      : undefined
-                  }
-                />
-              ) : imitation ? (
-                <CodeViewer key={`${imitation.id}:${imitation.docVersion}`}
-                  text={imitation.text} lang={imitation.lang}
-                  editable mountOnly onChange={onImitationChange} />
-              ) : activeTab === '' ? (
-                // ★ 所有 tab 都关了（包括源码）⇒ 空状态，⛔ 不要硬撑显示上次的源码
-                <div
-                  style={{
-                    padding: 20, fontSize: 12, textAlign: 'center',
-                    color: 'var(--text-faint, #cbd5e1)', lineHeight: 2,
-                  }}
-                >
-                  没有打开的文件
-                  <br />
-                  <span style={{ fontSize: 11 }}>在左侧目录点一个文件，或从图谱里点节点</span>
-                </div>
-              ) : loading ? (
-                <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)' }}>正在读取…</div>
-              ) : sourceError ? (
-                <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)' }}>{sourceError}</div>
-              ) : source?.kind === 'binary' ? (
-                // ★ 冻结快照里的二进制文件（图片 / 字体 / 非 UTF-8 源码）
-                <div style={{ padding: 16, fontSize: 12.5 }}>
-                  <div className="faint" style={{ marginBottom: 10 }}>
-                    {source.mime || '二进制文件'} · {(source.size / 1024).toFixed(1)} KB
-                    <span style={{ marginLeft: 8 }}>（已冻结进快照）</span>
+                  {activeNote ? (
+                  // ★ 笔记编辑页嵌入（和仿写一样在右栏里写，⛔ 不跳独立页面）
+                  <NoteEditPage
+                    key={activeNote.id}
+                    projectRef={projectRef}
+                    noteRef={activeNote.ref}
+                    nodeId={activeNote.nodeId}
+                    initialMode="edit"
+                    // ★ 保存后的跳转在这里不生效（右栏没有可跳的页面）⇒ 忽略
+                    onNavigate={() => undefined}
+                    // ★ 关 tab 前先落盘（和仿写一致）
+                    registerClose={registerNoteFlush}
+                    onNoteState={
+                      onNoteState
+                        ? (s) => onNoteState(activeNote.id, s)
+                        : undefined
+                    }
+                  />
+                ) : imitation ? (
+                  <CodeViewer key={`${imitation.id}:${imitation.docVersion}`}
+                    text={imitation.text} lang={imitation.lang}
+                    editable mountOnly onChange={onImitationChange} />
+                ) : activeTab === '' ? (
+                  // ★ 所有 tab 都关了（包括源码）⇒ 空状态，⛔ 不要硬撑显示上次的源码
+                  <div
+                    style={{
+                      padding: 20, fontSize: 12, textAlign: 'center',
+                      color: 'var(--text-faint, #cbd5e1)', lineHeight: 2,
+                    }}
+                  >
+                    没有打开的文件
+                    <br />
+                    <span style={{ fontSize: 11 }}>在左侧目录点一个文件，或从图谱里点节点</span>
                   </div>
-                  {source.mime?.startsWith('image/') && source.blob_b64 ? (
-                    <img
-                      src={`data:${source.mime};base64,${source.blob_b64}`}
-                      alt={source.path}
-                      style={{ maxWidth: '100%', borderRadius: 4 }}
-                    />
-                  ) : (
-                    <div>这个文件不是文本，不能在这里显示内容。</div>
-                  )}
-                </div>
-              ) : source?.kind === 'skipped' ? (
-                <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                  这个文件太大，没有收进源码快照（{source.skip_reason || 'too_large'}）。
-                </div>
-              ) : source ? (
-                <CodeViewer text={source.text} lang={source.lang} focus={focusLine} />
-              ) : (
-                <div
-                  style={{
-                    padding: 20,
-                    fontSize: 12,
-                    color: 'var(--text-faint, #cbd5e1)',
-                    textAlign: 'center',
-                    lineHeight: 2,
-                  }}
-                >
-                  在左侧目录选一个文件
-                  <br />
-                  <span style={{ fontSize: 11 }}>或从图谱里点节点，会自动定位到它所在行</span>
-                </div>
-            )}
+                ) : loading ? (
+                  <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)' }}>正在读取…</div>
+                ) : sourceError ? (
+                  <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted, #94a3b8)' }}>{sourceError}</div>
+                ) : source?.kind === 'binary' ? (
+                  // ★ 冻结快照里的二进制文件（图片 / 字体 / 非 UTF-8 源码）
+                  <div style={{ padding: 16, fontSize: 12.5 }}>
+                    <div className="faint" style={{ marginBottom: 10 }}>
+                      {source.mime || '二进制文件'} · {(source.size / 1024).toFixed(1)} KB
+                      <span style={{ marginLeft: 8 }}>（已冻结进快照）</span>
+                    </div>
+                    {source.mime?.startsWith('image/') && source.blob_b64 ? (
+                      <img
+                        src={`data:${source.mime};base64,${source.blob_b64}`}
+                        alt={source.path}
+                        style={{ maxWidth: '100%', borderRadius: 4 }}
+                      />
+                    ) : (
+                      <div>这个文件不是文本，不能在这里显示内容。</div>
+                    )}
+                  </div>
+                ) : source?.kind === 'skipped' ? (
+                  <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                    这个文件太大，没有收进源码快照（{source.skip_reason || 'too_large'}）。
+                  </div>
+                ) : source ? (
+                  <CodeViewer text={source.text} lang={source.lang} focus={focusLine} />
+                ) : (
+                  <div
+                    style={{
+                      padding: 20,
+                      fontSize: 12,
+                      color: 'var(--text-faint, #cbd5e1)',
+                      textAlign: 'center',
+                      lineHeight: 2,
+                    }}
+                  >
+                    在左侧目录选一个文件
+                    <br />
+                    <span style={{ fontSize: 11 }}>或从图谱里点节点，会自动定位到它所在行</span>
+                  </div>
+              )}
+            </div>
           </div>
-        </div>
 
         {/* 下半：知识点 / 社区 / 执行流 / 问答 */}
         <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>

@@ -21,8 +21,6 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Box, Copy, Minus, Square, X } from 'lucide-react'
 
-import TabBar from './TabBar'
-
 interface DesktopApi {
   isDesktop?: boolean
   winMinimize?: () => Promise<boolean>
@@ -125,12 +123,8 @@ export default function PersonalBar() {
         <Box size={15} strokeWidth={1.6} />
       </button>
 
-      {/* ★★ 文件选项卡（Obsidian 口径）：标签 + 新建笔记 + 标签列表下拉。
-          标签栏空白处仍是系统拖动区（-webkit-app-region: drag），
-          只有按钮 no-drag（见 components.css）。
-          ⚠ drag 区域不派发 JS 鼠标事件 ⇒ 不做「双击最大化」，
-            最大化统一用右侧 □ 按钮（真能点） */}
-      <TabBar />
+      {/* ★★ 顶部工作区 Tab 已按所有者要求移除；右栏编辑器 Tab 不受影响。
+          这一整条空白区域仍可拖动窗口。 */}
 
       {/* ★★ 页面级工具插槽（右上角、窗口按钮左边）：各页面 <PageBar> portal 到这里。
           ⛔ 不挂左栏 ribbon，保证左栏图标数量在每个界面都一样（Obsidian 口径）。

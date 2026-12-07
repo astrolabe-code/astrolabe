@@ -14,7 +14,7 @@ import { KIND_META, NOTE_KINDS } from '../../lib/kindMeta'
 import { useCollapsed } from '../../lib/useCollapsed'
 import { ribbonActions } from '../../lib/ribbonBus'
 import { personalApi, type ImitationMeta } from '../../api/personal'
-import { FileCode2 } from 'lucide-react'
+import { ChevronsDownUp, FileCode2, FilePlus2, FileText, RefreshCw } from 'lucide-react'
 import FileTree from '../../pages/code/FileTree'
 import NodeList from '../../pages/project/NodeList'
 
@@ -33,6 +33,12 @@ interface ExplorerProps {
   selectedVid?: number | null
   /** 节点列表点一行 */
   onSelectNode?: (vid: number) => void
+}
+
+const explorerIconBtn = {
+  display: 'inline-grid', placeItems: 'center', width: 22, height: 22,
+  border: 0, borderRadius: 4, background: 'transparent',
+  color: 'var(--text-faint, #94a3b8)', cursor: 'pointer' as const,
 }
 
 function Section({
@@ -66,7 +72,7 @@ function Section({
     >
       <div
         style={{
-          display: 'flex', alignItems: 'center', gap: 6, padding: '7px 10px',
+          display: 'flex', alignItems: 'center', gap: 6, height: 22, padding: '0 10px',
           flex: 'none',
           fontSize: 11.5, fontWeight: 600, color: 'var(--text-sub, #475569)',
           cursor: 'pointer', userSelect: 'none',
@@ -114,6 +120,48 @@ export default function Explorer({
   /** ★ 笔记区错误：新建失败 / 没选节点时在这里显示，⛔ 不塞进仿写区 */
   const [noteErr, setNoteErr] = useState('')
   const qc = useQueryClient()
+  const [sectionVersion, setSectionVersion] = useState(0)
+
+  /** Explorer 标题栏：新建笔记（默认小结），沿用右键新建的口径。 */
+  const createNoteFromHeader = useCallback(async () => {
+    const kind: NoteKind = 'summary'
+    const label = KIND_META[kind]?.label || kind
+    const vid = selectedVid ?? ribbonActions().currentNodeVid
+    if (vid == null) {
+      setNoteErr('先在图谱里选一个节点（笔记要挂在节点下）')
+      return
+    }
+    try {
+      const re = new RegExp(`^${label}(\d+)$`)
+      const maxNo = (notesQ.data ?? []).reduce((mx, it) => {
+        const hit = String(it.title || '').match(re)
+        return hit ? Math.max(mx, Number(hit[1])) : mx
+      }, 0)
+      const autoName = `${label}${maxNo + 1}`
+      const r = await personalApi.createNote(projectRef, {
+        node_id: vid,
+        kind,
+        title: autoName,
+        body: '',
+      } as never)
+      const ref = String((r as { note?: { ref?: string } })?.note?.ref || '')
+      if (!ref) return
+      notesQ.refetch()
+      const open = ribbonActions().openNote
+      if (open) open({ ref, nodeId: vid, title: autoName })
+      else nav(`/p/${encodeURIComponent(projectRef)}/notes/${encodeURIComponent(ref)}/edit`)
+    } catch (e) {
+      setNoteErr(String((e as Error)?.message || e))
+    }
+  }, [notesQ, projectRef, selectedVid, nav])
+
+  /** Explorer 标题栏：折叠全部 Section（useCollapsed 从 localStorage 读初值）。 */
+  const collapseAllSections = useCallback(() => {
+    for (const title of ['代码', '笔记', '仿写', '节点']) {
+      try { localStorage.setItem(`astrolabe.collapsed.explorer:${title}`, '1') } catch { /* ignore */ }
+    }
+    setSectionVersion((v) => v + 1)
+  }, [])
   /**
    * ★ 仿写区右键菜单。
    *   · 空白处右键 ⇒ 只有「新建文件」
@@ -166,6 +214,14 @@ export default function Explorer({
     void refreshImits()
   }, [refreshImits])
 
+  /** Explorer 标题栏：刷新笔记 / 仿写 / 图谱数据。 */
+  const refreshExplorer = useCallback(() => {
+    void notesQ.refetch()
+    void refreshImits()
+    void qc.invalidateQueries({ queryKey: ['graph'] })
+  }, [notesQ, refreshImits, qc])
+
+
   // ★ 右键菜单：点外面 / 按 Esc 关掉（仿写 / 笔记两个菜单共用这套）
   useEffect(() => {
     if (!imitMenu && !noteMenu) return
@@ -183,9 +239,32 @@ export default function Explorer({
 
   return (
     <div style={{ height: '100%', width: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', background: 'var(--bg, #fff)' }}>
+        {/* ★ VSCode 风格 Explorer 标题栏 */}
+        <div
+          style={{
+            flex: 'none', height: 35, display: 'flex', alignItems: 'center',
+            padding: '0 8px 0 12px', borderBottom: '1px solid var(--card-border)',
+            background: 'var(--surface, #fafbfc)',
+          }}
+        >
+          <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: 0.4, textTransform: 'uppercase' }}>
+            资源管理器
+          </span>
+          <span style={{ flex: 1 }} />
+          <button type="button" title="新建小结" aria-label="新建小结" onClick={() => void createNoteFromHeader()} style={explorerIconBtn}>
+            <FilePlus2 size={13} />
+          </button>
+          <button type="button" title="刷新" aria-label="刷新" onClick={refreshExplorer} style={explorerIconBtn}>
+            <RefreshCw size={13} />
+          </button>
+          <button type="button" title="折叠全部" aria-label="折叠全部" onClick={collapseAllSections} style={explorerIconBtn}>
+            <ChevronsDownUp size={13} />
+          </button>
+        </div>
+
 
         {/* ── 代码 ── */}
-        <Section title="代码" count={tree ? String(countFiles(tree.items)) : undefined}>
+        <Section key={"code-" + sectionVersion} title="代码" count={tree ? String(countFiles(tree.items)) : undefined}>
           {treeError ? (
             <div style={{ padding: '4px 12px 10px', fontSize: 11, color: 'var(--err, #ef4444)' }}>{treeError}</div>
           ) : tree ? (
@@ -202,7 +281,7 @@ export default function Explorer({
         </Section>
 
         {/* ── 笔记 ── */}
-        <Section title="笔记" count={`${total} 篇`}>
+        <Section key={"notes-" + sectionVersion} title="笔记" count={`${total} 篇`}>
           <div style={{ height: '100%', overflowY: 'auto', minHeight: 0 }}>
           {noteErr && (
             <div style={{ padding: '4px 12px 8px 20px', fontSize: 10.5, color: 'var(--err, #dc2626)' }}>
@@ -218,7 +297,7 @@ export default function Explorer({
                 <div
                   style={{
                     display: 'flex', alignItems: 'center', gap: 7,
-                    padding: '4px 10px 4px 20px', fontSize: 12,
+                    height: 22, padding: '0 10px 0 20px', fontSize: 12,
                     color: 'var(--text, #334155)', cursor: 'pointer',
                   }}
                   onClick={() => setOpenKind(isOpen ? null : k)}
@@ -231,7 +310,7 @@ export default function Explorer({
                   onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = 'var(--hover, #f8fafc)' }}
                   onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = 'transparent' }}
                 >
-                  <span style={{ width: 7, height: 7, borderRadius: 9, background: meta.color, flex: 'none' }} />
+                  <FileText size={13} style={{ color: meta.color, flex: 'none' }} />
                   <span>{meta.label}</span>
                   <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-faint, #cbd5e1)' }}>{list.length}</span>
                 </div>
@@ -240,11 +319,12 @@ export default function Explorer({
                     {list.map((n) => (
                       <div
                         key={n.id}
-                        style={{
-                          padding: '3px 10px 3px 34px', fontSize: 11.5,
+                                        style={{
+                          display: 'flex', alignItems: 'center',
+                          height: 22, padding: '0 10px 0 34px', fontSize: 11.5,
                           color: 'var(--text-sub, #475569)', cursor: 'pointer',
                           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                        }}
+                          }}
                         title={n.title}
                         onClick={() => onOpenNote?.(n)}
                         onContextMenu={(e) => {
@@ -260,7 +340,8 @@ export default function Explorer({
                         onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = 'var(--hover, #f8fafc)' }}
                         onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = 'transparent' }}
                       >
-                        {n.title || `节点 #${n.node_id}`}
+                        <FileText size={12} style={{ marginRight: 6, flex: 'none', color: 'var(--text-faint, #94a3b8)' }} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{n.title || `节点 #${n.node_id}`}</span>
                       </div>
                     ))}
                   </div>
@@ -404,7 +485,7 @@ export default function Explorer({
         </Section>
 
         {/* ── 节点（默认折叠，点开才取数） ── */}
-        <Section title="节点" defaultOpen={false}>
+        <Section key={"nodes-" + sectionVersion} title="节点" defaultOpen={false}>
           {/* ★ 节点列表自己撑满分组、自己滚（与文件树 / 笔记列表一致：各一个滑块） */}
           <div style={{ height: '100%' }}>
             <NodeList

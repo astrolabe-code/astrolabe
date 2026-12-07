@@ -24,4 +24,6 @@ export interface CodeData {
   loading: boolean
   /** 要高亮的行号（选中节点所在行） */
   focusLine: number | null
+    /** 刷新文件树 / 当前源码 */
+    refreshCodeData: () => void
 }

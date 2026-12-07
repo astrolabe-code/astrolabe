@@ -30,6 +30,7 @@ export function useCodeData(projectRef: string, node: GraphNode | null): CodeDat
   const [sourceError, setSourceError] = useState('')
   const [loading, setLoading] = useState(false)
   const [focusLine, setFocusLine] = useState<number | null>(null)
+  const [treeVersion, setTreeVersion] = useState(0)
 
   // ① 文件树
   useEffect(() => {
@@ -46,7 +47,7 @@ export function useCodeData(projectRef: string, node: GraphNode | null): CodeDat
     return () => {
       alive = false
     }
-  }, [projectRef])
+  }, [projectRef, treeVersion])
 
   // ② 点节点 ⇒ 自动打开对应文件并跳到那一行
   useEffect(() => {
@@ -77,7 +78,7 @@ export function useCodeData(projectRef: string, node: GraphNode | null): CodeDat
     return () => {
       alive = false
     }
-  }, [projectRef, activePath])
+  }, [projectRef, activePath, treeVersion])
 
   const toggleDir = useCallback((path: string) => {
     setExpanded((prev) => {
@@ -93,8 +94,14 @@ export function useCodeData(projectRef: string, node: GraphNode | null): CodeDat
     setFocusLine(null)
   }, [])
 
+  /** 刷新文件树 + 当前源码（目录面板的刷新按钮） */
+  const refreshCodeData = useCallback(() => {
+    setTreeError('')
+    setTreeVersion((v) => v + 1)
+  }, [])
+
   return useMemo(
-    () => ({ tree, treeError, expanded, toggleDir, activePath, pickFile, source, sourceError, loading, focusLine }),
-    [tree, treeError, expanded, toggleDir, activePath, pickFile, source, sourceError, loading, focusLine],
+    () => ({ tree, treeError, expanded, toggleDir, activePath, pickFile, source, sourceError, loading, focusLine, refreshCodeData }),
+    [tree, treeError, expanded, toggleDir, activePath, pickFile, source, sourceError, loading, focusLine, refreshCodeData],
   )
 }

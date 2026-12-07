@@ -121,6 +121,7 @@ export default function Explorer({
   const [noteErr, setNoteErr] = useState('')
   const qc = useQueryClient()
   const [sectionVersion, setSectionVersion] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
 
   /** Explorer 标题栏：新建笔记（默认小结），沿用右键新建的口径。 */
   const createNoteFromHeader = useCallback(async () => {
@@ -214,11 +215,19 @@ export default function Explorer({
     void refreshImits()
   }, [refreshImits])
 
-  /** Explorer 标题栏：刷新笔记 / 仿写 / 图谱数据。 */
-  const refreshExplorer = useCallback(() => {
-    void notesQ.refetch()
-    void refreshImits()
-    void qc.invalidateQueries({ queryKey: ['graph'] })
+  /** Explorer 标题栏：刷新文件树 / 笔记 / 仿写 / 图谱数据。 */
+  const refreshExplorer = useCallback(async () => {
+    setRefreshing(true)
+    try {
+      ribbonActions().codeData?.refreshCodeData?.()
+      await Promise.all([
+        notesQ.refetch(),
+        refreshImits(),
+        qc.invalidateQueries({ queryKey: ['graph'] }),
+      ])
+    } finally {
+      window.setTimeout(() => setRefreshing(false), 350)
+    }
   }, [notesQ, refreshImits, qc])
 
 
@@ -254,8 +263,8 @@ export default function Explorer({
           <button type="button" title="新建小结" aria-label="新建小结" onClick={() => void createNoteFromHeader()} style={explorerIconBtn}>
             <FilePlus2 size={13} />
           </button>
-          <button type="button" title="刷新" aria-label="刷新" onClick={refreshExplorer} style={explorerIconBtn}>
-            <RefreshCw size={13} />
+          <button type="button" title="刷新" aria-label="刷新" onClick={() => void refreshExplorer()} style={explorerIconBtn}>
+            <RefreshCw size={13} className={refreshing ? 'animate-spin' : undefined} />
           </button>
           <button type="button" title="折叠全部" aria-label="折叠全部" onClick={collapseAllSections} style={explorerIconBtn}>
             <ChevronsDownUp size={13} />

@@ -242,6 +242,8 @@ export default function RightSidebar({
         breakpoint={0}
         collapsed={lowerCollapsed}
         collapsedSide="right"
+        snap
+        onCollapsedChange={(next) => setLowerCollapsed(next)}
       >
         {/* 上半：代码（唯一内容，⛔ 不需要 tab） */}
         <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>

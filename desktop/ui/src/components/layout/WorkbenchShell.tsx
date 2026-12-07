@@ -32,7 +32,7 @@ interface WorkbenchShellProps {
   activityBar: ReactNode
   /** 侧边面板；传 null ⇒ 收起（不挂载、不取数） */
   sideBar?: ReactNode | null
-  /** 活动栏宽度（默认 36，VS Code Activity Bar 口径） */
+  /** 活动栏宽度（默认 48，VS Code Activity Bar 口径） */
   activityBarWidth?: number
   /** 侧边栏初始/最小宽度 */
   sideBarInitialWidth?: number
@@ -45,9 +45,9 @@ interface WorkbenchShellProps {
 export default function WorkbenchShell({
   activityBar,
   sideBar,
-  activityBarWidth = 36,
-  sideBarInitialWidth = 260,
-  sideBarMinWidth = 200,
+  activityBarWidth = 48,
+  sideBarInitialWidth = 300,
+  sideBarMinWidth = 170,
   onSideBarCollapsedChange,
   children,
 }: WorkbenchShellProps) {
@@ -71,7 +71,7 @@ export default function WorkbenchShell({
         fixed="left"
         initial={sideBarInitialWidth}
         min={sideBarMinWidth}
-        storageKey="astrolabe.workbench.sideBarWidth"
+        storageKey="astrolabe.workbench.sideBarWidth.v2"
         collapsed={!sideBar}
         collapsedSide="left"
         snap

@@ -1025,7 +1025,7 @@ export default function ProjectGraphPage() {
           // ★ 与列表页一致：贴边铺满，只有全屏模式保留 12px
           padding: fullscreen ? 12 : 0,
           // ★★ 移动端用 `dvh`（* 动态视口高，* 避开地址栏伸缩）⚠
-          height: fullscreen ? '100dvh' : 'calc(100dvh - var(--nav-h, 40px))',
+          height: fullscreen ? '100dvh' : 'calc(100dvh - var(--nav-h, 35px))',
           minHeight: fullscreen ? undefined : 520,
           ...(fullscreen
             ? { position: 'fixed', inset: 0, zIndex: 60, background: 'var(--card)', padding: 12 }

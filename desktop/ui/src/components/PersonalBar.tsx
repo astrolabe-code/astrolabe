@@ -30,7 +30,7 @@ interface DesktopApi {
   onWinMaximized?: (cb: (value: boolean) => void) => () => void
 }
 
-/** 单个窗口控制按钮：46×40，关闭键 hover 变红 */
+/** 单个窗口控制按钮：46×35，关闭键 hover 变红 */
 function WinButton({
   icon,
   label,
@@ -56,7 +56,7 @@ function WinButton({
         display: 'grid',
         placeItems: 'center',
         width: 46,
-        height: 40,
+        height: 35,
         padding: 0,
         border: 0,
         borderRadius: 0,
@@ -92,7 +92,7 @@ export default function PersonalBar() {
       style={{
         display: 'flex',
         alignItems: 'center',
-        height: 40,
+        height: 35,
         padding: 0,
         borderBottom: '1px solid #eee',
         background: '#fff',
@@ -110,8 +110,8 @@ export default function PersonalBar() {
         style={{
           display: 'grid',
           placeItems: 'center',
-          width: 40,
-          height: 40,
+          width: 35,
+          height: 35,
           flexShrink: 0,
           padding: 0,
           border: 0,

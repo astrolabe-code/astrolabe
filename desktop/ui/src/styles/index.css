@@ -687,7 +687,7 @@ a.profile-avatar:active {
   background: var(--bg-deep, #fafafa);
   color: var(--text-faint, #999999);
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   user-select: none;
   overflow: hidden;

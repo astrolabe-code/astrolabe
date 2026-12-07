@@ -28,8 +28,8 @@ interface RibbonProps {
   onToggle: (kind: PanelKind) => void
 }
 
-const ICON = 16
-const BTN = 30
+const ICON = 24
+const BTN = 48
 
 /**
  * ★★★ **左侧 ribbon**（Obsidian 口径）
@@ -68,7 +68,7 @@ export default function Ribbon({ active, onToggle }: RibbonProps) {
         placeItems: 'center',
         width: BTN,
         height: BTN,
-        margin: '2px auto',
+        margin: '0 auto',
         padding: 0,
         border: 0,
         borderRadius: 6,
@@ -83,8 +83,8 @@ export default function Ribbon({ active, onToggle }: RibbonProps) {
           style={{
             position: 'absolute',
             left: -3,
-            top: 6,
-            bottom: 6,
+            top: 8,
+            bottom: 8,
             width: 2,
             borderRadius: 2,
             background: 'var(--accent, #2563eb)',
@@ -153,16 +153,6 @@ export default function Ribbon({ active, onToggle }: RibbonProps) {
       />
       {/* ★ 写笔记已移到标签栏的 ＋ 按钮（所有者：「新建笔记的按钮就移到在旁边」）
           ⇒ 左栏只保留全局固定图标，不随页面变化 */}
-      {/* ★ 设置从「左栏最底部」挪到上方图标组 —— 之前被 flex:1 推到窗口底端，
-          所有者截图只截到顶部 280px 找不到它：「左栏的设置按钮在哪里？」 */}
-      <Item
-        icon={<Settings size={ICON} strokeWidth={1.5} />}
-        label="设置"
-        onClick={() => {
-          setMenu(false)
-          nav(projectRef ? `/p/${encodeURIComponent(projectRef)}/settings` : '/me/settings')
-        }}
-      />
       {/* ★ 原「工具」下拉里的全局动作，拆成常驻图标（浏览器里没有该 API ⇒ 不渲染） */}
       {api?.openDataDir && (
         <Item
@@ -177,6 +167,14 @@ export default function Ribbon({ active, onToggle }: RibbonProps) {
                   做成一样的呀。与页面强烈相关的就放到右上角」
           ⇒ 页面级 <PageBar> 不再 portal 到这里，改挂顶栏右侧 #page-tools-slot */}
       <div style={{ flex: 1 }} />
+      <Item
+        icon={<Settings size={ICON} strokeWidth={1.5} />}
+        label="设置"
+        onClick={() => {
+          setMenu(false)
+          nav(projectRef ? `/p/${encodeURIComponent(projectRef)}/settings` : '/me/settings')
+        }}
+      />
       <Item
         icon={<MoreHorizontal size={ICON} strokeWidth={1.5} />}
         label="更多功能"

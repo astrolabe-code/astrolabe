@@ -1,7 +1,14 @@
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 
+import { personalApi } from '../../api/personal'
 import { useAiBusy } from '../../lib/aiBusy'
-import { ribbonActions, subscribeRibbon } from '../../lib/ribbonBus'
+import {
+  patchRibbon,
+  ribbonActions,
+  subscribeRibbon,
+  clearRibbon,
+  type AiStatus,
+} from '../../lib/ribbonBus'
 
 /**
  * ★ 全局底部状态栏（VSCode 风格）
@@ -9,7 +16,7 @@ import { ribbonActions, subscribeRibbon } from '../../lib/ribbonBus'
  * 左侧：项目 / 解析状态 / 当前节点
  * 右侧：行列 / 编码 / 换行 / 语言 / AI 状态
  *
- * 仍然保留 left / center / right 覆盖口，方便临时定制。
+ * AI 状态不能只看「有没有请求在跑」，必须先读配置并探测。
  */
 export default function AppStatusBar({
   left,
@@ -22,7 +29,96 @@ export default function AppStatusBar({
 }) {
   const workbench = useSyncExternalStore(subscribeRibbon, () => ribbonActions().workbenchStatus)
   const caret = useSyncExternalStore(subscribeRibbon, () => ribbonActions().caretStatus)
+  const aiStatus = useSyncExternalStore(subscribeRibbon, () => ribbonActions().aiStatus)
   const aiBusy = useAiBusy()
+
+  useEffect(() => {
+    let alive = true
+
+    const publish = (next: AiStatus) => {
+      if (alive) patchRibbon({ aiStatus: next })
+    }
+
+    const probe = async () => {
+      publish({
+        state: 'checking',
+        label: 'AI 检测中',
+        detail: '正在读取 AI 配置并探测服务商…',
+      })
+
+      try {
+        const cfg = await personalApi.aiConfig()
+        const active = cfg.items.find((x) => x.id === cfg.active)
+
+        if (!active || !cfg.active) {
+          publish({
+            state: 'unconfigured',
+            label: 'AI 未配置',
+            detail: '还没有选择 AI 服务商',
+          })
+          return
+        }
+
+        if (active.needs_key && !active.has_key) {
+          publish({
+            state: 'unconfigured',
+            label: 'AI 未配置',
+            detail: `${active.label} 还没有填 API Key`,
+            provider: active.id,
+            model: active.model,
+          })
+          return
+        }
+
+        if (!active.base_url.trim() || !active.model.trim()) {
+          publish({
+            state: 'unconfigured',
+            label: 'AI 未配置',
+            detail: `${active.label} 缺少 Base URL 或模型名`,
+            provider: active.id,
+            model: active.model,
+          })
+          return
+        }
+
+        const r = await personalApi.aiProbe(active.id)
+        if (!alive) return
+
+        if (r.ok) {
+          publish({
+            state: 'ready',
+            label: 'AI 就绪',
+            detail: `${active.label} · ${active.model} · ${r.latency_ms}ms`,
+            provider: active.id,
+            model: active.model,
+            latencyMs: r.latency_ms,
+          })
+        } else {
+          publish({
+            state: 'unavailable',
+            label: 'AI 不可用',
+            detail: r.detail || `${active.label} 探测失败`,
+            provider: active.id,
+            model: active.model,
+          })
+        }
+      } catch (e) {
+        publish({
+          state: 'unavailable',
+          label: 'AI 不可用',
+          detail: e instanceof Error ? e.message : String(e),
+        })
+      }
+    }
+
+    patchRibbon({ refreshAiStatus: () => void probe() })
+    void probe()
+
+    return () => {
+      alive = false
+      clearRibbon(['aiStatus', 'refreshAiStatus'])
+    }
+  }, [])
 
   const parse = (() => {
     const s = String(workbench?.parseState || 'none')
@@ -31,6 +127,19 @@ export default function AppStatusBar({
     if (s === 'stale') return { label: '需重新解析', color: '#d97706' }
     if (s === 'parsing' || s === 'running') return { label: '解析中', color: '#2563eb' }
     return { label: '未解析', color: '#94a3b8' }
+  })()
+
+  const ai = (() => {
+    const s = aiStatus || {
+      state: 'checking' as const,
+      label: 'AI 检测中',
+      detail: '等待探测 AI 服务商…',
+    }
+    if (aiBusy) return { label: 'AI 忙碌', color: '#d97706', detail: s.detail }
+    if (s.state === 'ready') return { label: s.label, color: '#16a34a', detail: s.detail }
+    if (s.state === 'checking') return { label: s.label, color: '#2563eb', detail: s.detail }
+    if (s.state === 'unconfigured') return { label: s.label, color: '#94a3b8', detail: s.detail }
+    return { label: s.label, color: '#dc2626', detail: s.detail }
   })()
 
   const defaultLeft = (
@@ -70,7 +179,12 @@ export default function AppStatusBar({
       <span className="app-status-item" title="字符编码">UTF-8</span>
       <span className="app-status-item" title="换行符">LF</span>
       <span className="app-status-item" title="语言模式">{caret?.language || 'Markdown'}</span>
-      <span className="app-status-item" title={aiBusy ? 'AI 正在工作' : 'AI 空闲'}>
+      <span
+        className="app-status-item"
+        title={ai.detail}
+        onClick={() => ribbonActions().refreshAiStatus?.()}
+        style={{ cursor: 'pointer' }}
+      >
         <span
           style={{
             display: 'inline-block',
@@ -78,10 +192,10 @@ export default function AppStatusBar({
             height: 6,
             borderRadius: 6,
             marginRight: 5,
-            background: aiBusy ? '#d97706' : '#16a34a',
+            background: ai.color,
           }}
         />
-        {aiBusy ? 'AI 忙碌' : 'AI 就绪'}
+        {ai.label}
       </span>
     </>
   )

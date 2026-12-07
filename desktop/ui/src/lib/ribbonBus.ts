@@ -20,6 +20,15 @@ export interface WorkbenchStatus {
   nodePath?: string
 }
 
+export interface AiStatus {
+  state: 'checking' | 'ready' | 'unconfigured' | 'unavailable'
+  label: string
+  detail: string
+  provider?: string
+  model?: string
+  latencyMs?: number
+}
+
 export interface CaretStatus {
   line: number
   column: number
@@ -69,6 +78,9 @@ export interface RibbonActions {
   /** ★ 底部状态栏真实信息 */
   workbenchStatus?: WorkbenchStatus
   caretStatus?: CaretStatus
+  /** ★ AI 状态栏真实状态（先探测再显示） */
+  aiStatus?: AiStatus
+  refreshAiStatus?: () => void
   /** ★ 命令面板入口（CommandPalette 注册；顶栏按钮调用） */
   openCommandPalette?: () => void
   /** ★ 布局控制（App / RightSidebar 注册，顶栏按钮调用） */

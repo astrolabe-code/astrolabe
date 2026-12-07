@@ -124,7 +124,9 @@ export default function PersonalBar() {
       </button>
 
       {/* ★★ 顶部工作区 Tab 已按所有者要求移除；右栏编辑器 Tab 不受影响。
-          这一整条空白区域仍可拖动窗口。 */}
+          TabBar 原来承担 flex:1 占位，移除后必须补 spacer，
+          否则页面工具和窗口按钮会挤到左边。 */}
+      <div style={{ flex: 1, minWidth: 0 }} />
 
       {/* ★★ 页面级工具插槽（右上角、窗口按钮左边）：各页面 <PageBar> portal 到这里。
           ⛔ 不挂左栏 ribbon，保证左栏图标数量在每个界面都一样（Obsidian 口径）。

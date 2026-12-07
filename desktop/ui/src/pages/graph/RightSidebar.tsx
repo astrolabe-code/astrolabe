@@ -4,11 +4,10 @@
  *   上 = 代码（你正在读的东西）
  *   下 = 关于当前节点的信息（知识点 / 社区 / 执行流 / 学习路径 / 问答）
  */
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { personalApi } from '../../api/personal'
-  import { ribbonActions, subscribeRibbon } from '../../lib/ribbonBus'
-  import { patchRibbon, clearRibbon } from '../../lib/ribbonBus'
+  import { patchRibbon, clearRibbon, ribbonActions, subscribeRibbon } from '../../lib/ribbonBus'
 import { useAiChat } from '../../lib/useAiChat'
 import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
@@ -77,6 +76,13 @@ const tabStyle = (on: boolean) => ({
   color: on ? 'var(--accent, #2563eb)' : 'var(--text-muted, #64748b)',
   fontWeight: on ? 600 : 400,
 })
+
+/** ★ 全局 Panel 桥接组件：由 App 挂载一次，内容从 ref 读取，避免 JSX 重注册循环。 */
+function PanelViewBridge() {
+  useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelVersion)
+  const ref = ribbonActions().panelViewRef
+  return <>{ref?.current ?? null}</>
+}
 
 export default function RightSidebar({
   projectRef,
@@ -499,10 +505,17 @@ export default function RightSidebar({
               </>
               )
 
-    useEffect(() => {
-      patchRibbon({ panelView })
-    }, [panelView])
-    useEffect(() => () => clearRibbon(['panelView']), [])
+      const panelViewRef = useRef<ReactNode>(null)
+      panelViewRef.current = panelView
+
+      useEffect(() => {
+        patchRibbon({ panelView: <PanelViewBridge />, panelViewRef })
+        return () => clearRibbon(['panelView', 'panelViewRef', 'panelVersion'])
+      }, [])
+
+      useEffect(() => {
+        patchRibbon({ panelVersion: (ribbonActions().panelVersion ?? 0) + 1 })
+      }, [panelView])
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>

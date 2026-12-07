@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MutableRefObject, ReactNode } from 'react'
 import type { CodeData } from './codeData'
 
 /**
@@ -46,6 +46,9 @@ export interface RibbonActions {
   graphTools?: ReactNode
   /** ★ 全局底部 Panel 内容（RightSidebar 注册；WorkbenchShell 渲染） */
   panelView?: ReactNode
+  /** ★ 全局 Panel 内容 ref + 版本号：避免注册 JSX 导致 App 重渲染循环 */
+  panelViewRef?: MutableRefObject<ReactNode>
+  panelVersion?: number
   /** ★ 命令面板入口（CommandPalette 注册；顶栏按钮调用） */
   openCommandPalette?: () => void
   /** ★ 布局控制（App / RightSidebar 注册，顶栏按钮调用） */

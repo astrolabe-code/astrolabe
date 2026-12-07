@@ -14,6 +14,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+
+import { patchRibbon, clearRibbon } from '../lib/ribbonBus'
 import { FileText, Search, X } from 'lucide-react'
 
 interface NoteHit {
@@ -58,9 +60,9 @@ export default function CommandPalette() {
   // ---- 唤出 / 关闭
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'p')) {
         e.preventDefault()
-        setOpen((v) => !v)
+        setOpen((v) => (e.key.toLowerCase() === 'p' ? true : !v))
       } else if (e.key === 'Escape') {
         setOpen(false)
       }
@@ -68,6 +70,13 @@ export default function CommandPalette() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+    // ★ 顶栏可见命令按钮调用这里；快捷键仍由上面的监听处理。
+    useEffect(() => {
+      patchRibbon({ openCommandPalette: () => setOpen(true) })
+      return () => clearRibbon(['openCommandPalette'])
+    }, [])
+
 
   useEffect(() => {
     if (open) {

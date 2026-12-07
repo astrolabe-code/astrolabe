@@ -17,9 +17,11 @@
  *   设置与搜索收进左侧 Ribbon。
  */
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Box, Copy, Minus, Square, X } from 'lucide-react'
+
+import { ribbonActions, subscribeRibbon } from '../lib/ribbonBus'
+import { Box, Copy, Minus, PanelBottom, PanelLeft, Search, Square, X } from 'lucide-react'
 
 interface DesktopApi {
   isDesktop?: boolean
@@ -70,11 +72,52 @@ function WinButton({
   )
 }
 
+  function TopToolButton({
+    icon,
+    label,
+    active,
+    onClick,
+  }: {
+    icon: ReactNode
+    label: string
+    active?: boolean
+    onClick: () => void
+  }) {
+    return (
+      <button
+        type="button"
+        title={label}
+        aria-label={label}
+        aria-pressed={!!active}
+        onClick={onClick}
+        onDoubleClick={(e) => e.stopPropagation()}
+        style={{
+          display: 'grid',
+          placeItems: 'center',
+          width: 30,
+          height: 30,
+          padding: 0,
+          margin: '0 1px',
+          border: 0,
+          borderRadius: 4,
+          background: active ? 'var(--accent-dim, rgba(37,99,235,.08))' : 'transparent',
+          color: active ? 'var(--accent, #2563eb)' : 'var(--text-sub, #6b7280)',
+          cursor: 'pointer',
+        }}
+      >
+        {icon}
+      </button>
+    )
+  }
+
+
 export default function PersonalBar() {
   const nav = useNavigate()
   const api = (window as unknown as { astrolabe?: DesktopApi }).astrolabe
   const hasWinApi = !!api?.winClose
   const [maximized, setMaximized] = useState(false)
+    const sideBarVisible = useSyncExternalStore(subscribeRibbon, () => ribbonActions().sideBarVisible)
+    const panelCollapsed = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelCollapsed)
 
   useEffect(() => {
     if (!hasWinApi) return
@@ -127,6 +170,26 @@ export default function PersonalBar() {
           TabBar 原来承担 flex:1 占位，移除后必须补 spacer，
           否则页面工具和窗口按钮会挤到左边。 */}
       <div style={{ flex: 1, minWidth: 0 }} />
+        <TopToolButton
+          icon={<Search size={14} strokeWidth={1.5} />}
+          label="命令面板 · Ctrl+K / Ctrl+P"
+          onClick={() => ribbonActions().openCommandPalette?.()}
+        />
+        <span style={{ width: 1, height: 16, margin: '0 3px', background: 'var(--card-border, #e5e7eb)' }} />
+        <TopToolButton
+          icon={<PanelLeft size={14} strokeWidth={1.5} />}
+          label="切换侧栏 · Ctrl+B"
+          active={!!sideBarVisible}
+          onClick={() => ribbonActions().toggleSideBar?.()}
+        />
+        <TopToolButton
+          icon={<PanelBottom size={14} strokeWidth={1.5} />}
+          label="切换下方详情面板 · Ctrl+J"
+          active={panelCollapsed === false}
+          onClick={() => ribbonActions().togglePanel?.()}
+        />
+        <span style={{ width: 1, height: 16, margin: '0 3px', background: 'var(--card-border, #e5e7eb)' }} />
+
 
       {/* ★★ 页面级工具插槽（右上角、窗口按钮左边）：各页面 <PageBar> portal 到这里。
           ⛔ 不挂左栏 ribbon，保证左栏图标数量在每个界面都一样（Obsidian 口径）。

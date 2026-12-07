@@ -11,7 +11,7 @@ import RibbonPanel from './components/RibbonPanel'
 import WorkbenchShell from './components/layout/WorkbenchShell'
 import AppStatusBar from './components/layout/AppStatusBar'
 import type { PanelKind } from './lib/ribbonBus'
-import { patchRibbon } from './lib/ribbonBus'
+import { patchRibbon, clearRibbon, ribbonActions } from './lib/ribbonBus'
 
 /** ★★ 图谱页懒加载 —— G6 是大件，只在打开图谱时才下载 ⚠ */
 const ProjectGraphPage = lazy(() => import('./pages/graph/ProjectGraphPage'))
@@ -39,6 +39,36 @@ export default function App() {
   useEffect(() => {
     patchRibbon({ closePanel: () => setPanel(null) })
   }, [])
+
+    // ★ 顶栏布局按钮 / Ctrl+B 用：侧栏状态由 App 持有。
+    useEffect(() => {
+      patchRibbon({
+        sideBarVisible: !!panel,
+        toggleSideBar: () => setPanel((cur) => (cur ? null : lastPanelRef.current)),
+      })
+    }, [panel])
+
+    // ★ VSCode 风格布局快捷键：Ctrl+B 侧栏，Ctrl+J 下方面板。
+    useEffect(() => {
+      const onKey = (e: KeyboardEvent) => {
+        if (!(e.ctrlKey || e.metaKey)) return
+        const k = e.key.toLowerCase()
+        if (k === 'b') {
+          const target = e.target as HTMLElement | null
+          if (target?.closest?.('.milkdown-editor')) return
+          e.preventDefault()
+          setPanel((cur) => (cur ? null : lastPanelRef.current))
+        } else if (k === 'j') {
+          e.preventDefault()
+          ribbonActions().togglePanel?.()
+        }
+      }
+      window.addEventListener('keydown', onKey)
+      return () => window.removeEventListener('keydown', onKey)
+    }, [])
+
+    useEffect(() => () => clearRibbon(['sideBarVisible', 'toggleSideBar']), [])
+
   /** 图谱页懒加载 + 统一 fallback（项目内所有路由共用） */
   const graphRoute = (
     <Suspense
@@ -68,7 +98,7 @@ export default function App() {
       {/* ★ 「写一笔」只在首页出现：进项目后已经能看到节点，用标签栏的 ＋ 新建即可 */}
       {location.pathname === '/' && <QuickNote />}
 
-        {/* ★★★ 工作台外壳：活动栏（固定 36）/ 侧边栏（可拖）/ 内容区。
+        {/* ★★★ 工作台外壳：活动栏（固定 48）/ 侧边栏（可拖）/ 内容区。
             · 语义集中在 WorkbenchShell，页面只负责路由
             · 活动栏不可拖 ⇒ 普通 div；只有侧栏那条线用 SplitPane */}
         <WorkbenchShell

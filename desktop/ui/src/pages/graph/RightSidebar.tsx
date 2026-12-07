@@ -7,6 +7,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { personalApi } from '../../api/personal'
+  import { patchRibbon, clearRibbon } from '../../lib/ribbonBus'
 import { useAiChat } from '../../lib/useAiChat'
 import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
@@ -101,6 +102,16 @@ export default function RightSidebar({
 }: Props) {
   const [lower, setLower] = useState<LowerTab>('detail')
   const [lowerCollapsed, setLowerCollapsed] = useState(false)
+
+    // ★ 顶栏布局按钮 / Ctrl+J 用：当前右栏下方面板状态。
+    useEffect(() => {
+      patchRibbon({
+        panelCollapsed: lowerCollapsed,
+        togglePanel: () => setLowerCollapsed((v) => !v),
+      })
+    }, [lowerCollapsed])
+    useEffect(() => () => clearRibbon(['panelCollapsed', 'togglePanel']), [])
+
 
   /**
    * AI 出题：直接绑当前节点（选中节点常驻，⛔ 不需要 state + effect 那套异步，

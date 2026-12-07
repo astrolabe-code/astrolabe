@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ChevronDown,
@@ -965,10 +965,28 @@ export default function ProjectGraphPage() {
 
 
   // ★★ 图谱页把图谱面板注册给左侧 ribbon；点最左「图谱」按钮即显示。
+    // ★ 图谱面板标题区工具：这些是业务动作，不再占全局顶栏。
+    const graphTools: ReactNode = (
+      <>
+        <RailButton icon={<GitBranch size={13} />} label="" title="改图：解析不准的地方在这里补" onClick={() => setCurateOpen(true)} />
+        <RailButton icon={<Route size={13} />} label="" title={`学习路径（${pathItems.length}）`} active={pathOpen} onClick={() => setPathOpen((v) => !v)} />
+        <RailButton icon={<Workflow size={13} />} label="" title="AI 学习路径" active={learnPathOpen} onClick={() => setLearnPathOpen((v) => !v)} />
+        {(showAllNodes || (shownCount != null && shownCount < orderVids.length)) && (
+          <RailButton
+            icon={showAllNodes ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            label=""
+            title={showAllNodes ? '收起，回到刚才那批节点' : '把剩下的节点也画出来'}
+            active={showAllNodes}
+            onClick={toggleShowAll}
+          />
+        )}
+      </>
+    )
+
   useEffect(() => {
-    patchRibbon({ graphView: graphPanel })
-    return () => clearRibbon(['graphView'])
-  }, [graphPanel])
+    patchRibbon({ graphView: graphPanel, graphTools })
+    return () => clearRibbon(['graphView', 'graphTools'])
+  }, [graphPanel, graphTools])
 
   return (
     <AppLayout
@@ -983,37 +1001,6 @@ export default function ProjectGraphPage() {
           title="回到节点列表（可以从头找）"
           onClick={() => navigate(`/p/${encodeURIComponent(projectRef)}`)}
         />
-        <RailButton
-          icon={<GitBranch size={13} />}
-          label="改图"
-          title="改图：解析不准的地方在这里补"
-          onClick={() => setCurateOpen(true)}
-        />
-        {/* ★★ 2026-11-08：原「工具」下拉拆成独立图标，全部直接排在左栏
-            所有者：「工具点了，不要出现一个弹窗，把里面的按钮都拆到左栏」
-            ⛔ 不再有 RailMenu 折叠项；开关态用 active（aria-pressed）显示 */}
-        <RailButton
-          icon={<Route size={13} />}
-          label="学习路径"
-          title={`学习路径（${pathItems.length}）`}
-          active={pathOpen}
-          onClick={() => setPathOpen((v) => !v)}
-        />
-          <RailButton
-            icon={<Workflow size={13} />}
-            label="AI 学习路径"
-            active={learnPathOpen}
-            onClick={() => setLearnPathOpen((v) => !v)}
-          />
-        {(showAllNodes || (shownCount != null && shownCount < orderVids.length)) && (
-          <RailButton
-            icon={showAllNodes ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            label={showAllNodes ? '收起' : '显示全部'}
-            title={showAllNodes ? '收起，回到刚才那批节点' : '把剩下的节点也画出来'}
-            active={showAllNodes}
-            onClick={toggleShowAll}
-          />
-        )}
       </PageBar>
 
       <div

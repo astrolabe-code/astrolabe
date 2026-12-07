@@ -34,6 +34,7 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
   const curVid = useSyncExternalStore(subscribeRibbon, () => ribbonActions().currentNodeVid)
   const codeData = useSyncExternalStore(subscribeRibbon, () => ribbonActions().codeData)
     const graphView = useSyncExternalStore(subscribeRibbon, () => ribbonActions().graphView)
+    const graphTools = useSyncExternalStore(subscribeRibbon, () => ribbonActions().graphTools)
 
   /** ★ 搜索结果跳笔记：命中里就有标题，直接拿它开标签 */
   const go = (path: string, title?: string) => {
@@ -106,20 +107,27 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
             新建白板
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={onClose}
-            title="收起面板"
-            style={{
-              marginLeft: 'auto',
-              border: 0,
-              background: 'transparent',
-              cursor: 'pointer',
-              color: 'var(--text-sub)',
-            }}
-          >
-            <X size={14} />
-          </button>
+          <>
+            {kind === 'graph' && graphTools && (
+              <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 2 }}>
+                {graphTools}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              title="收起面板"
+              style={{
+                marginLeft: kind === 'graph' && graphTools ? 0 : 'auto',
+                border: 0,
+                background: 'transparent',
+                cursor: 'pointer',
+                color: 'var(--text-sub)',
+              }}
+            >
+              <X size={14} />
+            </button>
+          </>
         )}
         </div>
       )}

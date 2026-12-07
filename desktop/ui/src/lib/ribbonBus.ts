@@ -42,6 +42,15 @@ export interface RibbonActions {
   codeData?: CodeData
   /** ★ 图谱页注册的可视化面板；左侧 ribbon 的「图谱」按钮显示它 */
   graphView?: ReactNode
+  /** ★ 图谱面板标题区的业务工具（改图 / 学习路径等） */
+  graphTools?: ReactNode
+  /** ★ 命令面板入口（CommandPalette 注册；顶栏按钮调用） */
+  openCommandPalette?: () => void
+  /** ★ 布局控制（App / RightSidebar 注册，顶栏按钮调用） */
+  toggleSideBar?: () => void
+  sideBarVisible?: boolean
+  togglePanel?: () => void
+  panelCollapsed?: boolean
   }
 
 let current: RibbonActions = {}

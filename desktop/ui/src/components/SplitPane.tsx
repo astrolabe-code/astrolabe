@@ -202,6 +202,40 @@ export default function SplitPane({
   const cfg = useRef({ min, otherMin, fixed, vertical, snap, snapThreshold, collapsed, hiddenSide })
   cfg.current = { min, otherMin, fixed, vertical, snap, snapThreshold, collapsed, hiddenSide }
 
+  /**
+   * ★★ 外部 collapsed 变化时也要同步内部 size。
+   *   拖拽收起会把 size 推到 0 / inner；若顶部按钮只把 collapsed 改回 false，
+   *   size 仍停在边界 ⇒ 面板高度还是 0，看起来「按钮没弹出来」。
+   */
+  const prevCollapsedRef = useRef(collapsed)
+  useEffect(() => {
+    if (!snap) {
+      prevCollapsedRef.current = collapsed
+      return
+    }
+    const was = prevCollapsedRef.current
+    prevCollapsedRef.current = collapsed
+    if (was === collapsed) return
+
+    const el = ref.current
+    const inner = vertical
+      ? (el?.clientHeight ?? window.innerHeight)
+      : (el?.clientWidth ?? window.innerWidth)
+    const max = Math.max(0, inner - HANDLE_WIDTH)
+
+    if (collapsed) {
+      // 记录当前 size，供按钮/快捷键展开时恢复。
+      if (sizeRef.current > 0 && sizeRef.current < max) lastSizeRef.current = sizeRef.current
+      setSize(hiddenSide === fixed ? 0 : max)
+      return
+    }
+
+    // 外部展开：恢复上次尺寸，不再从 0 开始。
+    let restore = lastSizeRef.current
+    if (!Number.isFinite(restore) || restore <= 0 || restore >= inner) restore = initial
+    setSize(Math.min(max, Math.max(Math.min(min, max), restore)))
+  }, [collapsed, hiddenSide, fixed, vertical, snap, initial, min, ref])
+
   useEffect(() => {
     const innerOf = () => {
       const el = ref.current

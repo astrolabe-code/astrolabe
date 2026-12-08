@@ -610,6 +610,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
 
   // ---- 编辑模式：加载 / 失败 ----
   if (editing && noteQ.isLoading) {
+  /** 编辑 / 阅读共用的元信息行：类型徽标 + 锚点 + 私有 + 作者时间。 */
+
     return (
       <NoteShell embedded={isEmbedded ? embedded : undefined} title="编辑笔记">
         <div className="faint" style={{ fontSize: 13 }}>
@@ -641,6 +643,81 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   const kindColor = KIND_META[kind].color
   const KindIcon = kindMeta(kind).icon
   const titleText = title || note?.title || '（无标题）'
+  const metaRow = (kindEditable: boolean): ReactNode => {
+    const badgeStyle: React.CSSProperties = {
+      fontSize: 10.5,
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 3,
+      whiteSpace: 'nowrap',
+      padding: '1px 8px',
+      borderRadius: 999,
+      lineHeight: '16px',
+      color: kindColor,
+      border: `1px solid ${kindColor}`,
+      background: 'transparent',
+    }
+    const kindBadge = kindEditable ? (
+      <button
+        type="button"
+        title="点击切换类型"
+        onClick={() => {
+          const i = NOTE_KINDS.indexOf(kind)
+          setKind(NOTE_KINDS[(i + 1) % NOTE_KINDS.length])
+          // ★ 类型按钮不是编辑区活动：只取消旧补全，不触发新请求。
+          cancelGhost()
+        }}
+        style={{ ...badgeStyle, fontFamily: 'var(--font-ui)', cursor: 'pointer' }}
+      >
+        <KindIcon size={11} />
+        {KIND_META[kind].label}
+      </button>
+    ) : (
+      <span style={badgeStyle}>
+        <KindIcon size={11} />
+        {KIND_META[kind].label}
+      </span>
+    )
+    return (
+      <div className="note-meta">
+        {kindBadge}
+        <button
+          type="button"
+          className="tag"
+          style={{
+            fontSize: 10.5,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 3,
+            whiteSpace: 'nowrap',
+            border: 0,
+            background: 'transparent',
+            cursor: 'pointer',
+          }}
+          title="挂错了？点这里改到别的节点"
+          onClick={() => setAnchorOpen(true)}
+        >
+          <Anchor size={10} /> {anchorLabel}
+        </button>
+        {!isPublic && (
+          <span
+            className="tag"
+            style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 3, whiteSpace: 'nowrap' }}
+            title="只有作者可见"
+          >
+            <Lock size={10} /> 私有
+          </span>
+        )}
+        {note?.created_by_display && (
+          <span>
+            {note.created_by_display}
+            {note?.created_at ? ` · ${note.created_at.replace('T', ' ').slice(0, 16)}` : ''}
+          </span>
+        )}
+      </div>
+    )
+  }
+
 
   return (
     <NoteShell embedded={isEmbedded ? embedded : undefined}>
@@ -768,80 +845,14 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             marginBottom: 6,
           }}
         />
-        {/* 信息行：与阅读页 note-meta 同款（类型徽标 + 私有 + 作者/时间） */}
-        <div className="note-meta">
-          {!isEmbedded && (
-          <span
-            style={{
-              fontSize: 10.5,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 3,
-              whiteSpace: 'nowrap',
-              padding: '1px 8px',
-              borderRadius: 999,
-              lineHeight: '16px',
-              color: kindColor,
-              border: `1px solid ${kindColor}`,
-              background: 'transparent',
-            }}
-          >
-            <KindIcon size={11} />
-            {KIND_META[kind].label}
+        {metaRow(isEmbedded)}
+        {/* ★ 嵌入时底栏不渲染 ⇒ 错误提示放这里，⛔ 不能静默 */}
+        {isEmbedded && err && (
+          <span style={{ fontSize: 11, color: 'var(--err)', lineHeight: 1.5 }}>
+            {err}
           </span>
-          )}
-          {/* ★ 嵌入右栏时底栏被隐藏 ⇒ 类型改在这里切换（点一下轮换） */}
-          {isEmbedded && (
-            <button
-              type="button"
-              title="点击切换类型"
-              onClick={() => {
-                const i = NOTE_KINDS.indexOf(kind)
-                setKind(NOTE_KINDS[(i + 1) % NOTE_KINDS.length])
-                // ★ 类型按钮不是编辑区活动：只取消旧补全，不触发新请求。
-                cancelGhost()
-              }}
-              style={{
-                fontSize: 10.5,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                whiteSpace: 'nowrap',
-                padding: '1px 7px',
-                borderRadius: 999,
-                lineHeight: '16px',
-                fontFamily: 'var(--font-ui)',
-                color: 'var(--text-faint)',
-                border: '1px dashed var(--card-border)',
-                background: 'transparent',
-                cursor: 'pointer',
-              }}
-            >
-              切换类型
-            </button>
-          )}
-          {/* ★ 嵌入时底栏不渲染 ⇒ 错误提示放这里，⛔ 不能静默 */}
-          {isEmbedded && err && (
-            <span style={{ fontSize: 11, color: 'var(--err)', lineHeight: 1.5 }}>
-              {err}
-            </span>
-          )}
-          {!isPublic && (
-            <span
-              className="tag"
-              style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 3, whiteSpace: 'nowrap' }}
-              title="只有作者可见"
-            >
-              <Lock size={10} /> 私有
-            </span>
-          )}
-          {note?.created_by_display && (
-            <span>
-              {note.created_by_display}
-              {note?.created_at ? ` · ${note.created_at.replace('T', ' ').slice(0, 16)}` : ''}
-            </span>
-          )}
-        </div>
+        )}
+
         {/* ③ 正文 —— ★ 无边框、无标签，直接铺在纸上（* 和阅读页的纸一致）⚠ */}
         {ready && (
           <>
@@ -962,59 +973,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             <h1 className="note-title" style={{ fontSize: titleSize(titleText.length) }}>
               {titleText}
             </h1>
-            <div className="note-meta">
-              <span
-                style={{
-                  fontSize: 10.5,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  whiteSpace: 'nowrap',
-                  padding: '1px 8px',
-                  borderRadius: 999,
-                  lineHeight: '16px',
-                  color: kindColor,
-                  border: `1px solid ${kindColor}`,
-                  background: 'transparent',
-                }}
-              >
-                <KindIcon size={11} />
-                {KIND_META[kind].label}
-              </span>
-              <button
-              type="button"
-              className="tag"
-              style={{
-                fontSize: 10.5,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                whiteSpace: 'nowrap',
-                border: 0,
-                background: 'transparent',
-                cursor: 'pointer',
-              }}
-              title="挂错了？点这里改到别的节点"
-              onClick={() => setAnchorOpen(true)}
-            >
-              <Anchor size={10} /> {anchorLabel}
-            </button>
-            {!isPublic && (
-                <span
-                  className="tag"
-                  style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 3, whiteSpace: 'nowrap' }}
-                  title="只有作者可见"
-                >
-                  <Lock size={10} /> 私有
-                </span>
-              )}
-              {note?.created_by_display && (
-                <span>
-                  {note.created_by_display}
-                  {note?.created_at ? ` · ${note.created_at.replace('T', ' ').slice(0, 16)}` : ''}
-                </span>
-              )}
-            </div>
+            {metaRow(false)}
             <div id="note-body" className="flex flex-col gap-5">
               <MilkdownLazy text={body} blocks={noteQ.data?.blocks ?? []} />
             </div>

@@ -83,6 +83,10 @@ export interface RibbonActions {
   refreshAiStatus?: () => void
   /** ★ 命令面板入口（CommandPalette 注册；顶栏按钮调用） */
   openCommandPalette?: () => void
+    /** ★ 打开左侧目录并定位到「节点」分组（App 注册） */
+    openNodes?: () => void
+    /** ★ Explorer 收到后展开节点分组 */
+    nodeListFocusToken?: number
   /** ★ 布局控制（App / RightSidebar 注册，顶栏按钮调用） */
   toggleSideBar?: () => void
   sideBarVisible?: boolean

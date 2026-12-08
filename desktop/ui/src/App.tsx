@@ -40,7 +40,14 @@ export default function App() {
     return next
   })
   useEffect(() => {
-    patchRibbon({ closePanel: () => setPanel(null) })
+    patchRibbon({
+      closePanel: () => setPanel(null),
+      openNodes: () => {
+        lastPanelRef.current = 'explorer'
+        setPanel('explorer')
+        patchRibbon({ nodeListFocusToken: Date.now() })
+      },
+    })
   }, [])
 
     // ★ 顶栏布局按钮 / Ctrl+B 用：侧栏状态由 App 持有。
@@ -72,7 +79,7 @@ export default function App() {
       return () => window.removeEventListener('keydown', onKey)
     }, [])
 
-    useEffect(() => () => clearRibbon(['sideBarVisible', 'toggleSideBar', 'panelCollapsed', 'togglePanel']), [])
+    useEffect(() => () => clearRibbon(['sideBarVisible', 'toggleSideBar', 'panelCollapsed', 'togglePanel', 'openNodes', 'nodeListFocusToken']), [])
 
   /** 图谱页懒加载 + 统一 fallback（项目内所有路由共用） */
   const graphRoute = useMemo(

@@ -4,7 +4,7 @@
  * 设计（见原型）：像 VS Code 的侧边栏 —— 一个面板里放多个分组，
  * ⛔ 不再用图标栏切换「代码/笔记」（用户：一眼就能看出来，没必要）。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { Note, NoteKind } from '../../api/types'
@@ -12,7 +12,7 @@ import type { FileTreeData, FileTreeNode } from '../../api/code'
 import { useNotes } from '../../query/notes'
 import { KIND_META, NOTE_KINDS } from '../../lib/kindMeta'
 import { useCollapsed } from '../../lib/useCollapsed'
-import { ribbonActions } from '../../lib/ribbonBus'
+import { ribbonActions, subscribeRibbon } from '../../lib/ribbonBus'
 import { personalApi, type ImitationMeta } from '../../api/personal'
 import { ChevronsDownUp, FileCode2, FilePlus2, FileText, RefreshCw } from 'lucide-react'
 import FileTree from '../../pages/code/FileTree'
@@ -122,6 +122,14 @@ export default function Explorer({
   const qc = useQueryClient()
   const [sectionVersion, setSectionVersion] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
+  const nodeListFocusToken = useSyncExternalStore(subscribeRibbon, () => ribbonActions().nodeListFocusToken)
+
+  /** 顶部「列表」按钮：展开左侧节点分组。 */
+  useEffect(() => {
+    if (!nodeListFocusToken) return
+    try { localStorage.setItem('astrolabe.collapsed.explorer:节点', '0') } catch { /* ignore */ }
+    setSectionVersion((v) => v + 1)
+  }, [nodeListFocusToken])
 
   /** Explorer 标题栏：新建笔记（默认小结），沿用右键新建的口径。 */
   const createNoteFromHeader = useCallback(async () => {

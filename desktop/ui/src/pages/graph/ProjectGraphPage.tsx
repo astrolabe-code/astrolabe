@@ -31,7 +31,7 @@ import {
 import AppLayout from '../../components/AppLayout'
 import { PageBar, RailButton } from '../../components/PageBar'
 import { FileCode2 } from 'lucide-react'
-import { patchRibbon, clearRibbon } from '../../lib/ribbonBus'
+import { patchRibbon, clearRibbon, ribbonActions } from '../../lib/ribbonBus'
 import Button from '../../components/ui/Button'
 import EmptyState from '../../components/ui/EmptyState'
 import GraphCanvas from './GraphCanvas'
@@ -1027,8 +1027,8 @@ export default function ProjectGraphPage() {
         <RailButton
           icon={<List size={13} />}
           label="列表"
-          title="回到节点列表（可以从头找）"
-          onClick={() => navigate(`/p/${encodeURIComponent(projectRef)}`)}
+          title="回到节点列表（打开左侧目录的节点分组）"
+          onClick={() => ribbonActions().openNodes?.()}
         />
       </PageBar>
 

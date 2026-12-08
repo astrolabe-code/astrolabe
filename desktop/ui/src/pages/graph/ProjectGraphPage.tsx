@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import {
   ChevronDown,
   ChevronUp,
-  List,
   Loader2,
   Route,
   Search,
@@ -29,7 +28,7 @@ import {
   useReplacePath,
 } from '../../query/readingPath'
 import AppLayout from '../../components/AppLayout'
-import { PageBar, RailButton } from '../../components/PageBar'
+import { RailButton } from '../../components/PageBar'
 import { FileCode2 } from 'lucide-react'
 import { patchRibbon, clearRibbon, ribbonActions } from '../../lib/ribbonBus'
 import Button from '../../components/ui/Button'
@@ -1021,17 +1020,6 @@ export default function ProjectGraphPage() {
     <AppLayout
       page={false}
     >
-      {/* ★★★ 工具条挂在**顶栏那一行**（画布上不再有浮层）⚠ */}
-      {/* ★★★ 2026-11-05：顶栏工具条改用公共组件 PageBar（所有页面统一）⚠ */}
-      <PageBar>
-        <RailButton
-          icon={<List size={13} />}
-          label="列表"
-          title="回到节点列表（打开左侧目录的节点分组）"
-          onClick={() => ribbonActions().openNodes?.()}
-        />
-      </PageBar>
-
       <div
         style={{
           display: 'flex',

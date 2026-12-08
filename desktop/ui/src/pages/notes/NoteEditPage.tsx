@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Anchor, BookOpenText, ListTree, Lock, LockOpen, Pencil, Sparkles, Trash2, X } from 'lucide-react'
+import { Anchor, BookOpenText, ListTree, Lock, LockOpen, Pencil, Trash2, X } from 'lucide-react'
 import type { NoteKind } from '../../api/types'
 import { errorMessage } from '../../api/errors'
 import { cardId, type CardInfo } from '../../api/code'
@@ -11,7 +11,6 @@ import { PageBar, RailButton } from '../../components/PageBar'
 import Button from '../../components/ui/Button'
 import Modal from '../../components/ui/Modal'
 import AnchorPicker from './AnchorPicker'
-import AskPanel from './AskPanel'
 import MilkdownEditor, { type MilkdownEditorApi } from './MilkdownEditor'
 import { useAutoSave } from '../../lib/useAutoSave'
 import MilkdownLazy from './MilkdownLazy'
@@ -186,20 +185,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   const [suggested, setSuggested] = useState('')
   const [pendingText, setPendingText] = useState('')
 
-  /** 工具条按钮样式 */
-  const aiBtn: React.CSSProperties = {
-    fontSize: 11.5,
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 4,
-    border: '1px solid var(--card-border)',
-    background: 'transparent',
-    borderRadius: 6,
-    padding: '3px 10px',
-    cursor: 'pointer',
-  }
   // ★ 问答面板
-  const [askOpen, setAskOpen] = useState(false)
   // ★ 标签栏跟着标题走：新建时「新笔记」，输入后实时改。
   //   ⚠ draftTitle 是保存对话框里那个「名字（可改）」，才是最终存进后端的；
   //     顶部输入框 title 只是它的初值，两者都要跟着变。
@@ -690,12 +676,6 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         )}
       </PageBar>
 
-      <AskPanel
-        projectRef={projectRef}
-        vid={nodeId}
-        open={askOpen}
-        onClose={() => setAskOpen(false)}
-      />
 
       <AnchorPicker
         open={anchorOpen}
@@ -867,15 +847,6 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
           <>
           {/* ★★ 读写两种模式都要能发起：按钮不能只放在阅读模式的 meta 行里 */}
           <div style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'center' }}>
-            <button
-              type="button"
-              className="tag"
-              style={aiBtn}
-              title="就这个节点问 AI（上下文只有它自己和相邻函数）"
-              onClick={() => setAskOpen(true)}
-            >
-              <Sparkles size={11} /> 问 AI
-            </button>
           </div>
           <MilkdownEditor
             initial={body}
@@ -1027,15 +998,6 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
               onClick={() => setAnchorOpen(true)}
             >
               <Anchor size={10} /> {anchorLabel}
-            </button>
-            <button
-              type="button"
-              className="tag"
-              style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 3, whiteSpace: 'nowrap', border: 0, background: 'transparent', cursor: 'pointer' }}
-              title="就这个节点问 AI（上下文只有它自己和相邻函数）"
-              onClick={() => setAskOpen(true)}
-            >
-              <Sparkles size={10} /> 问 AI
             </button>
             {!isPublic && (
                 <span

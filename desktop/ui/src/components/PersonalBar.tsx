@@ -21,7 +21,18 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { useNavigate } from 'react-router-dom'
 
 import { ribbonActions, subscribeRibbon } from '../lib/ribbonBus'
-import { Box, Copy, Minus, PanelBottom, PanelLeft, Search, Square, X } from 'lucide-react'
+import {
+  Box,
+  Copy,
+  Minus,
+  PanelBottom,
+  PanelBottomDashed,
+  PanelLeft,
+  PanelLeftDashed,
+  Search,
+  Square,
+  X,
+} from 'lucide-react'
 
 interface DesktopApi {
   isDesktop?: boolean
@@ -100,8 +111,8 @@ function WinButton({
           margin: '0 1px',
           border: 0,
           borderRadius: 4,
-          background: active ? 'var(--accent-dim, rgba(37,99,235,.08))' : 'transparent',
-          color: active ? 'var(--accent, #2563eb)' : 'var(--text-sub, #6b7280)',
+          background: 'transparent',
+          color: 'var(--text-sub, #6b7280)',
           cursor: 'pointer',
         }}
       >
@@ -177,14 +188,14 @@ export default function PersonalBar() {
         />
         <span style={{ width: 1, height: 16, margin: '0 3px', background: 'var(--card-border, #e5e7eb)' }} />
         <TopToolButton
-          icon={<PanelLeft size={14} strokeWidth={1.5} />}
-          label="切换侧栏 · Ctrl+B"
+          icon={sideBarVisible ? <PanelLeft size={14} strokeWidth={1.5} /> : <PanelLeftDashed size={14} strokeWidth={1.5} />}
+          label={sideBarVisible ? '隐藏侧栏 · Ctrl+B' : '显示侧栏 · Ctrl+B'}
           active={!!sideBarVisible}
           onClick={() => ribbonActions().toggleSideBar?.()}
         />
         <TopToolButton
-          icon={<PanelBottom size={14} strokeWidth={1.5} />}
-          label="切换下方详情面板 · Ctrl+J"
+          icon={panelCollapsed === false ? <PanelBottom size={14} strokeWidth={1.5} /> : <PanelBottomDashed size={14} strokeWidth={1.5} />}
+          label={panelCollapsed === false ? '隐藏下方详情面板 · Ctrl+J' : '显示下方详情面板 · Ctrl+J'}
           active={panelCollapsed === false}
           onClick={() => ribbonActions().togglePanel?.()}
         />

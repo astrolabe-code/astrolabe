@@ -171,14 +171,16 @@ export default function AppStatusBar({
 
   const defaultRight = (
     <>
-      {caret && (
-        <span className="app-status-item" title="光标位置">
-          Ln {caret.line || 1}, Col {caret.column || 1}
-        </span>
-      )}
-      <span className="app-status-item" title="字符编码">UTF-8</span>
-      <span className="app-status-item" title="换行符">LF</span>
-      <span className="app-status-item" title="语言模式">{caret?.language || 'Markdown'}</span>
+        {caret && (
+          <>
+            <span className="app-status-item" title={caret.name ? `光标位置 · ${caret.name}` : '光标位置'}>
+              Ln {caret.line || 1}, Col {caret.column || 1}
+            </span>
+            <span className="app-status-item" title="字符编码">UTF-8</span>
+            <span className="app-status-item" title="换行符">LF</span>
+            <span className="app-status-item" title="语言模式">{caret.language}</span>
+          </>
+        )}
       <span
         className="app-status-item"
         title={ai.detail}

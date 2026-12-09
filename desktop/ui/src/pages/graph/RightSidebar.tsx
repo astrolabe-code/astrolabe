@@ -4,7 +4,7 @@
  *   上 = 代码（你正在读的东西）
  *   下 = 关于当前节点的信息（知识点 / 社区 / 执行流 / 学习路径 / 问答）
  */
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { personalApi } from '../../api/personal'
   import { patchRibbon, clearRibbon, ribbonActions, subscribeRibbon } from '../../lib/ribbonBus'
@@ -12,6 +12,7 @@ import { useAiChat } from '../../lib/useAiChat'
 import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
 import CodeViewer from '../code/CodeViewer'
+  import { LANG_LABEL } from '../code/cmSetup'
 import NoteEditPage from '../notes/NoteEditPage'
 import QaPanel from '../code/QaPanel'
 import MarkdownText from '../../components/ui/MarkdownText'
@@ -189,6 +190,44 @@ export default function RightSidebar({
   }
 
   const nodeLabel = node?.qname && node.qname !== node.name ? node.qname : node?.name || ''
+    const sourceLanguage = LANG_LABEL[source?.lang || ''] || (source?.lang ? source.lang : '纯文本')
+    const imitationLanguage = LANG_LABEL[imitation?.lang || ''] || (imitation?.lang ? imitation.lang : '纯文本')
+
+    const reportSourceCaret = useCallback((pos: { line: number; column: number }) => {
+      patchRibbon({
+        caretStatus: {
+          ...pos,
+          language: sourceLanguage,
+          name: source?.path || '',
+          owner: 'source',
+        },
+      })
+    }, [sourceLanguage, source?.path])
+
+    const reportImitationCaret = useCallback((pos: { line: number; column: number }) => {
+      patchRibbon({
+        caretStatus: {
+          ...pos,
+          language: imitationLanguage,
+          name: imitation?.name || '',
+          owner: imitation ? `imitation:${imitation.id}` : 'imitation',
+        },
+      })
+    }, [imitationLanguage, imitation?.id, imitation?.name])
+
+    // ★ 所有文件都关了 ⇒ 清掉编辑器状态；切 tab 时由新编辑器覆盖，不在这里清。
+    const caretOwner = activeNote
+      ? `note:${activeNote.id}`
+      : imitation
+        ? `imitation:${imitation.id}`
+        : activeTab === 'source'
+          ? 'source'
+          : ''
+    useEffect(() => {
+      if (caretOwner) return
+      if (ribbonActions().caretStatus) clearRibbon(['caretStatus'])
+    }, [caretOwner])
+
   const breadcrumbItems: Crumb[] = (() => {
     // ★ VSCode 口径：没有展示文件 ⇒ 没有 breadcrumb。
     if (!activeTab) return []
@@ -653,7 +692,8 @@ export default function RightSidebar({
                 ) : imitation ? (
                   <CodeViewer key={`${imitation.id}:${imitation.docVersion}`}
                     text={imitation.text} lang={imitation.lang}
-                    editable mountOnly onChange={onImitationChange} />
+                    editable mountOnly onChange={onImitationChange}
+                      onCaretChange={reportImitationCaret} />
                 ) : activeTab === '' ? (
                   // ★ 所有 tab 都关了（包括源码）⇒ 空状态，⛔ 不要硬撑显示上次的源码
                   <div
@@ -692,7 +732,7 @@ export default function RightSidebar({
                     这个文件太大，没有收进源码快照（{source.skip_reason || 'too_large'}）。
                   </div>
                 ) : source ? (
-                  <CodeViewer text={source.text} lang={source.lang} focus={focusLine} />
+                  <CodeViewer text={source.text} lang={source.lang} focus={focusLine} onCaretChange={reportSourceCaret} />
                 ) : (
                   <div
                     style={{

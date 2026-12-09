@@ -33,6 +33,10 @@ export interface CaretStatus {
   line: number
   column: number
   language: string
+  /** 当前编辑器实例标识；切 tab 时避免旧实例清理掉新状态 */
+  owner?: string
+  /** 当前文件路径 / 笔记标题 */
+  name?: string
 }
 
 export interface RibbonActions {

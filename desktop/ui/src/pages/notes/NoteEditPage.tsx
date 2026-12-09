@@ -218,15 +218,27 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   /** ★ 初值灌进编辑器**只做一次**（* 否则一改就重建编辑器、光标丢失）⚠ */
   const [ready, setReady] = useState(!editing)
   const editorApi = useRef<MilkdownEditorApi | null>(null)
-  const reportCaret = useCallback(() => {
-    const caret = editorApi.current?.getCaret?.() || { line: 1, column: 1 }
-    patchRibbon({ caretStatus: { ...caret, language: 'Markdown' } })
-  }, [])
+    const noteCaretOwner = `note:${noteId || "new"}`
+    const reportCaret = useCallback(() => {
+      const caret = editorApi.current?.getCaret?.() || { line: 1, column: 1 }
+      patchRibbon({
+        caretStatus: {
+          ...caret,
+          language: 'Markdown',
+          name: titleText,
+          owner: noteCaretOwner,
+        },
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [noteCaretOwner])
 
-  useEffect(() => {
-    reportCaret()
-    return () => clearRibbon(['caretStatus'])
-  }, [reportCaret])
+    useEffect(() => {
+      reportCaret()
+      return () => {
+        // ★ 只清自己，避免切 tab 时把新编辑器的状态清掉。
+        if (ribbonActions().caretStatus?.owner === noteCaretOwner) clearRibbon(['caretStatus'])
+      }
+    }, [reportCaret, noteCaretOwner])
 
   // ★ 2026-11-11（所有者：「阅读和编辑合一，像 obsidian」）：同一页内切换
   //   编辑（所见即所得）/ 阅读（只读沉浸 + 段评气泡），⛔ 不跳路由、⛔ 不丢未保存

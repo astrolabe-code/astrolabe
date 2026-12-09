@@ -641,7 +641,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   //   · · 编辑态和新建态的切换，靠纸里的类型条和按钮文字已经能看出来 ✅
   // ★★ 纸张描边跟着当前类别走（`D132`）—— 类别挪到底栏后，靠边框颜色自报身份 ⚠
   const titleText = title || note?.title || '（无标题）'
-  /** 编辑 / 阅读共用的元信息行：只保留类型 + 挂载点，两个纯文字按钮。 */
+  /** 编辑 / 阅读共用的元信息行：保留彩色 kind 徽章 + 纯文字挂载点。 */
   const metaRow = (kindEditable: boolean): ReactNode => {
     const plainButton: React.CSSProperties = {
       fontSize: 12,
@@ -656,6 +656,21 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
       color: 'var(--text-sub, #475569)',
       cursor: 'pointer',
     }
+      const kindColor = KIND_META[kind].color
+      const badgeStyle: React.CSSProperties = {
+        fontSize: 11.5,
+        display: 'inline-flex',
+        alignItems: 'center',
+        height: 20,
+        padding: '0 8px',
+        whiteSpace: 'nowrap',
+        borderRadius: 999,
+        border: `1px solid ${kindColor}`,
+        background: `${kindColor}14`,
+        color: kindColor,
+        cursor: 'pointer',
+      }
+
     return (
       <div className="note-meta">
         {kindEditable ? (
@@ -672,12 +687,12 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
                 void update.mutateAsync({ kind: next }).catch((e) => setErr(errorMessage(e)))
               }
             }}
-            style={plainButton}
+            style={badgeStyle}
           >
             {KIND_META[kind].label}
           </button>
         ) : (
-          <span style={{ ...plainButton, cursor: 'default' }}>
+          <span style={{ ...badgeStyle, cursor: 'default' }}>
             {KIND_META[kind].label}
           </span>
         )}

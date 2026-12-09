@@ -271,34 +271,17 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
-          <div style={{ display: 'flex', gap: 2 }}>
-            <button
-              type="button"
-              onClick={() => switchTarget('note')}
-              style={{
-                fontSize: 11.5, padding: '3px 8px', cursor: 'pointer',
-                border: target === 'note' ? '1px solid var(--accent)' : '1px solid var(--card-border)',
-                borderRadius: 999,
-                background: target === 'note' ? 'var(--accent-dim)' : 'transparent',
-                color: target === 'note' ? 'var(--accent)' : 'var(--text-sub)',
-              }}
-            >
-              笔记
-            </button>
-            <button
-              type="button"
-              onClick={() => switchTarget('node')}
-              style={{
-                fontSize: 11.5, padding: '3px 8px', cursor: 'pointer',
-                border: target === 'node' ? '1px solid var(--accent)' : '1px solid var(--card-border)',
-                borderRadius: 999,
-                background: target === 'node' ? 'var(--accent-dim)' : 'transparent',
-                color: target === 'node' ? 'var(--accent)' : 'var(--text-sub)',
-              }}
-            >
-              节点
-            </button>
-          </div>
+          <select
+            className="input"
+            aria-label="搜索对象"
+            title="搜索对象"
+            value={target}
+            onChange={(e) => switchTarget(e.target.value as SearchTarget)}
+            style={{ width: 72, flex: 'none', padding: '4px 6px', fontSize: 11.5 }}
+          >
+            <option value="note">笔记</option>
+            <option value="node">节点</option>
+          </select>
           <select
             className="input"
             aria-label={target === 'note' ? '按笔记类型筛选' : '按节点类型筛选'}

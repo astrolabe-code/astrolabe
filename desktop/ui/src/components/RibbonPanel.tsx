@@ -4,6 +4,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 
 import { personalApi, type BoardItem } from '../api/personal'
 import { errorMessage } from '../api/errors'
+import { KIND_META, NOTE_KINDS } from '../lib/kindMeta'
+import type { NoteKind } from '../api/types'
 import ConfirmDialog from './ui/ConfirmDialog'
 import Explorer from './layout/Explorer'
 import { ribbonActions, subscribeRibbon, type PanelKind } from '../lib/ribbonBus'
@@ -187,8 +189,16 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
 
 function SearchPane({ onNavigate }: { onNavigate: (path: string, title?: string) => void }) {
   const [q, setQ] = useState('')
+  const [kind, setKind] = useState<NoteKind | ''>('')
   const [hits, setHits] = useState<
-    { ref: string; title: string; project_ref: string; project: string; snippet: string }[]
+    {
+      ref: string
+      title: string
+      project_ref: string
+      project: string
+      snippet: string
+      kind: string
+    }[]
   >([])
 
   useEffect(() => {
@@ -199,7 +209,7 @@ function SearchPane({ onNavigate }: { onNavigate: (path: string, title?: string)
     let alive = true
     const t = window.setTimeout(() => {
       personalApi
-        .searchCards(q.trim())
+        .searchCards(q.trim(), undefined, kind || undefined)
         .then((d) => alive && setHits(d.notes || []))
         .catch(() => alive && setHits([]))
     }, 250)
@@ -207,7 +217,7 @@ function SearchPane({ onNavigate }: { onNavigate: (path: string, title?: string)
       alive = false
       window.clearTimeout(t)
     }
-  }, [q])
+  }, [q, kind])
 
   return (
     <div style={{ padding: 10 }}>
@@ -219,8 +229,21 @@ function SearchPane({ onNavigate }: { onNavigate: (path: string, title?: string)
           placeholder="搜笔记（所有项目）"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          style={{ flex: 1, fontSize: 12.5 }}
+          style={{ flex: 1, minWidth: 0, fontSize: 12.5 }}
         />
+        <select
+          className="input"
+          aria-label="按笔记类型筛选"
+          title="按笔记类型筛选"
+          value={kind}
+          onChange={(e) => setKind(e.target.value as NoteKind | '')}
+          style={{ width: 92, flex: 'none', padding: '4px 6px', fontSize: 11.5 }}
+        >
+          <option value="">全部类型</option>
+          {NOTE_KINDS.map((k) => (
+            <option key={k} value={k}>{KIND_META[k].label}</option>
+          ))}
+        </select>
       </div>
       <div style={{ marginTop: 10 }}>
         {hits.map((h) => (
@@ -245,7 +268,25 @@ function SearchPane({ onNavigate }: { onNavigate: (path: string, title?: string)
               cursor: 'pointer',
             }}
           >
-            <div style={{ fontSize: 12.5, fontWeight: 600 }}>{h.title || '（无标题）'}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                {h.title || '（无标题）'}
+              </span>
+              {KIND_META[h.kind as NoteKind] && (
+                <span
+                  style={{
+                    fontSize: 10,
+                    padding: '0 5px',
+                    borderRadius: 999,
+                    border: `1px solid ${KIND_META[h.kind as NoteKind].color}`,
+                    color: KIND_META[h.kind as NoteKind].color,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {KIND_META[h.kind as NoteKind].label}
+                </span>
+              )}
+            </div>
             <div className="faint" style={{ fontSize: 11 }}>{h.project}</div>
           </button>
         ))}

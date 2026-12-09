@@ -559,6 +559,8 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         like = f"%{q}%"
         # ★ 限定项目：白板搜索只搜当前项目（⛔ 不跨项目）
         scope = str(body.get("project") or "").strip()
+        # ★ 按笔记类型过滤（flash / question / confuse / pitfall / summary）
+        kind = str(body.get("kind") or "").strip()
 
         for entry in projectstore.list_all():
             if scope and entry.get("ref") != scope:
@@ -568,9 +570,13 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             except Exception:  # noqa: BLE001
                 continue
             try:
-                for h in store.fts_search(_conn(), q, 10):
+                # ★ 指定 kind 时多取一些，避免每个项目前 10 条里没有该类型。
+                note_limit = 50 if kind else 10
+                for h in store.fts_search(_conn(), q, note_limit):
                     n = _fill_note_nodes([store.find_note(_conn(), h["ref"])], data)[0]
                     if not n:
+                        continue
+                    if kind and str(n.get("kind") or "") != kind:
                         continue
                     notes.append(
                         {

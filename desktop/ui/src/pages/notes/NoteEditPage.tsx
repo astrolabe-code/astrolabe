@@ -647,9 +647,17 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     }
   }
 
+  const toggleTocNode = useCallback((key: string) => {
+    setCollapsedTocNodes((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }, [])
+
   // ---- 编辑模式：加载 / 失败 ----
   if (editing && noteQ.isLoading) {
-  /** 编辑 / 阅读共用的元信息行：类型徽标 + 锚点 + 私有 + 作者时间。 */
 
     return (
       <NoteShell embedded={isEmbedded ? embedded : undefined} title="编辑笔记">
@@ -679,14 +687,6 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   //   · · 这个标题只是重复"你正在编辑"，没有信息量 ⚠
   //   · · 编辑态和新建态的切换，靠纸里的类型条和按钮文字已经能看出来 ✅
   // ★★ 纸张描边跟着当前类别走（`D132`）—— 类别挪到底栏后，靠边框颜色自报身份 ⚠
-  const toggleTocNode = useCallback((key: string) => {
-    setCollapsedTocNodes((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }, [])
   const renderTocNode = (node: TocTreeNode): ReactNode => {
     const hasChildren = node.children.length > 0
     const collapsed = collapsedTocNodes.has(node.key)

@@ -225,7 +225,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         caretStatus: {
           ...caret,
           language: 'Markdown',
-          name: titleText,
+          name: note?.title || '',
           owner: noteCaretOwner,
         },
       })

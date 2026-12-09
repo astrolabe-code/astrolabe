@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { BookOpenText, ListTree, LockOpen, Pencil, Trash2, X } from 'lucide-react'
+import { BookOpenText, ChevronDown, ChevronRight, ListTree, LockOpen, Pencil, Trash2, X } from 'lucide-react'
 import type { NoteKind } from '../../api/types'
 import { errorMessage } from '../../api/errors'
 import { cardId, type CardInfo } from '../../api/code'
@@ -46,6 +46,27 @@ function NoteShell({
     </div>
   )
 }
+
+interface TocTreeNode {
+  key: string
+  item: TocItem
+  children: TocTreeNode[]
+}
+
+/** 把扁平的 # / ## / ### 列表按 level 组织成树。 */
+function buildTocTree(items: TocItem[]): TocTreeNode[] {
+  const roots: TocTreeNode[] = []
+  const stack: TocTreeNode[] = []
+  items.forEach((item, i) => {
+    const node: TocTreeNode = { key: `${i}:${item.level}:${item.text}`, item, children: [] }
+    while (stack.length && stack[stack.length - 1].item.level >= item.level) stack.pop()
+    if (stack.length) stack[stack.length - 1].children.push(node)
+    else roots.push(node)
+    stack.push(node)
+  })
+  return roots
+}
+
 
 /**
  * ★★ **笔记编辑页**（`/p/:projectRef/notes/new` · `/p/:projectRef/notes/:noteId/edit`）⚠
@@ -215,6 +236,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
    */
   const [heads, setHeads] = useState<TocItem[]>([])
   const { collapsed: tocFolded, toggle: toggleToc } = useCollapsed('edit-toc')
+    const [collapsedTocNodes, setCollapsedTocNodes] = useState<Set<string>>(() => new Set())
+    const tocTree = useMemo(() => buildTocTree(heads), [heads])
   /** ★ 初值灌进编辑器**只做一次**（* 否则一改就重建编辑器、光标丢失）⚠ */
   const [ready, setReady] = useState(!editing)
   const editorApi = useRef<MilkdownEditorApi | null>(null)
@@ -657,6 +680,50 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   //   · · 这个标题只是重复"你正在编辑"，没有信息量 ⚠
   //   · · 编辑态和新建态的切换，靠纸里的类型条和按钮文字已经能看出来 ✅
   // ★★ 纸张描边跟着当前类别走（`D132`）—— 类别挪到底栏后，靠边框颜色自报身份 ⚠
+  const toggleTocNode = useCallback((key: string) => {
+    setCollapsedTocNodes((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }, [])
+  const renderTocNode = (node: TocTreeNode): ReactNode => {
+    const hasChildren = node.children.length > 0
+    const collapsed = collapsedTocNodes.has(node.key)
+    return (
+      <div key={node.key}>
+        <div className="toc-node-row">
+          {hasChildren ? (
+            <button
+              type="button"
+              className="toc-twisty"
+              title={collapsed ? '展开子标题' : '收起子标题'}
+              onClick={() => toggleTocNode(node.key)}
+            >
+              {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+            </button>
+          ) : (
+            <span className="toc-twisty-spacer" />
+          )}
+          <button
+            type="button"
+            className={`toc-node-label lv${Math.min(node.item.level, 3)}`}
+            title={node.item.text}
+            onClick={() => scrollToHeading(node.item.text, node.item.level, '.milkdown .ProseMirror')}
+          >
+            {node.item.text}
+          </button>
+        </div>
+        {hasChildren && !collapsed && (
+          <div className="toc-children">
+            {node.children.map(renderTocNode)}
+          </div>
+        )}
+      </div>
+    )
+  }
+
   const titleText = title || note?.title || '（无标题）'
     const anchorKind = anchorNodesQ.data?.items.find((n) => n.vid === anchorVid)?.kind || ''
     const anchorColor = nodeKindColor(anchorKind)
@@ -1015,16 +1082,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
                 正文里用 <code>#</code> 开头写一行，就会出现在这里。
               </div>
             ) : (
-              heads.map((h, i) => (
-                <button
-                  key={`${h.text}-${i}`}
-                  type="button"
-                  onClick={() => scrollToHeading(h.text, h.level, '.milkdown .ProseMirror')}
-                  className={h.level > 1 ? `lv${Math.min(h.level, 3)}` : ''}
-                >
-                  {h.text}
-                </button>
-              ))
+                tocTree.map(renderTocNode)
             )}
           </div>
         </aside>

@@ -18,6 +18,8 @@ import { closeTab, replaceTab, setTabTitle } from '../../lib/tabBus'
 import { patchRibbon, clearRibbon, ribbonActions } from '../../lib/ribbonBus'
 
 import { NOTE_KINDS, KIND_META, kindMeta } from '../../lib/kindMeta'
+  import { kindColor as nodeKindColor, kindKnown } from '../../lib/kindLabel'
+  import { useGraphNodes } from '../../query/graph'
 import { autoTitle } from './autoTitle'
 import { markResume } from '../../lib/resume'
 import { extractToc, scrollToHeading, type TocItem } from '../../lib/toc'
@@ -159,6 +161,9 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
 
   const noteQ = useNote(projectRef, id, nodeId)
   const note = noteQ.data?.note
+
+  // ★ 挂载点徽标颜色：按 anchorVid 找节点 kind，颜色仍取自 lib/kindLabel 唯一表。
+  const anchorNodesQ = useGraphNodes(projectRef, { limit: 500, enabled: !!projectRef })
 
   // ★ 改锚点（D125）：每篇必须挂在某个节点上，挂错了能两步改掉
   const [anchorOpen, setAnchorOpen] = useState(false)
@@ -641,6 +646,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   //   · · 编辑态和新建态的切换，靠纸里的类型条和按钮文字已经能看出来 ✅
   // ★★ 纸张描边跟着当前类别走（`D132`）—— 类别挪到底栏后，靠边框颜色自报身份 ⚠
   const titleText = title || note?.title || '（无标题）'
+    const anchorKind = anchorNodesQ.data?.items.find((n) => n.vid === anchorVid)?.kind || ''
+    const anchorColor = nodeKindColor(anchorKind)
   /** 编辑 / 阅读共用的元信息行：保留彩色 kind 徽章 + 纯文字挂载点。 */
   const metaRow = (kindEditable: boolean): ReactNode => {
     const plainButton: React.CSSProperties = {
@@ -700,7 +707,12 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
           type="button"
           title="挂错了？点这里改到别的节点"
           onClick={() => setAnchorOpen(true)}
-          style={plainButton}
+          style={{
+              ...badgeStyle,
+              border: `${kindKnown(anchorKind) ? '1px solid' : '1px dashed'} ${anchorColor}`,
+              background: `${anchorColor}14`,
+              color: anchorColor,
+            }}
         >
           {anchorLabel}
         </button>

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { personalApi } from '../../api/personal'
   import { patchRibbon, clearRibbon, ribbonActions, subscribeRibbon } from '../../lib/ribbonBus'
+  import { publishCaretStatus, clearCaretStatus } from '../../lib/statusBus'
 import { useAiChat } from '../../lib/useAiChat'
 import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
@@ -194,25 +195,21 @@ export default function RightSidebar({
     const imitationLanguage = LANG_LABEL[imitation?.lang || ''] || (imitation?.lang ? imitation.lang : '纯文本')
 
     const reportSourceCaret = useCallback((pos: { line: number; column: number }) => {
-      patchRibbon({
-        caretStatus: {
-          ...pos,
-          language: sourceLanguage,
-          name: source?.path || '',
-          owner: 'source',
-        },
-      })
+      publishCaretStatus({
+  ...pos,
+  language: sourceLanguage,
+  name: source?.path || '',
+  owner: 'source',
+  })
     }, [sourceLanguage, source?.path])
 
     const reportImitationCaret = useCallback((pos: { line: number; column: number }) => {
-      patchRibbon({
-        caretStatus: {
-          ...pos,
-          language: imitationLanguage,
-          name: imitation?.name || '',
-          owner: imitation ? `imitation:${imitation.id}` : 'imitation',
-        },
-      })
+      publishCaretStatus({
+  ...pos,
+  language: imitationLanguage,
+  name: imitation?.name || '',
+  owner: imitation ? `imitation:${imitation.id}` : 'imitation',
+  })
     }, [imitationLanguage, imitation?.id, imitation?.name])
 
     // ★ 所有文件都关了 ⇒ 清掉编辑器状态；切 tab 时由新编辑器覆盖，不在这里清。
@@ -225,7 +222,7 @@ export default function RightSidebar({
           : ''
     useEffect(() => {
       if (caretOwner) return
-      if (ribbonActions().caretStatus) clearRibbon(['caretStatus'])
+        clearCaretStatus()
     }, [caretOwner])
 
   const breadcrumbItems: Crumb[] = (() => {

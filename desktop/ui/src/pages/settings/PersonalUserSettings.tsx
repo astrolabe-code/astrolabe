@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react'
 import { ExternalLink, FolderOpen, Sparkles } from 'lucide-react'
 
 import { personalApi, type AiConfig, type AiProvider } from '../../api/personal'
-  import { ribbonActions } from '../../lib/ribbonBus'
+  import { requestAiStatusRefresh } from '../../lib/statusBus'
 import {
   getAppearance,
   saveAppearance,
@@ -141,7 +141,7 @@ export default function PersonalUserSettings() {
       setAiModel(saved?.model || '')
       setAiBase(saved?.base_url || '')
       setAiMsg('已保存')
-        ribbonActions().refreshAiStatus?.()
+        requestAiStatusRefresh()
       void loadModels(aiActive)
       return true
     } catch (e) {
@@ -162,7 +162,7 @@ export default function PersonalUserSettings() {
     try {
       const r = await personalApi.aiProbe(aiActive)
       setAiMsg(r.ok ? `连通正常（${r.latency_ms} ms）` : `失败：${r.detail}`)
-        ribbonActions().refreshAiStatus?.()
+        requestAiStatusRefresh()
     } catch (e) {
       setAiMsg(e instanceof Error ? e.message : String(e))
     } finally {

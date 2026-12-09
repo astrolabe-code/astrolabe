@@ -15,7 +15,8 @@ import MilkdownEditor, { type MilkdownEditorApi } from './MilkdownEditor'
 import { useAutoSave } from '../../lib/useAutoSave'
 import MilkdownLazy from './MilkdownLazy'
 import { closeTab, replaceTab, setTabTitle } from '../../lib/tabBus'
-import { patchRibbon, clearRibbon, ribbonActions } from '../../lib/ribbonBus'
+  import { ribbonActions } from '../../lib/ribbonBus'
+  import { publishCaretStatus, clearCaretStatus } from '../../lib/statusBus'
 
 import { NOTE_KINDS, KIND_META, kindMeta } from '../../lib/kindMeta'
   import { kindColor as nodeKindColor, kindKnown } from '../../lib/kindLabel'
@@ -244,14 +245,12 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     const noteCaretOwner = `note:${noteId || "new"}`
     const reportCaret = useCallback(() => {
       const caret = editorApi.current?.getCaret?.() || { line: 1, column: 1 }
-      patchRibbon({
-        caretStatus: {
+        publishCaretStatus({
           ...caret,
           language: 'Markdown',
           name: note?.title || '',
           owner: noteCaretOwner,
-        },
-      })
+          })
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [noteCaretOwner])
 
@@ -259,7 +258,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
       reportCaret()
       return () => {
         // ★ 只清自己，避免切 tab 时把新编辑器的状态清掉。
-        if (ribbonActions().caretStatus?.owner === noteCaretOwner) clearRibbon(['caretStatus'])
+          clearCaretStatus(noteCaretOwner)
       }
     }, [reportCaret, noteCaretOwner])
 

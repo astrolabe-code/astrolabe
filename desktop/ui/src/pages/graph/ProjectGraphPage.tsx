@@ -31,6 +31,7 @@ import AppLayout from '../../components/AppLayout'
 import { RailButton } from '../../components/PageBar'
 import { FileCode2 } from 'lucide-react'
 import { patchRibbon, clearRibbon, ribbonActions } from '../../lib/ribbonBus'
+  import { publishWorkbenchStatus, clearWorkbenchStatus } from '../../lib/statusBus'
 import Button from '../../components/ui/Button'
 import EmptyState from '../../components/ui/EmptyState'
 import GraphCanvas from './GraphCanvas'
@@ -295,8 +296,7 @@ export default function ProjectGraphPage() {
   }, [g, selectedVid])
   // ★ 底部状态栏：项目 / 解析状态 / 当前节点。
   useEffect(() => {
-    patchRibbon({
-      workbenchStatus: {
+      publishWorkbenchStatus({
         projectName: p?.name || projectRef,
         projectRef,
         parseState: (p as any)?.parse_state,
@@ -305,8 +305,7 @@ export default function ProjectGraphPage() {
         nodeVid: selected?.vid,
         nodeKind: selected?.kind,
         nodePath: selected?.rel_path ? selected.rel_path + ':' + selected.line : '',
-      },
-    })
+      })
   }, [
     projectRef,
     p?.name,
@@ -319,7 +318,7 @@ export default function ProjectGraphPage() {
     selected?.rel_path,
     selected?.line,
   ])
-  useEffect(() => () => clearRibbon(['workbenchStatus']), [])
+  useEffect(() => () => clearWorkbenchStatus(), [])
 
   const codeData = useCodeData(projectRef, selected)
 

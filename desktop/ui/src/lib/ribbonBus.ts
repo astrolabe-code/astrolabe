@@ -9,36 +9,6 @@ import type { CodeData } from './codeData'
  * 各自注册自己能做的事，ribbon 用 useSyncExternalStore 读取即可。
  * ⛔ 不引入状态管理库、不层层传 props。
  */
-export interface WorkbenchStatus {
-  projectName?: string
-  projectRef?: string
-  parseState?: string
-  parseError?: string
-  nodeLabel?: string
-  nodeVid?: number
-  nodeKind?: string
-  nodePath?: string
-}
-
-export interface AiStatus {
-  state: 'checking' | 'ready' | 'unconfigured' | 'unavailable'
-  label: string
-  detail: string
-  provider?: string
-  model?: string
-  latencyMs?: number
-}
-
-export interface CaretStatus {
-  line: number
-  column: number
-  language: string
-  /** 当前编辑器实例标识；切 tab 时避免旧实例清理掉新状态 */
-  owner?: string
-  /** 当前文件路径 / 笔记标题 */
-  name?: string
-}
-
 export interface RibbonActions {
   projectRef?: string
   activePath?: string
@@ -79,12 +49,6 @@ export interface RibbonActions {
   /** ★ 全局 Panel 内容 ref + 版本号：避免注册 JSX 导致 App 重渲染循环 */
   panelViewRef?: MutableRefObject<ReactNode>
   panelVersion?: number
-  /** ★ 底部状态栏真实信息 */
-  workbenchStatus?: WorkbenchStatus
-  caretStatus?: CaretStatus
-  /** ★ AI 状态栏真实状态（先探测再显示） */
-  aiStatus?: AiStatus
-  refreshAiStatus?: () => void
   /** ★ 命令面板入口（CommandPalette 注册；顶栏按钮调用） */
   openCommandPalette?: () => void
   /** ★ 布局控制（App / RightSidebar 注册，顶栏按钮调用） */

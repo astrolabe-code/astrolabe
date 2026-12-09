@@ -3,12 +3,13 @@ import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { personalApi } from '../../api/personal'
 import { useAiBusy } from '../../lib/aiBusy'
 import {
-  patchRibbon,
-  ribbonActions,
-  subscribeRibbon,
-  clearRibbon,
+  getStatusSnapshot,
+  subscribeStatus,
+  publishAiStatus,
+  registerRefreshAiStatus,
+  clearAiStatus,
   type AiStatus,
-} from '../../lib/ribbonBus'
+} from '../../lib/statusBus'
 
 /**
  * ★ 全局底部状态栏（VSCode 风格）
@@ -27,16 +28,17 @@ export default function AppStatusBar({
   center?: ReactNode
   right?: ReactNode
 }) {
-  const workbench = useSyncExternalStore(subscribeRibbon, () => ribbonActions().workbenchStatus)
-  const caret = useSyncExternalStore(subscribeRibbon, () => ribbonActions().caretStatus)
-  const aiStatus = useSyncExternalStore(subscribeRibbon, () => ribbonActions().aiStatus)
+  const status = useSyncExternalStore(subscribeStatus, getStatusSnapshot)
+  const workbench = status.workbenchStatus
+  const caret = status.caretStatus
+  const aiStatus = status.aiStatus
   const aiBusy = useAiBusy()
 
   useEffect(() => {
     let alive = true
 
     const publish = (next: AiStatus) => {
-      if (alive) patchRibbon({ aiStatus: next })
+      if (alive) publishAiStatus(next)
     }
 
     const probe = async () => {
@@ -111,12 +113,12 @@ export default function AppStatusBar({
       }
     }
 
-    patchRibbon({ refreshAiStatus: () => void probe() })
+    registerRefreshAiStatus(() => void probe())
     void probe()
 
     return () => {
       alive = false
-      clearRibbon(['aiStatus', 'refreshAiStatus'])
+        clearAiStatus()
     }
   }, [])
 
@@ -184,7 +186,7 @@ export default function AppStatusBar({
       <span
         className="app-status-item"
         title={ai.detail}
-        onClick={() => ribbonActions().refreshAiStatus?.()}
+        onClick={() => status.refreshAiStatus?.()}
         style={{ cursor: 'pointer' }}
       >
         <span

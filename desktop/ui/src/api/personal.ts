@@ -18,6 +18,7 @@ import type {
   CardInfo,
   CardLink,
   CardSearchHit,
+  NodeSearchHit,
   FileTreeData,
   SourceFile,
 } from './code'
@@ -603,9 +604,14 @@ export const personalApi = {
 
   /** 搜**已写好**的笔记（参见的候选；复用现成 /api/search/）。
    *  ⛔ project 给定时只搜该项目（思考白板用，不跨项目） */
-  searchCards: (q: string, project?: string, kind?: string) =>
-    get<{ notes: CardSearchHit[] }>(
-      `/api/search/?q=${encodeURIComponent(q)}${project ? `&project=${encodeURIComponent(project)}` : ''}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}`,
+  searchCards: (
+    q: string,
+    project?: string,
+    kind?: string,
+    target?: 'note' | 'node',
+    ) =>
+    get<{ notes: CardSearchHit[]; nodes: NodeSearchHit[] }>(
+      `/api/search/?q=${encodeURIComponent(q)}${project ? `&project=${encodeURIComponent(project)}` : ''}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}${target ? `&target=${encodeURIComponent(target)}` : ''}`,
     ),
 
   /** 链信息；传 ids 时只返回与这批卡相连的子集 */

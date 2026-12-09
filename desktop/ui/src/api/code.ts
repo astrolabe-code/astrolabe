@@ -85,3 +85,19 @@ export interface CardSearchHit {
   project: string
   project_ref: string
 }
+
+/** 跨项目搜索返回的一个代码节点 */
+export interface NodeSearchHit {
+  vid: number
+  uid?: string
+  name: string
+  qname: string
+  rel_path: string
+  line: number
+  kind: string
+  lang?: string
+  signature?: string
+  origin?: string
+  project: string
+  project_ref: string
+}

@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { personalApi, type BoardItem } from '../api/personal'
 import { errorMessage } from '../api/errors'
 import { KIND_META, NOTE_KINDS } from '../lib/kindMeta'
+import { KIND_LABEL, kindColor, kindLabel } from '../lib/kindLabel'
 import type { NoteKind } from '../api/types'
 import ConfirmDialog from './ui/ConfirmDialog'
 import Explorer from './layout/Explorer'
@@ -187,114 +188,214 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
   )
 }
 
-function SearchPane({ onNavigate }: { onNavigate: (path: string, title?: string) => void }) {
-  const [q, setQ] = useState('')
-  const [kind, setKind] = useState<NoteKind | ''>('')
-  const [hits, setHits] = useState<
-    {
-      ref: string
-      title: string
-      project_ref: string
-      project: string
-      snippet: string
-      kind: string
-    }[]
-  >([])
+  type SearchTarget = 'note' | 'node'
+  interface SearchNoteHit {
+    ref: string
+    title: string
+    project_ref: string
+    project: string
+    snippet: string
+    kind: string
+  }
+  interface SearchNodeHit {
+    vid: number
+    name: string
+    qname: string
+    rel_path: string
+    line: number
+    kind: string
+    project: string
+    project_ref: string
+  }
 
-  useEffect(() => {
-    if (!q.trim()) {
-      setHits([])
-      return
-    }
-    let alive = true
-    const t = window.setTimeout(() => {
-      personalApi
-        .searchCards(q.trim(), undefined, kind || undefined)
-        .then((d) => alive && setHits(d.notes || []))
-        .catch(() => alive && setHits([]))
-    }, 250)
-    return () => {
-      alive = false
-      window.clearTimeout(t)
-    }
-  }, [q, kind])
+  function SearchPane({ onNavigate }: { onNavigate: (path: string, title?: string) => void }) {
+    const [q, setQ] = useState('')
+    const [target, setTarget] = useState<SearchTarget>('note')
+    const [kind, setKind] = useState('')
+    const [notes, setNotes] = useState<SearchNoteHit[]>([])
+    const [nodes, setNodes] = useState<SearchNodeHit[]>([])
 
-  return (
-    <div style={{ padding: 10 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <Search size={14} className="faint" />
-        <input
-          autoFocus
-          className="input"
-          placeholder="搜笔记（所有项目）"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          style={{ flex: 1, minWidth: 0, fontSize: 12.5 }}
-        />
-        <select
-          className="input"
-          aria-label="按笔记类型筛选"
-          title="按笔记类型筛选"
-          value={kind}
-          onChange={(e) => setKind(e.target.value as NoteKind | '')}
-          style={{ width: 92, flex: 'none', padding: '4px 6px', fontSize: 11.5 }}
-        >
-          <option value="">全部类型</option>
-          {NOTE_KINDS.map((k) => (
-            <option key={k} value={k}>{KIND_META[k].label}</option>
-          ))}
-        </select>
-      </div>
-      <div style={{ marginTop: 10 }}>
-        {hits.map((h) => (
-          <button
-            key={`${h.project_ref}/${h.ref}`}
-            type="button"
-            onClick={() =>
-              onNavigate(
-                `/p/${encodeURIComponent(h.project_ref)}/notes/${h.ref}`,
-                h.title || '笔记',
-              )
-            }
-            style={{
-              display: 'block',
-              width: '100%',
-              textAlign: 'left',
-              padding: '7px 8px',
-              marginBottom: 4,
-              border: '1px solid var(--card-border)',
-              borderRadius: 6,
-              background: 'transparent',
-              cursor: 'pointer',
-            }}
+    const kindOptions = target === 'note'
+      ? NOTE_KINDS.map((k) => ({ value: k, label: KIND_META[k].label }))
+      : Object.keys(KIND_LABEL).map((k) => ({ value: k, label: kindLabel(k) }))
+
+    useEffect(() => {
+      if (!q.trim()) {
+        setNotes([])
+        setNodes([])
+        return
+      }
+      let alive = true
+      const t = window.setTimeout(() => {
+        personalApi
+          .searchCards(q.trim(), undefined, kind || undefined, target)
+          .then((d) => {
+            if (!alive) return
+            setNotes(target === 'node' ? [] : (d.notes || []))
+            setNodes(target === 'note' ? [] : (d.nodes || []))
+          })
+          .catch(() => {
+            if (!alive) return
+            setNotes([])
+            setNodes([])
+          })
+      }, 250)
+      return () => {
+        alive = false
+        window.clearTimeout(t)
+      }
+    }, [q, kind, target])
+
+    const switchTarget = (next: SearchTarget) => {
+      if (next === target) return
+      setTarget(next)
+      setKind('')
+      setNotes([])
+      setNodes([])
+    }
+
+    const resultCount = target === 'note' ? notes.length : nodes.length
+
+    return (
+      <div style={{ padding: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Search size={14} className="faint" />
+          <input
+            autoFocus
+            className="input"
+            placeholder={target === 'note' ? '搜笔记（所有项目）' : '搜节点（所有项目）'}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            style={{ flex: 1, minWidth: 0, fontSize: 12.5 }}
+          />
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
+          <div style={{ display: 'flex', gap: 2 }}>
+            <button
+              type="button"
+              onClick={() => switchTarget('note')}
+              style={{
+                fontSize: 11.5, padding: '3px 8px', cursor: 'pointer',
+                border: target === 'note' ? '1px solid var(--accent)' : '1px solid var(--card-border)',
+                borderRadius: 999,
+                background: target === 'note' ? 'var(--accent-dim)' : 'transparent',
+                color: target === 'note' ? 'var(--accent)' : 'var(--text-sub)',
+              }}
+            >
+              笔记
+            </button>
+            <button
+              type="button"
+              onClick={() => switchTarget('node')}
+              style={{
+                fontSize: 11.5, padding: '3px 8px', cursor: 'pointer',
+                border: target === 'node' ? '1px solid var(--accent)' : '1px solid var(--card-border)',
+                borderRadius: 999,
+                background: target === 'node' ? 'var(--accent-dim)' : 'transparent',
+                color: target === 'node' ? 'var(--accent)' : 'var(--text-sub)',
+              }}
+            >
+              节点
+            </button>
+          </div>
+          <select
+            className="input"
+            aria-label={target === 'note' ? '按笔记类型筛选' : '按节点类型筛选'}
+            title={target === 'note' ? '按笔记类型筛选' : '按节点类型筛选'}
+            value={kind}
+            onChange={(e) => setKind(e.target.value)}
+            style={{ flex: 1, minWidth: 0, padding: '4px 6px', fontSize: 11.5 }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ fontSize: 12.5, fontWeight: 600 }}>
-                {h.title || '（无标题）'}
-              </span>
-              {KIND_META[h.kind as NoteKind] && (
+            <option value="">全部类型</option>
+            {kindOptions.map((o) => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div style={{ marginTop: 10 }}>
+          {target === 'note' && notes.map((h) => (
+            <button
+              key={`${h.project_ref}/${h.ref}`}
+              type="button"
+              onClick={() =>
+                onNavigate(
+                  `/p/${encodeURIComponent(h.project_ref)}/notes/${h.ref}`,
+                  h.title || '笔记',
+                )
+              }
+              style={{
+                display: 'block', width: '100%', textAlign: 'left',
+                padding: '7px 8px', marginBottom: 4,
+                border: '1px solid var(--card-border)', borderRadius: 6,
+                background: 'transparent', cursor: 'pointer',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                  {h.title || '（无标题）'}
+                </span>
+                {KIND_META[h.kind as NoteKind] && (
+                  <span
+                    style={{
+                      fontSize: 10, padding: '0 5px', borderRadius: 999,
+                      border: `1px solid ${KIND_META[h.kind as NoteKind].color}`,
+                      color: KIND_META[h.kind as NoteKind].color, whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {KIND_META[h.kind as NoteKind].label}
+                  </span>
+                )}
+              </div>
+              <div className="faint" style={{ fontSize: 11 }}>{h.project}</div>
+            </button>
+          ))}
+
+          {target === 'node' && nodes.map((h) => (
+            <button
+              key={`${h.project_ref}/${h.vid}`}
+              type="button"
+              onClick={() =>
+                onNavigate(
+                  `/p/${encodeURIComponent(h.project_ref)}?node=${h.vid}`,
+                  h.name,
+                )
+              }
+              style={{
+                display: 'block', width: '100%', textAlign: 'left',
+                padding: '7px 8px', marginBottom: 4,
+                border: '1px solid var(--card-border)', borderRadius: 6,
+                background: 'transparent', cursor: 'pointer',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                  {h.qname || h.name}
+                </span>
                 <span
                   style={{
-                    fontSize: 10,
-                    padding: '0 5px',
-                    borderRadius: 999,
-                    border: `1px solid ${KIND_META[h.kind as NoteKind].color}`,
-                    color: KIND_META[h.kind as NoteKind].color,
-                    whiteSpace: 'nowrap',
+                    fontSize: 10, padding: '0 5px', borderRadius: 999,
+                    border: `1px solid ${kindColor(h.kind)}`,
+                    color: kindColor(h.kind), whiteSpace: 'nowrap',
                   }}
                 >
-                  {KIND_META[h.kind as NoteKind].label}
+                  {kindLabel(h.kind)}
                 </span>
-              )}
-            </div>
-            <div className="faint" style={{ fontSize: 11 }}>{h.project}</div>
-          </button>
-        ))}
-        {q.trim() && hits.length === 0 && <Hint>没找到相关笔记</Hint>}
+              </div>
+              <div className="faint" style={{ fontSize: 11 }}>
+                {h.rel_path}{h.line ? `:${h.line}` : ''} · {h.project}
+              </div>
+            </button>
+          ))}
+
+          {q.trim() && resultCount === 0 && (
+            <Hint>{target === 'note' ? '没找到相关笔记' : '没找到相关节点'}</Hint>
+          )}
+        </div>
       </div>
-    </div>
-  )
-}
+    )
+  }
 
 function ThinkingPane({ projectRef, curVid, onOpen }: {
   projectRef: string

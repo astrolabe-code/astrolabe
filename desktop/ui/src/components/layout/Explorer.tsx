@@ -16,7 +16,6 @@ import { ribbonActions } from '../../lib/ribbonBus'
 import { personalApi, type ImitationMeta } from '../../api/personal'
 import { ChevronsDownUp, FileCode2, FilePlus2, FileText, RefreshCw } from 'lucide-react'
 import FileTree from '../../pages/code/FileTree'
-import NodeList from '../../pages/project/NodeList'
 
 interface ExplorerProps {
   projectRef: string
@@ -29,10 +28,8 @@ interface ExplorerProps {
   onPickFile: (path: string) => void
   /** 点笔记 → 父组件决定在哪打开 */
   onOpenNote?: (note: Note) => void
-  /** 当前选中节点（用于节点列表高亮） */
+  /** 当前选中节点（用于笔记 / 仿写过滤） */
   selectedVid?: number | null
-  /** 节点列表点一行 */
-  onSelectNode?: (vid: number) => void
 }
 
 const explorerIconBtn = {
@@ -105,7 +102,6 @@ export default function Explorer({
   onPickFile,
   onOpenNote,
   selectedVid,
-  onSelectNode,
 }: ExplorerProps) {
   const nav = useNavigate()
   const loc = useLocation()
@@ -157,7 +153,7 @@ export default function Explorer({
 
   /** Explorer 标题栏：折叠全部 Section（useCollapsed 从 localStorage 读初值）。 */
   const collapseAllSections = useCallback(() => {
-    for (const title of ['代码', '笔记', '仿写', '节点']) {
+    for (const title of ['代码', '笔记', '仿写']) {
       try { localStorage.setItem(`astrolabe.collapsed.explorer:${title}`, '1') } catch { /* ignore */ }
     }
     setSectionVersion((v) => v + 1)
@@ -489,19 +485,6 @@ export default function Explorer({
                 {imitErr}
               </div>
             )}
-          </div>
-        </Section>
-
-        {/* ── 节点（默认折叠，点开才取数） ── */}
-        <Section key={"nodes-" + sectionVersion} title="节点" defaultOpen={false}>
-          {/* ★ 节点列表自己撑满分组、自己滚（与文件树 / 笔记列表一致：各一个滑块） */}
-          <div style={{ height: '100%' }}>
-            <NodeList
-              projectRef={projectRef}
-              compact
-              onSelect={(n) => onSelectNode?.(n.vid)}
-              selectVid={selectedVid ?? undefined}
-            />
           </div>
         </Section>
 

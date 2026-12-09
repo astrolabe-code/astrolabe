@@ -167,7 +167,6 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
                 }
               }}
               selectedVid={curVid ?? null}
-              onSelectNode={(vid) => ribbonActions().selectNode?.(vid)}
             />
           )}
         {kind === 'graph' && (

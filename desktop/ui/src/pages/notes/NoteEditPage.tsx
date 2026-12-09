@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Anchor, BookOpenText, ListTree, Lock, LockOpen, Pencil, Trash2, X } from 'lucide-react'
+import { BookOpenText, ListTree, LockOpen, Pencil, Trash2, X } from 'lucide-react'
 import type { NoteKind } from '../../api/types'
 import { errorMessage } from '../../api/errors'
 import { cardId, type CardInfo } from '../../api/code'
@@ -640,84 +640,55 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
   //   · · 这个标题只是重复"你正在编辑"，没有信息量 ⚠
   //   · · 编辑态和新建态的切换，靠纸里的类型条和按钮文字已经能看出来 ✅
   // ★★ 纸张描边跟着当前类别走（`D132`）—— 类别挪到底栏后，靠边框颜色自报身份 ⚠
-  const kindColor = KIND_META[kind].color
-  const KindIcon = kindMeta(kind).icon
   const titleText = title || note?.title || '（无标题）'
+  /** 编辑 / 阅读共用的元信息行：只保留类型 + 挂载点，两个纯文字按钮。 */
   const metaRow = (kindEditable: boolean): ReactNode => {
-    const badgeStyle: React.CSSProperties = {
-      fontSize: 10.5,
+    const plainButton: React.CSSProperties = {
+      fontSize: 12,
       display: 'inline-flex',
       alignItems: 'center',
-      gap: 3,
+      height: 22,
+      padding: '0 6px',
       whiteSpace: 'nowrap',
-      padding: '1px 8px',
-      borderRadius: 999,
-      lineHeight: '16px',
-      color: kindColor,
-      border: `1px solid ${kindColor}`,
+      border: 0,
+      borderRadius: 0,
       background: 'transparent',
+      color: 'var(--text-sub, #475569)',
+      cursor: 'pointer',
     }
-    const kindBadge = kindEditable ? (
-      <button
-        type="button"
-        title="点击切换类型"
-        onClick={() => {
-          const i = NOTE_KINDS.indexOf(kind)
-          const next = NOTE_KINDS[(i + 1) % NOTE_KINDS.length]
-          setKind(next)
-          cancelGhost()
-          // ★ 类型单独落库；⛔ 不跟正文保存混在一起。
-          if (editing && noteQ.data?.note) {
-            void update.mutateAsync({ kind: next }).catch((e) => setErr(errorMessage(e)))
-          }
-        }}
-        style={{ ...badgeStyle, fontFamily: 'var(--font-ui)', cursor: 'pointer' }}
-      >
-        <KindIcon size={11} />
-        {KIND_META[kind].label}
-      </button>
-    ) : (
-      <span style={badgeStyle}>
-        <KindIcon size={11} />
-        {KIND_META[kind].label}
-      </span>
-    )
     return (
       <div className="note-meta">
-        {kindBadge}
+        {kindEditable ? (
+          <button
+            type="button"
+            title="点击切换类型"
+            onClick={() => {
+              const i = NOTE_KINDS.indexOf(kind)
+              const next = NOTE_KINDS[(i + 1) % NOTE_KINDS.length]
+              setKind(next)
+              cancelGhost()
+              // ★ 类型单独落库；⛔ 不跟正文保存混在一起。
+              if (editing && noteQ.data?.note) {
+                void update.mutateAsync({ kind: next }).catch((e) => setErr(errorMessage(e)))
+              }
+            }}
+            style={plainButton}
+          >
+            {KIND_META[kind].label}
+          </button>
+        ) : (
+          <span style={{ ...plainButton, cursor: 'default' }}>
+            {KIND_META[kind].label}
+          </span>
+        )}
         <button
           type="button"
-          className="tag"
-          style={{
-            fontSize: 10.5,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 3,
-            whiteSpace: 'nowrap',
-            border: 0,
-            background: 'transparent',
-            cursor: 'pointer',
-          }}
           title="挂错了？点这里改到别的节点"
           onClick={() => setAnchorOpen(true)}
+          style={plainButton}
         >
-          <Anchor size={10} /> {anchorLabel}
+          {anchorLabel}
         </button>
-        {!isPublic && (
-          <span
-            className="tag"
-            style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 3, whiteSpace: 'nowrap' }}
-            title="只有作者可见"
-          >
-            <Lock size={10} /> 私有
-          </span>
-        )}
-        {note?.created_by_display && (
-          <span>
-            {note.created_by_display}
-            {note?.created_at ? ` · ${note.created_at.replace('T', ' ').slice(0, 16)}` : ''}
-          </span>
-        )}
       </div>
     )
   }

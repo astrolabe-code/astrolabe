@@ -70,7 +70,7 @@ export default function QuickNote() {
         kind,
         title: '', // ★ 留空 ⇒ 服务端自动截首行 25 字（`D112`）⚠
         body,
-        node_id: anchorVid,
+        node_vid: anchorVid,
         is_public: true,
       })
       // ★★ 写完**立刻**存档：停 5 秒就写的那篇，下次也能回到这儿（`D120` 补口）⚠

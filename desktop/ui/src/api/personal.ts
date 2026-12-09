@@ -549,7 +549,7 @@ export const personalApi = {
   createNote: async (
     projectRef: string,
     body: {
-      node_id: number
+      node_vid: number
       kind: NoteKind
       title?: string
       body: string
@@ -558,9 +558,9 @@ export const personalApi = {
     },
   ) => {
     const d = await post<{ note: any }>(
-      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${body.node_id}/notes/`,
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${body.node_vid}/notes/`,
       {
-        node_vid: body.node_id,
+        node_vid: body.node_vid,
         kind: body.kind,
         title: body.title || '',
         body: body.body,
@@ -573,15 +573,12 @@ export const personalApi = {
   updateNote: async (
     projectRef: string,
     noteRef: string,
-    patchBody: { body?: string; title?: string; kind?: string; node_id?: number },
+    patchBody: { body?: string; title?: string; kind?: string; node_vid?: number },
     vid = 0,
   ) => {
-    // ★ 前端口径 `node_id` ⇒ 后端口径 `node_vid`（D125 改锚点）
-    const { node_id, ...rest } = patchBody
-    const payload = node_id === undefined ? rest : { ...rest, node_vid: node_id }
     const d = await patch<{ note: any }>(
       `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/notes/${encodeURIComponent(noteRef)}/`,
-      payload,
+      patchBody,
     )
     return { note: toNote(d.note, patchBody.body || ''), body: patchBody.body || '' }
   },

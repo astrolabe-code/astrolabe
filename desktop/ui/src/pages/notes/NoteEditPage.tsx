@@ -461,7 +461,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
             kind,
             title: finalTitle,
             body: text,
-            node_id: nodeId,
+            node_vid: nodeId,
             is_public: isPublic,
             parent: parentCard || undefined,
             origin,
@@ -761,7 +761,7 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         onClose={() => setAnchorOpen(false)}
         onPick={(vid) => {
           setAnchorOpen(false)
-          update.mutate({ node_id: vid })
+          update.mutate({ node_vid: vid })
         }}
       />
 

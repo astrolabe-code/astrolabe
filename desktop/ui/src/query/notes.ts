@@ -57,7 +57,7 @@ export type NoteOrigin = 'human' | 'ai-draft' | 'ai-edited'
 export interface CreateNoteBody {
   kind: NoteKind
   body: string
-  node_id: number
+  node_vid: number
   title?: string
   is_public?: boolean
   /** ★ 深入自哪张卡（全局 id） */
@@ -85,7 +85,7 @@ export interface UpdateNoteBody {
   card_skin?: string
   is_public?: boolean
   /** ★★ 重挂锚点（`D125`）—— stable_vid；⛔ 不是主键、不是 uid ⚠ */
-  node_id?: number
+  node_vid?: number
   /** ★ 来源可改：AI 草稿改完确认后升成 ai-edited */
   origin?: NoteOrigin
 }

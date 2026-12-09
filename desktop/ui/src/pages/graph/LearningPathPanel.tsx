@@ -98,7 +98,7 @@ export default function LearningPathPanel({ projectRef, selectedVid, onPick }: P
     try {
       // ★ 先写 summary 笔记（这才是「已学」的判定依据），再打分
       await personalApi.createNote(projectRef, {
-        node_id: last.vid,
+        node_vid: last.vid,
         kind: 'summary' as any,
         body: noteText,
         title: `小结：${last.name}`,

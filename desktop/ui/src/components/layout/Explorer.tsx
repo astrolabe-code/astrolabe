@@ -139,7 +139,7 @@ export default function Explorer({
       }, 0)
       const autoName = `${label}${maxNo + 1}`
       const r = await personalApi.createNote(projectRef, {
-        node_id: vid,
+        node_vid: vid,
         kind,
         title: autoName,
         body: '',
@@ -619,7 +619,7 @@ export default function Explorer({
                     }, 0)
                     const autoName = `${label}${maxNo + 1}`
                     const r = await personalApi.createNote(projectRef, {
-                      node_id: vid,
+                      node_vid: vid,
                       kind: k,
                       title: autoName,
                       body: '',

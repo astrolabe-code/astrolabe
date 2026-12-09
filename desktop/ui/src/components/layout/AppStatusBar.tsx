@@ -178,8 +178,12 @@ export default function AppStatusBar({
             <span className="app-status-item" title={caret.name ? `光标位置 · ${caret.name}` : '光标位置'}>
               Ln {caret.line || 1}, Col {caret.column || 1}
             </span>
-            <span className="app-status-item" title="字符编码">UTF-8</span>
-            <span className="app-status-item" title="换行符">LF</span>
+            {caret.encoding && (
+              <span className="app-status-item" title="字符编码">{caret.encoding}</span>
+            )}
+            {caret.eol && (
+              <span className="app-status-item" title="换行符">{caret.eol}</span>
+            )}
             <span className="app-status-item" title="语言模式">{caret.language}</span>
           </>
         )}

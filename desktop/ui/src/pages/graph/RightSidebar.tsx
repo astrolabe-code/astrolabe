@@ -193,24 +193,31 @@ export default function RightSidebar({
   const nodeLabel = node?.qname && node.qname !== node.name ? node.qname : node?.name || ''
     const sourceLanguage = LANG_LABEL[source?.lang || ''] || (source?.lang ? source.lang : '纯文本')
     const imitationLanguage = LANG_LABEL[imitation?.lang || ''] || (imitation?.lang ? imitation.lang : '纯文本')
+    const sourceEncoding = (source?.encoding || 'utf-8').toUpperCase()
+    const sourceEol = source?.text?.includes('\r\n') ? 'CRLF' : 'LF'
+    const imitationEol = imitation?.text?.includes('\r\n') ? 'CRLF' : 'LF'
 
     const reportSourceCaret = useCallback((pos: { line: number; column: number }) => {
       publishCaretStatus({
-  ...pos,
-  language: sourceLanguage,
-  name: source?.path || '',
-  owner: 'source',
-  })
-    }, [sourceLanguage, source?.path])
+        ...pos,
+        language: sourceLanguage,
+        encoding: sourceEncoding,
+        eol: sourceEol,
+        name: source?.path || '',
+        owner: 'source',
+      })
+    }, [sourceLanguage, sourceEncoding, sourceEol, source?.path])
 
     const reportImitationCaret = useCallback((pos: { line: number; column: number }) => {
       publishCaretStatus({
-  ...pos,
-  language: imitationLanguage,
-  name: imitation?.name || '',
-  owner: imitation ? `imitation:${imitation.id}` : 'imitation',
-  })
-    }, [imitationLanguage, imitation?.id, imitation?.name])
+        ...pos,
+        language: imitationLanguage,
+        encoding: 'UTF-8',
+        eol: imitationEol,
+        name: imitation?.name || '',
+        owner: imitation ? `imitation:${imitation.id}` : 'imitation',
+      })
+    }, [imitationLanguage, imitationEol, imitation?.id, imitation?.name])
 
     // ★ 所有文件都关了 ⇒ 清掉编辑器状态；切 tab 时由新编辑器覆盖，不在这里清。
     const caretOwner = activeNote

@@ -248,6 +248,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         publishCaretStatus({
           ...caret,
           language: 'Markdown',
+          encoding: 'UTF-8',
+          eol: 'LF',
           name: note?.title || '',
           owner: noteCaretOwner,
           })

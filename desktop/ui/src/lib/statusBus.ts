@@ -27,6 +27,10 @@ export interface CaretStatus {
   line: number
   column: number
   language: string
+  /** 当前文件内容编码（跟随展示内容） */
+  encoding?: string
+  /** 当前文件换行符（跟随展示内容） */
+  eol?: string
   /** 当前编辑器实例标识；切 tab 时避免旧实例清掉新状态 */
   owner?: string
   /** 当前文件路径 / 笔记标题 */

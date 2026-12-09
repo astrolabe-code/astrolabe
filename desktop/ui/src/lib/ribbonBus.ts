@@ -56,6 +56,14 @@ export interface RibbonActions {
   sideBarVisible?: boolean
   togglePanel?: () => void
   panelCollapsed?: boolean
+  /** ★ 菜单栏动作 */
+  openPanel?: (kind: PanelKind) => void
+  refreshGraph?: () => void
+  saveNote?: () => void
+  toggleNoteMode?: () => void
+  toggleOutline?: () => void
+  panelTab?: string
+  setPanelTab?: (tab: string) => void
   }
 
 let current: RibbonActions = {}

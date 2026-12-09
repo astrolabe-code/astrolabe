@@ -21,6 +21,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { useNavigate } from 'react-router-dom'
 
 import { ribbonActions, subscribeRibbon } from '../lib/ribbonBus'
+import MenuBar from './MenuBar'
 import {
   Box,
   Copy,
@@ -176,6 +177,8 @@ export default function PersonalBar() {
       >
         <Box size={15} strokeWidth={1.6} />
       </button>
+
+      <MenuBar />
 
       {/* ★★ 顶部工作区 Tab 已按所有者要求移除；右栏编辑器 Tab 不受影响。
           TabBar 原来承担 flex:1 占位，移除后必须补 spacer，

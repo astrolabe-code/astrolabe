@@ -111,6 +111,15 @@ export default function RightSidebar({
   const [lower, setLower] = useState<LowerTab>('detail')
     const panelCollapsed = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelCollapsed)
 
+  // ★ 菜单栏「终端」：读取/切换底部 Panel 的 tab。
+  useEffect(() => {
+    patchRibbon({
+      panelTab: lower,
+      setPanelTab: (tab) => setLower(tab as LowerTab),
+    })
+    return () => clearRibbon(['panelTab', 'setPanelTab'])
+  }, [lower])
+
 
   /**
    * AI 出题：直接绑当前节点（选中节点常驻，⛔ 不需要 state + effect 那套异步，

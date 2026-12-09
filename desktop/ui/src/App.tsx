@@ -50,6 +50,10 @@ export default function App() {
         toggleSideBar: () => setPanel((cur) => (cur ? null : lastPanelRef.current)),
         panelCollapsed,
         togglePanel: () => setPanelCollapsed((v) => !v),
+        openPanel: (kind) => {
+          lastPanelRef.current = kind
+          setPanel(kind)
+        },
       })
     }, [panel, panelCollapsed])
 
@@ -72,7 +76,7 @@ export default function App() {
       return () => window.removeEventListener('keydown', onKey)
     }, [])
 
-    useEffect(() => () => clearRibbon(['sideBarVisible', 'toggleSideBar', 'panelCollapsed', 'togglePanel']), [])
+    useEffect(() => () => clearRibbon(['sideBarVisible', 'toggleSideBar', 'panelCollapsed', 'togglePanel', 'openPanel']), [])
 
   /** 图谱页懒加载 + 统一 fallback（项目内所有路由共用） */
   const graphRoute = useMemo(

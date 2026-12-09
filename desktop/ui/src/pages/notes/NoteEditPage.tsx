@@ -15,7 +15,7 @@ import MilkdownEditor, { type MilkdownEditorApi } from './MilkdownEditor'
 import { useAutoSave } from '../../lib/useAutoSave'
 import MilkdownLazy from './MilkdownLazy'
 import { closeTab, replaceTab, setTabTitle } from '../../lib/tabBus'
-  import { ribbonActions } from '../../lib/ribbonBus'
+  import { patchRibbon, clearRibbon, ribbonActions } from '../../lib/ribbonBus'
   import { publishCaretStatus, clearCaretStatus } from '../../lib/statusBus'
 
 import { NOTE_KINDS, KIND_META, kindMeta } from '../../lib/kindMeta'
@@ -422,6 +422,8 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
     else nav(`/p/${encodeURIComponent(projectRef)}`)
   }
 
+  // ★ 菜单栏「笔记」动作：只注册函数，不注册 JSX。
+
   /**
    * ★★★ 点「保存」→ **先弹确认**（`D112` 补 · 2026-10-27）⚠
    *
@@ -477,6 +479,17 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
       })()
     }
   }
+
+  const noteMenuRef = useRef({ requestSave, toggleToc })
+  noteMenuRef.current = { requestSave, toggleToc }
+  useEffect(() => {
+    patchRibbon({
+      saveNote: () => noteMenuRef.current.requestSave(),
+      toggleNoteMode: () => setMode((m) => (m === 'edit' ? 'read' : 'edit')),
+      toggleOutline: () => noteMenuRef.current.toggleToc(),
+    })
+    return () => clearRibbon(['saveNote', 'toggleNoteMode', 'toggleOutline'])
+  }, [])
 
   const save = async () => {
     const text = pendingText

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ChevronDown,
@@ -78,6 +79,7 @@ const EMPTY_VIDS: number[] = []
 export default function ProjectGraphPage() {
   const { projectRef = '' } = useParams<{ projectRef: string }>()
   const graph = useFullGraph(projectRef)
+  const qc = useQueryClient()
   const project = useProject(projectRef)
   const pathQ = useReadingPath(projectRef)
   const append = useAppendToPath(projectRef)
@@ -653,6 +655,18 @@ export default function ProjectGraphPage() {
     })
     return () => clearRibbon(['selectNode'])
   }, [])
+
+  // ★ 菜单栏「刷新图谱」
+  useEffect(() => {
+    patchRibbon({
+      refreshGraph: () => {
+        void qc.invalidateQueries({ queryKey: ['graph'] })
+        void project.refetch()
+        ribbonActions().codeData?.refreshCodeData?.()
+      },
+    })
+    return () => clearRibbon(['refreshGraph'])
+  }, [qc, project.refetch])
 
   // ★ 把当前选中节点同步给 ribbonBus（侧栏节点列表高亮 / 思考面板新建白板用）
   useEffect(() => {

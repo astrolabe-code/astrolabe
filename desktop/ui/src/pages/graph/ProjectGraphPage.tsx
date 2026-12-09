@@ -766,23 +766,6 @@ export default function ProjectGraphPage() {
     }
   }
 
-  if (graph.isError || pathQ.isError) {
-    return (
-      <AppLayout page={false}>
-        <div className="card" style={{ padding: 28, textAlign: 'center' }}>
-          <div style={{ fontSize: 14, fontWeight: 600 }}>不存在或无权访问</div>
-          <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>
-            {errorMessage(graph.error || pathQ.error)}
-          </div>
-          <div className="mt-4">
-            <Link to="/workspace">
-              <Button>回工作区</Button>
-            </Link>
-          </div>
-        </div>
-      </AppLayout>
-    )
-  }
 
   // ★★ 焦点没定之前不渲染画布：⛔ 否则先用 initialBatch() 渲染15个，
   //   默认焦点 effect 再设成「它+邻居」⇒ graph prop 变两次 ⇒ 建图两次 ⇒ 一闪而过。
@@ -1015,6 +998,24 @@ export default function ProjectGraphPage() {
     patchRibbon({ graphView: graphPanel, graphTools })
     return () => clearRibbon(['graphView', 'graphTools'])
   }, [graphPanel, graphTools])
+
+  if (graph.isError || pathQ.isError) {
+    return (
+      <AppLayout page={false}>
+        <div className="card" style={{ padding: 28, textAlign: 'center' }}>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>不存在或无权访问</div>
+          <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>
+            {errorMessage(graph.error || pathQ.error)}
+          </div>
+          <div className="mt-4">
+            <Link to="/workspace">
+              <Button>回工作区</Button>
+            </Link>
+          </div>
+        </div>
+      </AppLayout>
+    )
+  }
 
   return (
     <AppLayout

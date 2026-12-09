@@ -108,8 +108,18 @@ export function useUpdateNote(projectRef?: string | null, noteId?: string | null
   return useMutation({
     mutationFn: async (body: UpdateNoteBody): Promise<NoteDetailData> =>
       personalApi.updateNote(projectRef!, noteId!, body, vid) as unknown as Promise<NoteDetailData>,
-    onSuccess: (data) => {
-      qc.setQueryData(['note', noteId], data)
+    onSuccess: (data, variables) => {
+      // ★★ 字段级 PATCH：没带的字段必须用旧缓存兜底，⛔ 不能整条替换。
+      qc.setQueryData<NoteDetailData>(['note', projectRef, noteId, vid], (old) => ({
+        ...(old || { note: data.note, blocks: [] }),
+        note: {
+          ...(old?.note || data.note),
+          ...data.note,
+          body: variables.body !== undefined ? data.body ?? '' : old?.note?.body ?? data.note?.body ?? '',
+        },
+        body: variables.body !== undefined ? data.body ?? '' : old?.body ?? data.body ?? '',
+        blocks: variables.body !== undefined ? data.blocks ?? old?.blocks ?? [] : old?.blocks ?? data.blocks ?? [],
+      }))
       // ★★ 只改列表里那一条，⛔ 不 invalidateQueries(['notes'])
       const updated = data?.note
       if (updated?.ref) {

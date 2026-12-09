@@ -439,33 +439,37 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
 
   const save = async () => {
     const text = pendingText
-    // ★ 本次用过 AI 草稿 ⇒ 标 ai-draft（不计入写作进度）；
-    //   否则沿用笔记原有来源（⛔ 别把已有的 ai-draft 洗成 human）
-    // ★ 不再产生 AI 草稿；沿用笔记原有来源（⛔ 别把已有的 ai-draft 洗成 human）
-    const origin = String(noteQ.data?.note?.origin || 'human') as
-      | 'human'
-      | 'ai-draft'
-      | 'ai-edited'
     // ★ 名字和推导值一致 ⇒ 传空，让后端自己截（* 语义仍是「自动」）⚠
     const finalTitle = draftTitle.trim() === suggested ? '' : draftTitle.trim()
     try {
-      const data = editing
-        ? await update.mutateAsync({
-            kind,
-            title: finalTitle,
-            body: text,
-            is_public: isPublic,
-            origin,
-          })
-        : await create.mutateAsync({
-            kind,
-            title: finalTitle,
-            body: text,
-            node_vid: nodeId,
-            is_public: isPublic,
-            parent: parentCard || undefined,
-            origin,
-          })
+      /**
+       * ★★ 字段级保存：已有笔记「保存」只写正文。
+       *   kind / node_vid 都只在用户点对应按钮时单独 PATCH；
+       *   ⛔ 不许每次保存正文都把 kind 重复写一遍。
+       */
+      let data: Awaited<ReturnType<typeof update.mutateAsync>> | undefined
+      if (editing) {
+        data = await update.mutateAsync({ body: text })
+        savedRef.current.text = text
+        if (finalTitle !== savedRef.current.title) {
+          data = await update.mutateAsync({ title: finalTitle })
+          savedRef.current.title = finalTitle
+        }
+      } else {
+        const origin = String(noteQ.data?.note?.origin || 'human') as
+          | 'human'
+          | 'ai-draft'
+          | 'ai-edited'
+        data = await create.mutateAsync({
+          kind,
+          title: finalTitle,
+          body: text,
+          node_vid: nodeId,
+          is_public: isPublic,
+          parent: parentCard || undefined,
+          origin,
+        })
+      }
 
       // ★★ 保存成功先关确认弹窗（合一页不跳路由，弹窗不会随组件卸载自动消失）⚠
       setConfirmOpen(false)
@@ -537,21 +541,17 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
       // ★ 正文和标题都没变才跳过（只改标题也要存）
       if (md === savedRef.current.text && t === savedRef.current.title) return
       try {
-        const saved = await update.mutateAsync({
-          kind,
-          // ★ 标题用上方输入框的值；空串交给后端 auto_title 兜底
-          title: t,
-          body: md,
-          is_public: isPublic,
-          origin: String(noteQ.data.note.origin || 'human') as
-            | 'human'
-            | 'ai-draft'
-            | 'ai-edited',
-        })
-        // ★ 基线用**服务端返回的标题**（空串时后端会按正文自动起名）
-        savedRef.current = {
-          text: md,
-          title: String(saved?.note?.title || t),
+        // ★★ 字段级自动保存：正文一次、标题一次；
+        //   ⛔ 不再把 kind / node_vid / is_public / origin 跟着正文反复写。
+        if (md !== savedRef.current.text) {
+          await update.mutateAsync({ body: md })
+          savedRef.current.text = md
+        }
+        if (t !== savedRef.current.title) {
+          // ★ 空串交给后端 auto_title 兜底。
+          await update.mutateAsync({ title: t })
+          // ★ 基线记「本地输入的原值」，空串时别被后端自动名带偏导致反复 patch。
+          savedRef.current.title = t
         }
         setDirty(false)
         setErr('')
@@ -560,9 +560,9 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         // ⚠ 抛出去 —— 关闭 tab 时容器要知道「没存成」，别静默关掉
         throw e
       }
-    },
-    [editing, kind, title, isPublic, update, noteQ.data],
-  )
+      },
+      [editing, title, update, noteQ.data],
+      )
 
   /**
    * ★★ 保存调度交给 useAutoSave（和仿写**同一份实现**）。
@@ -663,9 +663,13 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
         title="点击切换类型"
         onClick={() => {
           const i = NOTE_KINDS.indexOf(kind)
-          setKind(NOTE_KINDS[(i + 1) % NOTE_KINDS.length])
-          // ★ 类型按钮不是编辑区活动：只取消旧补全，不触发新请求。
+          const next = NOTE_KINDS[(i + 1) % NOTE_KINDS.length]
+          setKind(next)
           cancelGhost()
+          // ★ 类型单独落库；⛔ 不跟正文保存混在一起。
+          if (editing && noteQ.data?.note) {
+            void update.mutateAsync({ kind: next }).catch((e) => setErr(errorMessage(e)))
+          }
         }}
         style={{ ...badgeStyle, fontFamily: 'var(--font-ui)', cursor: 'pointer' }}
       >
@@ -904,8 +908,11 @@ export default function NoteEditPage(embedded?: NoteEditEmbeddedProps) {
                   title={kindMeta(k).hint}
                   onClick={() => {
                     setKind(k)
-                    // ★ 类型按钮不是编辑区活动：只取消旧补全，不触发新请求。
                     cancelGhost()
+                    // ★ 类型单独落库；⛔ 不跟正文保存混在一起。
+                    if (editing && noteQ.data?.note) {
+                      void update.mutateAsync({ kind: k }).catch((e) => setErr(errorMessage(e)))
+                    }
                   }}
                   style={{
                     padding: '1px 8px',

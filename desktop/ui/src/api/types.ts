@@ -301,6 +301,8 @@ export interface NoteListData {
 export interface NoteDetailData {
   note: Note
   blocks: NoteBlock[]
+  /** ★ PATCH body 时由请求体补齐；元数据 PATCH 时保持 undefined */
+  body?: string
 }
 
 /* ---------------------------------------------------------------- 评论（B201/B203④ / 契约 §22.3） */

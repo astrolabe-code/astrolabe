@@ -24,8 +24,9 @@
  * - 侧边栏（RibbonPanel）宽度可拖 ⇒ SplitPane
  * - 内容区吃剩余 ⇒ flex:1
  */
-import type { ReactNode } from 'react'
+import { useCallback, type ReactNode } from 'react'
 import SplitPane from '../SplitPane'
+import { patchRibbon, clearRibbon } from '../../lib/ribbonBus'
 
 interface WorkbenchShellProps {
   /** 最左图标栏（固定宽度，不可拖） */
@@ -37,8 +38,7 @@ interface WorkbenchShellProps {
   /** 侧边栏初始/最小宽度 */
   sideBarInitialWidth?: number
   sideBarMinWidth?: number
-  /** ★ 画布全屏请求计数：变化时把侧栏拖到最右，不维护最大化状态。 */
-  sideBarMaximizeToken?: number
+
   /** 拖到边缘自动收起 / 从边缘拖出自动展开；side=right 表示从“侧栏拉满”恢复 */
   onSideBarCollapsedChange?: (next: boolean, side?: 'left' | 'right') => void
   /** ★ 全局底部 Panel（编辑器区域下方，不跨左栏） */
@@ -54,13 +54,17 @@ export default function WorkbenchShell({
   activityBarWidth = 48,
   sideBarInitialWidth = 300,
   sideBarMinWidth = 170,
-  sideBarMaximizeToken = 0,
   onSideBarCollapsedChange,
   panel,
   panelCollapsed = false,
   onPanelCollapsedChange,
   children,
-}: WorkbenchShellProps) {
+  }: WorkbenchShellProps) {
+  const registerMaximizeSideBar = useCallback((maximize: () => void) => {
+    patchRibbon({ maximizeSideBar: maximize })
+    return () => clearRibbon(['maximizeSideBar'])
+  }, [])
+
   return (
     <div style={{ display: 'flex', flex: 1, minHeight: 0, minWidth: 0 }}>
       {/* ── 活动栏：固定宽度，⛔ 不是分栏（SplitPane 的拖拽/测量全都用不上）── */}
@@ -84,7 +88,7 @@ export default function WorkbenchShell({
         storageKey="astrolabe.workbench.sideBarWidth.v2"
         collapsed={!sideBar}
         collapsedSide="left"
-        maximizeFixedToken={sideBarMaximizeToken}
+        registerMaximize={registerMaximizeSideBar}
         snap
         onCollapsedChange={onSideBarCollapsedChange}
       >

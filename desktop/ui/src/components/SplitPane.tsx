@@ -51,8 +51,8 @@ interface SplitPaneProps {
   renderToggle?: () => ReactNode
   /** 收起时隐藏哪一栏（默认隐藏固定宽那一栏 = 侧栏） */
   collapsedSide?: 'fixed' | 'left' | 'right'
-  /** ★ 请求把 fixed 栏拖到极限；每次递增都执行一次，不维护状态。 */
-  maximizeFixedToken?: number
+  /** ★ 注册“直接拉满 fixed 栏”的动作；调用即执行，不维护状态。 */
+  registerMaximize?: (maximize: () => void) => () => void
 
   /** 转上下分栏的**容器宽度**阈值 px（默认 520；⛔ 不是窗口宽度）
    *  · 传 0 ⇒ 关闭自动堆叠（本来就是上下分栏、或窄屏由页面自己处理时用） */
@@ -140,7 +140,7 @@ export default function SplitPane({
   snap = false,
   snapThreshold = 48,
   storageKey,
-  maximizeFixedToken = 0,
+  registerMaximize,
   }: SplitPaneProps) {
   const innerRef = useRef<HTMLDivElement>(null)
   const ref = containerRef ?? innerRef
@@ -249,18 +249,19 @@ export default function SplitPane({
 
 
 
-  /** ★ 每次收到拉满请求，都等价于用户把分隔条拖到极限；⛔ 不维护状态。 */
-  const lastMaximizeTokenRef = useRef(maximizeFixedToken)
+  /** ★ 注册直接拉满动作：调用一次就执行一次，⛔ 不比较、不记状态。 */
   useEffect(() => {
-    if (lastMaximizeTokenRef.current === maximizeFixedToken) return
-    lastMaximizeTokenRef.current = maximizeFixedToken
-    const el = ref.current
-    const inner = vertical
-      ? (el?.clientHeight ?? window.innerHeight)
-      : (el?.clientWidth ?? window.innerWidth)
-    const max = Math.max(0, inner - HANDLE_WIDTH)
-    setSize(fixed === 'left' ? max : 0)
-  }, [maximizeFixedToken, fixed, vertical, ref])
+    if (!registerMaximize) return
+    const maximize = () => {
+      const el = ref.current
+      const inner = cfg.current.vertical
+        ? (el?.clientHeight ?? window.innerHeight)
+        : (el?.clientWidth ?? window.innerWidth)
+      const max = Math.max(0, inner - HANDLE_WIDTH)
+      setSize(cfg.current.fixed === 'left' ? max : 0)
+    }
+    return registerMaximize(maximize)
+  }, [registerMaximize, ref])
 
   useEffect(() => {
     const innerOf = () => {

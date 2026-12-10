@@ -38,8 +38,6 @@ const ProjectGraphPage = lazy(() => import('./pages/graph/ProjectGraphPage'))
 export default function App() {
   const location = useLocation()
   const [panel, setPanel] = useState<PanelKind | null>(null)
-  /** ★ 画布全屏请求：每次点击递增，让 SplitPane 直接拖到最大。 */
-  const [sideBarMaximizeToken, setSideBarMaximizeToken] = useState(0)
     /** ★ 全局底部 Panel 可见性（VSCode Ctrl+J） */
     const [panelCollapsed, setPanelCollapsed] = useState(false)
     const panelView = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelView)
@@ -70,11 +68,12 @@ export default function App() {
 
   useEffect(() => {
     patchRibbon({
-      // ★ 单向动作：点一次就拉满，不再根据上次状态 toggle。
+      // ★ 单向动作：打开图谱后调用 SplitPane 注册的拉满函数。
       maximizeCanvasFullscreen: () => {
         lastPanelRef.current = 'graph'
         setPanel('graph')
-        setSideBarMaximizeToken((v) => v + 1)
+        // 等面板展开完成，避免 collapsed 恢复逻辑覆盖拉满尺寸。
+        window.setTimeout(() => ribbonActions().maximizeSideBar?.(), 0)
         },
     })
     return () => clearRibbon(['maximizeCanvasFullscreen'])
@@ -157,7 +156,6 @@ export default function App() {
         <WorkbenchShell
           activityBar={<Ribbon active={panel} onToggle={togglePanel} />}
           sideBar={panel ? <RibbonPanel kind={panel} onClose={closeSideBar} /> : null}
-          sideBarMaximizeToken={sideBarMaximizeToken}
           onSideBarCollapsedChange={(next, side) => {
             // 右侧被拖到极限：不做状态切换，只保留当前面板。
             if (side === 'right') return

@@ -56,6 +56,8 @@ export interface RibbonActions {
   sideBarVisible?: boolean
   togglePanel?: () => void
   panelCollapsed?: boolean
+  /** ★ 画布全屏：SplitPane 注册，App 调用；无条件把左侧分栏拖到最大 */
+  maximizeSideBar?: () => void
   /** ★ 菜单栏动作 */
   openPanel?: (kind: PanelKind) => void
   refreshGraph?: () => void

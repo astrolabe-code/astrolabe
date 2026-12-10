@@ -37,7 +37,10 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
   const curVid = useSyncExternalStore(subscribeRibbon, () => ribbonActions().currentNodeVid)
   const codeData = useSyncExternalStore(subscribeRibbon, () => ribbonActions().codeData)
     const graphView = useSyncExternalStore(subscribeRibbon, () => ribbonActions().graphView)
-    const graphTools = useSyncExternalStore(subscribeRibbon, () => ribbonActions().graphTools)
+    const graphViewVersion = useSyncExternalStore(subscribeRibbon, () => ribbonActions().graphViewVersion)
+    // ★ 工具区从稳定 ref 读，version 变化触发重渲染；避免注册新 JSX 时闪空。
+    void graphViewVersion
+    const graphTools = ribbonActions().graphToolsRef?.current ?? null
 
   /** ★ 搜索结果跳笔记：命中里就有标题，直接拿它开标签 */
   const go = (path: string, title?: string) => {

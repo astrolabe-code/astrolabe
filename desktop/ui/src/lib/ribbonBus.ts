@@ -44,6 +44,10 @@ export interface RibbonActions {
   graphView?: ReactNode
   /** ★ 图谱面板标题区的业务工具（改图 / 学习路径等） */
   graphTools?: ReactNode
+  /** ★ 图谱面板稳定 bridge：只更新 ref/version，避免清空 JSX 的空白帧 */
+  graphViewRef?: MutableRefObject<ReactNode>
+  graphToolsRef?: MutableRefObject<ReactNode>
+  graphViewVersion?: number
   /** ★ 全局底部 Panel 内容（RightSidebar 注册；WorkbenchShell 渲染） */
   panelView?: ReactNode
   /** ★ 全局 Panel 内容 ref + 版本号：避免注册 JSX 导致 App 重渲染循环 */

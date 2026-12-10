@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
@@ -31,7 +39,12 @@ import {
 import AppLayout from '../../components/AppLayout'
 import { RailButton } from '../../components/PageBar'
 import { FileCode2 } from 'lucide-react'
-import { patchRibbon, clearRibbon, ribbonActions } from '../../lib/ribbonBus'
+import {
+  patchRibbon,
+  clearRibbon,
+  ribbonActions,
+  subscribeRibbon,
+} from '../../lib/ribbonBus'
   import { publishWorkbenchStatus, clearWorkbenchStatus } from '../../lib/statusBus'
 import Button from '../../components/ui/Button'
 import EmptyState from '../../components/ui/EmptyState'
@@ -75,6 +88,12 @@ function initialBatch() {
 //   * 布局、流星、阶段通知**全部被打断**（* 实测踩到）⚠
 const EMPTY_ITEMS: import('../../api/types').ReadingPathItem[] = []
 const EMPTY_VIDS: number[] = []
+
+/** ★ 稳定图谱桥：RibbonPanel 挂一次，内容变化靠 version 更新。 */
+function GraphViewBridge() {
+  useSyncExternalStore(subscribeRibbon, () => ribbonActions().graphViewVersion)
+  return <>{ribbonActions().graphViewRef?.current ?? null}</>
+}
 
 export default function ProjectGraphPage() {
   const { projectRef = '' } = useParams<{ projectRef: string }>()
@@ -1002,9 +1021,21 @@ export default function ProjectGraphPage() {
       </>
     )
 
+  // ★ 图谱面板稳定 bridge：App / RibbonPanel 只订阅 version，不接收会闪空的 JSX。
+  const graphViewRef = useRef<ReactNode>(null)
+  const graphToolsRef = useRef<ReactNode>(null)
+  graphViewRef.current = graphPanel
+  graphToolsRef.current = graphTools
   useEffect(() => {
-    patchRibbon({ graphView: graphPanel, graphTools })
-    return () => clearRibbon(['graphView', 'graphTools'])
+    patchRibbon({
+      graphView: <GraphViewBridge />,
+      graphViewRef,
+      graphToolsRef,
+    })
+    return () => clearRibbon(['graphView', 'graphViewRef', 'graphToolsRef', 'graphViewVersion'])
+  }, [])
+  useEffect(() => {
+    patchRibbon({ graphViewVersion: (ribbonActions().graphViewVersion ?? 0) + 1 })
   }, [graphPanel, graphTools])
 
   if (graph.isError || pathQ.isError) {

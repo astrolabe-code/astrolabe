@@ -39,6 +39,7 @@ interface WorkbenchShellProps {
   sideBarMinWidth?: number
   /** ★ 当前侧栏被拉满、右侧编辑器被挤掉（等价于把分隔线拖到最右） */
   sideBarMaximized?: boolean
+  sideBarMaximizeToken?: number
   /** 拖到边缘自动收起 / 从边缘拖出自动展开；side=right 表示从“侧栏拉满”恢复 */
   onSideBarCollapsedChange?: (next: boolean, side?: 'left' | 'right') => void
   /** ★ 全局底部 Panel（编辑器区域下方，不跨左栏） */
@@ -55,6 +56,7 @@ export default function WorkbenchShell({
   sideBarInitialWidth = 300,
   sideBarMinWidth = 170,
   sideBarMaximized = false,
+  sideBarMaximizeToken = 0,
   onSideBarCollapsedChange,
   panel,
   panelCollapsed = false,
@@ -85,6 +87,7 @@ export default function WorkbenchShell({
         collapsed={!sideBar}
         collapsedSide="left"
         maximizeFixed={sideBarMaximized}
+        maximizeFixedToken={sideBarMaximizeToken}
         snap
         onCollapsedChange={onSideBarCollapsedChange}
       >

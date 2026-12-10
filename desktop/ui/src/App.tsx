@@ -40,6 +40,7 @@ export default function App() {
   const [panel, setPanel] = useState<PanelKind | null>(null)
     /** ★ 图谱画布全屏 = 左侧功能面板拉满，右侧编辑器被挤掉 */
     const [sideBarMaximized, setSideBarMaximized] = useState(false)
+  const [sideBarMaximizeToken, setSideBarMaximizeToken] = useState(0)
     /** ★ 全局底部 Panel 可见性（VSCode Ctrl+J） */
     const [panelCollapsed, setPanelCollapsed] = useState(false)
     const panelView = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelView)
@@ -79,7 +80,8 @@ export default function App() {
         lastPanelRef.current = 'graph'
         setPanel('graph')
         setSideBarMaximized(true)
-      },
+        setSideBarMaximizeToken((v) => v + 1)
+        },
     })
     return () => clearRibbon(['maximizeCanvasFullscreen'])
   }, [])
@@ -167,6 +169,7 @@ export default function App() {
           activityBar={<Ribbon active={panel} onToggle={togglePanel} />}
           sideBar={panel ? <RibbonPanel kind={panel} onClose={closeSideBar} /> : null}
           sideBarMaximized={sideBarMaximized}
+          sideBarMaximizeToken={sideBarMaximizeToken}
           onSideBarCollapsedChange={(next, side) => {
             // 右侧被挤掉 ⇒ 退出“图谱全屏”，但保留图谱面板打开。
             if (side === 'right') {

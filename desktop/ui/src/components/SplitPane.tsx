@@ -56,6 +56,8 @@ interface SplitPaneProps {
    *   和 collapsed 不同：⛔ 不卸载子树，不会让页面注册的状态被清掉。
    */
   maximizeFixed?: boolean
+  /** ★ 每次用户请求拉满时递增；即使 maximizeFixed 已是 true 也强制重拉。 */
+  maximizeFixedToken?: number
 
   /** 转上下分栏的**容器宽度**阈值 px（默认 520；⛔ 不是窗口宽度）
    *  · 传 0 ⇒ 关闭自动堆叠（本来就是上下分栏、或窄屏由页面自己处理时用） */
@@ -144,6 +146,7 @@ export default function SplitPane({
   snapThreshold = 48,
   storageKey,
   maximizeFixed = false,
+  maximizeFixedToken = 0,
   }: SplitPaneProps) {
   const innerRef = useRef<HTMLDivElement>(null)
   const ref = containerRef ?? innerRef
@@ -182,32 +185,7 @@ export default function SplitPane({
     }
   }, [size, storageKey])
 
-  /**
-   * ★★ 外部 maximizeFixed：等价于用户把分隔条拖到极限。
-   *   ⛔ 不设置 collapsed / hiddenSide ⇒ 另一侧子树仍然挂载；
-   *   ✓ 记录旧尺寸，退出时恢复。
-   */
-  const prevMaximizeRef = useRef(maximizeFixed)
-  useEffect(() => {
-    const was = prevMaximizeRef.current
-    prevMaximizeRef.current = maximizeFixed
-    if (was === maximizeFixed) return
-    const el = ref.current
-    const inner = vertical
-      ? (el?.clientHeight ?? window.innerHeight)
-      : (el?.clientWidth ?? window.innerWidth)
-    const max = Math.max(0, inner - HANDLE_WIDTH)
-    if (maximizeFixed) {
-      if (sizeRef.current > 0 && sizeRef.current < max) {
-        lastSizeRef.current = sizeRef.current
-      }
-      setSize(fixed === 'left' ? max : 0)
-      return
-    }
-    let restore = lastSizeRef.current
-    if (!Number.isFinite(restore) || restore <= 0 || restore >= inner) restore = initial
-    setSize(Math.min(max, Math.max(Math.min(min, max), restore)))
-  }, [maximizeFixed, fixed, vertical, snap, min, initial, ref])
+
 
   useEffect(() => {
     const el = ref.current
@@ -274,6 +252,46 @@ export default function SplitPane({
     if (!Number.isFinite(restore) || restore <= 0 || restore >= inner) restore = initial
     setSize(Math.min(max, Math.max(Math.min(min, max), restore)))
   }, [collapsed, hiddenSide, fixed, vertical, snap, initial, min, ref])
+
+  /**
+   * ★★ 外部 maximizeFixed：等价于用户把分隔条拖到极限。
+   *   ⛔ 不设置 collapsed / hiddenSide ⇒ 另一侧子树仍然挂载；
+   *   ✓ 记录旧尺寸，退出时恢复。
+   */
+  const prevMaximizeRef = useRef(maximizeFixed)
+  useEffect(() => {
+    const was = prevMaximizeRef.current
+    prevMaximizeRef.current = maximizeFixed
+    if (was === maximizeFixed) return
+    const el = ref.current
+    const inner = vertical
+      ? (el?.clientHeight ?? window.innerHeight)
+      : (el?.clientWidth ?? window.innerWidth)
+    const max = Math.max(0, inner - HANDLE_WIDTH)
+    if (maximizeFixed) {
+      if (sizeRef.current > 0 && sizeRef.current < max) {
+        lastSizeRef.current = sizeRef.current
+      }
+      setSize(fixed === 'left' ? max : 0)
+      return
+    }
+    let restore = lastSizeRef.current
+    if (!Number.isFinite(restore) || restore <= 0 || restore >= inner) restore = initial
+    setSize(Math.min(max, Math.max(Math.min(min, max), restore)))
+  }, [maximizeFixed, fixed, vertical, snap, min, initial, ref])
+
+  /** ★ 每次点击「画布全屏」都强制重拉，不受 maximizeFixed 是否已 true 影响。 */
+  const lastMaximizeTokenRef = useRef(maximizeFixedToken)
+  useEffect(() => {
+    if (lastMaximizeTokenRef.current === maximizeFixedToken) return
+    lastMaximizeTokenRef.current = maximizeFixedToken
+    const el = ref.current
+    const inner = vertical
+      ? (el?.clientHeight ?? window.innerHeight)
+      : (el?.clientWidth ?? window.innerWidth)
+    const max = Math.max(0, inner - HANDLE_WIDTH)
+    setSize(fixed === 'left' ? max : 0)
+  }, [maximizeFixedToken, fixed, vertical, ref])
 
   useEffect(() => {
     const innerOf = () => {

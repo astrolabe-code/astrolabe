@@ -1,4 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
 import QuickNote from './pages/notes/QuickNote'
@@ -36,27 +45,44 @@ export default function App() {
     const panelView = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelView)
   /** 记住最后打开的侧栏，供拖边缘展开时恢复 */
   const lastPanelRef = useRef<PanelKind>('explorer')
-  const togglePanel = (k: PanelKind) => setPanel((cur) => {
-    const next = cur === k ? null : k
-    if (next) lastPanelRef.current = next
-    return next
-  })
+  const panelRef = useRef<PanelKind | null>(panel)
+  const maximizedRef = useRef(sideBarMaximized)
+  panelRef.current = panel
+  maximizedRef.current = sideBarMaximized
+
+  /** ★ 统一关闭侧栏：必须同时清掉图谱全屏状态，避免下次 toggle 反向。 */
+  const closeSideBar = useCallback(() => {
+    setPanel(null)
+    setSideBarMaximized(false)
+  }, [])
+
+  const togglePanel = (k: PanelKind) => {
+    const cur = panelRef.current
+    if (cur === k) {
+      closeSideBar()
+      return
+    }
+    lastPanelRef.current = k
+    setPanel(k)
+    setSideBarMaximized(false)
+  }
+
       // ★ VSCode 风格布局快捷键：Ctrl+B 侧栏，Ctrl+J 下方面板。
   useEffect(() => {
-    patchRibbon({ closePanel: () => setPanel(null) })
+    patchRibbon({ closePanel: closeSideBar })
   }, [])
 
   useEffect(() => {
     patchRibbon({
       toggleCanvasFullscreen: () => {
-        setSideBarMaximized((v) => {
-          const next = !v
-          if (next) {
-            lastPanelRef.current = 'graph'
-            setPanel('graph')
-          }
-          return next
-        })
+        // ★ 只有「当前就是 graph 且已经拉满」才是退出；
+        //   其它情况（包括关闭后 panel=null）一律进入全屏。
+        const shouldMaximize = !(maximizedRef.current && panelRef.current === 'graph')
+        setSideBarMaximized(shouldMaximize)
+        if (shouldMaximize) {
+          lastPanelRef.current = 'graph'
+          setPanel('graph')
+        }
       },
     })
     return () => clearRibbon(['toggleCanvasFullscreen'])
@@ -67,11 +93,12 @@ export default function App() {
       patchRibbon({
         sideBarVisible: !!panel || sideBarMaximized,
         toggleSideBar: () => {
-          if (sideBarMaximized) {
+          if (maximizedRef.current) {
             setSideBarMaximized(false)
             return
           }
-          setPanel((cur) => (cur ? null : lastPanelRef.current))
+          if (panelRef.current) closeSideBar()
+          else setPanel(lastPanelRef.current)
         },
         panelCollapsed,
         togglePanel: () => setPanelCollapsed((v) => !v),
@@ -142,7 +169,7 @@ export default function App() {
             · 活动栏不可拖 ⇒ 普通 div；只有侧栏那条线用 SplitPane */}
         <WorkbenchShell
           activityBar={<Ribbon active={panel} onToggle={togglePanel} />}
-          sideBar={panel ? <RibbonPanel kind={panel} onClose={() => setPanel(null)} /> : null}
+          sideBar={panel ? <RibbonPanel kind={panel} onClose={closeSideBar} /> : null}
           sideBarMaximized={sideBarMaximized}
           onSideBarCollapsedChange={(next, side) => {
             // 右侧被挤掉 ⇒ 退出“图谱全屏”，但保留图谱面板打开。
@@ -150,7 +177,8 @@ export default function App() {
               setSideBarMaximized(next)
               return
             }
-            setPanel(next ? null : lastPanelRef.current)
+            if (next) closeSideBar()
+            else setPanel(lastPanelRef.current)
           }}
           panel={panelView ?? null}
           panelCollapsed={panelCollapsed}

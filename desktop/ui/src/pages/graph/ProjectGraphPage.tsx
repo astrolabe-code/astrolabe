@@ -1040,13 +1040,24 @@ export default function ProjectGraphPage() {
           flexDirection: 'column',
           gap: 0,
           // ★ 与列表页完全一致：顶部 0、左右 18px ⇒ 顶栏下面直接是卡片，顶满
-          // ★ 与列表页一致：贴边铺满，只有全屏模式保留 12px
+          // ★ 与列表页一致：正常模式贴边；全屏只覆盖编辑区，保留顶栏菜单和底部状态栏。
           padding: fullscreen ? 12 : 0,
           // ★★ 移动端用 `dvh`（* 动态视口高，* 避开地址栏伸缩）⚠
-          height: fullscreen ? '100dvh' : 'calc(100dvh - var(--nav-h, 35px))',
+          height: fullscreen
+            ? 'calc(100dvh - var(--nav-h, 35px) - 22px)'
+            : 'calc(100dvh - var(--nav-h, 35px))',
           minHeight: fullscreen ? undefined : 520,
           ...(fullscreen
-            ? { position: 'fixed', inset: 0, zIndex: 60, background: 'var(--card)', padding: 12 }
+            ? {
+                position: 'fixed',
+                top: 'var(--nav-h, 35px)',
+                left: 0,
+                right: 0,
+                bottom: 22,
+                zIndex: 60,
+                background: 'var(--card)',
+                padding: 12,
+              }
             : {}),
         }}
       >

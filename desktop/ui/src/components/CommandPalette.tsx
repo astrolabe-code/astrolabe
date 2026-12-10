@@ -1,68 +1,75 @@
 /**
- * ★★★ **Ctrl+K 搜索面板**（个人版）
+ * ★★★ 真正的命令面板（VS Code Ctrl+Shift+P / Ctrl+K 风格）
  *
- * 所有者：「obsidian 有搜索笔记的功能吗？」「可以，做吧」
+ * ⚠ 与左侧「搜索」面板分工：
+ *   · 搜索面板：搜笔记正文 / 标题 / 节点名；
+ *   · 命令面板：搜索并执行操作。
  *
- * ## 为什么是面板，不是搜索页
- *
- * ```\n * 搜索页     跳走 → 搜 → 再跳回来     打断当前阅读\n * 面板       随时唤出，Esc 就回去     符合"随手找一句"\n * ```\n *
- * ## 搜两类东西
- *
- * ```\n * 笔记   正文 / 标题 命中（SQLite FTS5 trigram）→ 打开阅读页\n * 节点   名字 / 文件 命中                      → 打开项目页并选中它\n * ```\n *
- * ⚠ 跨项目搜：结果里带项目名，否则两个项目都有 `init` 时分不清。
+ * 命令只来自当前已注册的 ribbonActions / 路由能力。
+ * 没有对应能力的命令禁用，不放装饰性空命令。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 
-import { patchRibbon, clearRibbon } from '../lib/ribbonBus'
-import { FileText, Search, X } from 'lucide-react'
+import { patchRibbon, clearRibbon, ribbonActions, subscribeRibbon } from '../lib/ribbonBus'
+import { Search, X } from 'lucide-react'
 
-interface NoteHit {
-  ref: string
-  no: number
-  title: string
-  kind: string
-  node: string
-  snippet: string
-  project: string
-  project_ref: string
+interface DesktopApi {
+  openDataDir?: () => Promise<boolean>
 }
 
-interface NodeHit {
-  vid: number
-  kind: string
-  name: string
-  rel_path: string
-  line: number
-  project: string
-  project_ref: string
+interface Command {
+  id: string
+  label: string
+  group: string
+  detail?: string
+  hint?: string
+  enabled: boolean
+  run: () => void
 }
 
-const KIND_CN: Record<string, string> = {
-  flash: '灵光一闪',
-  question: '质疑',
-  confusion: '困惑',
-  pitfall: '踩坑',
-  summary: '小结',
+const groupLabel: React.CSSProperties = {
+  padding: '8px 12px 4px',
+  fontSize: 10.5,
+  color: 'var(--text-faint)',
+  letterSpacing: 0.4,
+}
+
+const itemStyle: React.CSSProperties = {
+  display: 'flex',
+  gap: 8,
+  width: '100%',
+  textAlign: 'left',
+  border: 'none',
+  background: 'transparent',
+  padding: '7px 12px',
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+  alignItems: 'center',
+  color: 'var(--text-main, #1f2937)',
+  fontSize: 12.5,
 }
 
 export default function CommandPalette() {
   const nav = useNavigate()
+  const loc = useLocation()
+  const actions = useSyncExternalStore(subscribeRibbon, ribbonActions)
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
-  const [notes, setNotes] = useState<NoteHit[]>([])
-  const [nodes, setNodes] = useState<NodeHit[]>([])
   const [active, setActive] = useState(0)
-  const [busy, setBusy] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // ---- 唤出 / 关闭
+  const m = loc.pathname.match(/^\/p\/([^/]+)/)
+  const projectRef = m ? decodeURIComponent(m[1]) : ''
+  const api = (window as unknown as { astrolabe?: DesktopApi }).astrolabe
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'p')) {
+      const k = e.key.toLowerCase()
+      if ((e.ctrlKey || e.metaKey) && (k === 'k' || k === 'p')) {
         e.preventDefault()
-        setOpen((v) => (e.key.toLowerCase() === 'p' ? true : !v))
+        setOpen((v) => (k === 'p' ? true : !v))
       } else if (e.key === 'Escape') {
         setOpen(false)
       }
@@ -71,88 +78,207 @@ export default function CommandPalette() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-    // ★ 顶栏可见命令按钮调用这里；快捷键仍由上面的监听处理。
-    useEffect(() => {
-      patchRibbon({ openCommandPalette: () => setOpen(true) })
-      return () => clearRibbon(['openCommandPalette'])
-    }, [])
-
-
   useEffect(() => {
-    if (open) {
-      setQ('')
-      setNotes([])
-      setNodes([])
-      setActive(0)
-      // ⚠ 等一帧再 focus，否则元素还没挂上
-      setTimeout(() => inputRef.current?.focus(), 30)
-    }
-  }, [open])
+    patchRibbon({ openCommandPalette: () => setOpen(true) })
+    return () => clearRibbon(['openCommandPalette'])
+  }, [])
 
-  // ---- 查询（150ms 防抖）
   useEffect(() => {
     if (!open) return
-    const kw = q.trim()
-    if (!kw) {
-      setNotes([])
-      setNodes([])
-      return
-    }
-    setBusy(true)
-    const t = window.setTimeout(async () => {
-      try {
-        const r = await fetch(`/api/search/?q=${encodeURIComponent(kw)}`)
-        const j = await r.json()
-        if (j.ok) {
-          setNotes((j.data.notes || []) as NoteHit[])
-          setNodes((j.data.nodes || []) as NodeHit[])
-          setActive(0)
-        }
-      } catch {
-        /* 搜索失败就当没结果，不打断 */
-      } finally {
-        setBusy(false)
-      }
-    }, 150)
+    setQ('')
+    setActive(0)
+    const t = window.setTimeout(() => inputRef.current?.focus(), 30)
     return () => window.clearTimeout(t)
-  }, [q, open])
+  }, [open])
 
-  const flat = useMemo(
-    () => [
-      ...notes.map((n) => ({ type: 'note' as const, n })),
-      ...nodes.map((n) => ({ type: 'node' as const, n })),
-    ],
-    [notes, nodes],
-  )
+  const commands = useMemo<Command[]>(() => {
+    const terminalTabs: Array<[string, string]> = [
+      ['detail', '终端：切到详情'],
+      ['community', '终端：切到社区'],
+      ['flow', '终端：切到执行流'],
+      ['path', '终端：切到学习路径'],
+      ['qa', '终端：切到问答'],
+    ]
 
-  const go = useCallback(
-    (i: number) => {
-      const item = flat[i]
-      if (!item) return
-      if (item.type === 'note') {
-        nav(`/p/${encodeURIComponent(item.n.project_ref)}/notes/${encodeURIComponent(item.n.ref)}`)
-      } else {
-        nav(`/p/${encodeURIComponent(item.n.project_ref)}?node=${item.n.vid}`)
-      }
-      setOpen(false)
-    },
-    [flat, nav],
-  )
+    return [
+      {
+        id: 'view.explorer',
+        label: '视图：打开资源管理器',
+        group: '视图',
+        hint: '侧栏',
+        enabled: !!actions.openPanel,
+        run: () => actions.openPanel?.('explorer'),
+      },
+      {
+        id: 'view.graph',
+        label: '视图：打开图谱面板',
+        group: '视图',
+        hint: '侧栏',
+        enabled: !!actions.openPanel,
+        run: () => actions.openPanel?.('graph'),
+      },
+      {
+        id: 'view.search',
+        label: '视图：打开搜索面板',
+        group: '视图',
+        detail: '搜笔记正文、标题、节点名',
+        enabled: !!actions.openPanel,
+        run: () => actions.openPanel?.('search'),
+      },
+      {
+        id: 'view.thinking',
+        label: '视图：打开思考模式',
+        group: '视图',
+        hint: '侧栏',
+        enabled: !!actions.openPanel,
+        run: () => actions.openPanel?.('thinking'),
+      },
+      {
+        id: 'view.toggleSideBar',
+        label: actions.sideBarVisible ? '视图：隐藏侧栏' : '视图：显示侧栏',
+        group: '视图',
+        hint: 'Ctrl+B',
+        enabled: !!actions.toggleSideBar,
+        run: () => actions.toggleSideBar?.(),
+      },
+      {
+        id: 'view.togglePanel',
+        label: actions.panelCollapsed === false ? '视图：隐藏终端面板' : '视图：显示终端面板',
+        group: '视图',
+        hint: 'Ctrl+J',
+        enabled: !!actions.togglePanel,
+        run: () => actions.togglePanel?.(),
+      },
+      {
+        id: 'view.canvasFullscreen',
+        label: '视图：切换画布全屏',
+        group: '视图',
+        enabled: !!actions.toggleCanvasFullscreen,
+        run: () => actions.toggleCanvasFullscreen?.(),
+      },
+      {
+        id: 'project.workspace',
+        label: '项目：打开工作区',
+        group: '项目',
+        enabled: true,
+        run: () => nav('/'),
+      },
+      {
+        id: 'project.settings',
+        label: '项目：项目设置',
+        group: '项目',
+        enabled: !!projectRef,
+        run: () => projectRef && nav(`/p/${encodeURIComponent(projectRef)}/settings`),
+      },
+      {
+        id: 'project.refreshGraph',
+        label: '项目：刷新图谱',
+        group: '项目',
+        enabled: !!actions.refreshGraph,
+        run: () => actions.refreshGraph?.(),
+      },
+      {
+        id: 'project.openDataDir',
+        label: '项目：打开数据目录',
+        group: '项目',
+        enabled: !!api?.openDataDir,
+        run: () => void api?.openDataDir?.(),
+      },
+      {
+        id: 'note.save',
+        label: '笔记：保存当前笔记',
+        group: '笔记',
+        enabled: !!actions.saveNote,
+        run: () => actions.saveNote?.(),
+      },
+      {
+        id: 'note.toggleMode',
+        label: '笔记：切换阅读 / 编辑',
+        group: '笔记',
+        enabled: !!actions.toggleNoteMode,
+        run: () => actions.toggleNoteMode?.(),
+      },
+      {
+        id: 'note.toggleOutline',
+        label: '笔记：显示 / 隐藏大纲',
+        group: '笔记',
+        enabled: !!actions.toggleOutline,
+        run: () => actions.toggleOutline?.(),
+      },
+      {
+        id: 'go.home',
+        label: '转到：回首页',
+        group: '转到',
+        enabled: true,
+        run: () => nav('/'),
+      },
+      {
+        id: 'go.currentProject',
+        label: '转到：当前项目',
+        group: '转到',
+        enabled: !!projectRef,
+        run: () => projectRef && nav(`/p/${encodeURIComponent(projectRef)}`),
+      },
+      {
+        id: 'go.userSettings',
+        label: '转到：用户设置',
+        group: '转到',
+        enabled: true,
+        run: () => nav('/me/settings'),
+      },
+      ...terminalTabs.map(([tab, label]) => ({
+        id: `terminal.${tab}`,
+        label,
+        group: '终端',
+        enabled: !!actions.setPanelTab,
+        run: () => {
+          actions.setPanelTab?.(tab)
+          if (actions.panelCollapsed) actions.togglePanel?.()
+        },
+      })),
+    ]
+  }, [actions, api, nav, projectRef])
+
+  const filtered = useMemo(() => {
+    const kw = q.trim().toLowerCase()
+    if (!kw) return commands
+    return commands.filter((c) =>
+      `${c.label} ${c.detail || ''} ${c.group}`.toLowerCase().includes(kw),
+    )
+  }, [commands, q])
+
+  const groups = useMemo(() => {
+    const order = ['视图', '项目', '笔记', '转到', '终端']
+    return order
+      .map((name) => ({ name, items: filtered.filter((c) => c.group === name) }))
+      .filter((g) => g.items.length > 0)
+  }, [filtered])
+
+  const flat = useMemo(() => groups.flatMap((g) => g.items), [groups])
+
+  const run = useCallback((cmd: Command) => {
+    if (!cmd.enabled) return
+    setOpen(false)
+    cmd.run()
+  }, [])
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setActive((i) => Math.min(i + 1, flat.length - 1))
+      setActive((i) => (flat.length ? Math.min(i + 1, flat.length - 1) : 0))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setActive((i) => Math.max(i - 1, 0))
+      setActive((i) => (flat.length ? Math.max(i - 1, 0) : 0))
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      go(active)
+      const cmd = flat[active]
+      if (cmd) run(cmd)
     }
   }
 
   if (!open) return null
+
+  let flatIndex = -1
 
   return (
     <div
@@ -183,14 +309,25 @@ export default function CommandPalette() {
           overflow: 'hidden',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderBottom: '1px solid var(--card-border)' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '10px 12px',
+            borderBottom: '1px solid var(--card-border)',
+          }}
+        >
           <Search size={14} color="var(--text-faint)" />
           <input
             ref={inputRef}
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value)
+              setActive(0)
+            }}
             onKeyDown={onKeyDown}
-            placeholder="搜笔记正文、标题、节点名…"
+            placeholder="输入命令…"
             style={{
               flex: 1,
               border: 'none',
@@ -201,91 +338,64 @@ export default function CommandPalette() {
               color: '#111',
             }}
           />
-          {busy && <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>搜索中…</span>}
           <button
             type="button"
             onClick={() => setOpen(false)}
-            style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text-faint)', padding: 2 }}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              cursor: 'pointer',
+              color: 'var(--text-faint)',
+              padding: 2,
+            }}
           >
             <X size={14} />
           </button>
         </div>
 
         <div style={{ overflowY: 'auto', flex: 1 }}>
-          {q.trim() && flat.length === 0 && !busy && (
+          {filtered.length === 0 && (
             <div className="faint" style={{ padding: '18px 14px', fontSize: 12.5 }}>
-              没找到。换个词试试 —— 搜的是笔记正文和节点名。
+              没有匹配的命令。
             </div>
           )}
 
-          {notes.length > 0 && (
-            <div style={groupLabel}>笔记（{notes.length}）</div>
-          )}
-          {notes.map((n, i) => (
-            <button
-              key={`n-${n.ref}`}
-              type="button"
-              onMouseEnter={() => setActive(i)}
-              onClick={() => go(i)}
-              style={{ ...itemStyle, background: active === i ? 'rgba(0,0,0,.045)' : 'transparent' }}
-            >
-              <FileText size={13} color="var(--text-faint)" style={{ flex: 'none', marginTop: 2 }} />
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 13, color: '#111', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  №{String(n.no).padStart(3, '0')} {n.title || '无标题'}
-                  <span className="faint" style={{ fontSize: 10.5, marginLeft: 6 }}>
-                    {KIND_CN[n.kind] || n.kind}
-                    {n.project ? ` · ${n.project}` : ''}
-                  </span>
-                </div>
-                <div
-                  className="faint"
-                  style={{ fontSize: 11.5, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                >
-                  {n.snippet}
-                </div>
-              </div>
-            </button>
+          {groups.map((group) => (
+            <div key={group.name}>
+              <div style={groupLabel}>{group.name}</div>
+              {group.items.map((cmd) => {
+                flatIndex += 1
+                const i = flatIndex
+                return (
+                  <button
+                    key={cmd.id}
+                    type="button"
+                    disabled={!cmd.enabled}
+                    onMouseEnter={() => setActive(i)}
+                    onClick={() => run(cmd)}
+                    style={{
+                      ...itemStyle,
+                      opacity: cmd.enabled ? 1 : 0.45,
+                      cursor: cmd.enabled ? 'pointer' : 'default',
+                      background: active === i ? 'rgba(0,0,0,.045)' : 'transparent',
+                    }}
+                  >
+                    <span style={{ flex: 1 }}>{cmd.label}</span>
+                    {cmd.detail && (
+                      <span className="faint" style={{ fontSize: 10.5 }}>
+                        {cmd.detail}
+                      </span>
+                    )}
+                    {cmd.hint && (
+                      <span className="faint" style={{ fontSize: 10.5 }}>
+                        {cmd.hint}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
           ))}
-
-          {nodes.length > 0 && (
-            <div style={groupLabel}>节点（{nodes.length}）</div>
-          )}
-          {nodes.map((n, k) => {
-            const i = notes.length + k
-            return (
-              <button
-                key={`v-${n.vid}-${n.project_ref}`}
-                type="button"
-                onMouseEnter={() => setActive(i)}
-                onClick={() => go(i)}
-                style={{ ...itemStyle, background: active === i ? 'rgba(0,0,0,.045)' : 'transparent' }}
-              >
-                <span
-                  style={{
-                    flex: 'none',
-                    width: 6,
-                    height: 6,
-                    borderRadius: 3,
-                    marginTop: 6,
-                    background: 'var(--text-faint)',
-                  }}
-                />
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 13, color: '#111' }}>
-                    {n.name}
-                    <span className="faint" style={{ fontSize: 10.5, marginLeft: 6 }}>
-                      {n.kind}
-                      {n.project ? ` · ${n.project}` : ''}
-                    </span>
-                  </div>
-                  <div className="faint" style={{ fontSize: 11.5, marginTop: 2 }}>
-                    {n.rel_path}:{n.line}
-                  </div>
-                </div>
-              </button>
-            )
-          })}
         </div>
 
         <div
@@ -299,31 +409,11 @@ export default function CommandPalette() {
           }}
         >
           <span>↑↓ 选择</span>
-          <span>Enter 打开</span>
+          <span>Enter 执行</span>
           <span>Esc 关闭</span>
           <span style={{ marginLeft: 'auto' }}>Ctrl+K 随时唤出</span>
         </div>
       </div>
     </div>
   )
-}
-
-const groupLabel: React.CSSProperties = {
-  padding: '8px 12px 4px',
-  fontSize: 10.5,
-  color: 'var(--text-faint)',
-  letterSpacing: 0.4,
-}
-
-const itemStyle: React.CSSProperties = {
-  display: 'flex',
-  gap: 8,
-  width: '100%',
-  textAlign: 'left',
-  border: 'none',
-  background: 'transparent',
-  padding: '7px 12px',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  alignItems: 'flex-start',
 }

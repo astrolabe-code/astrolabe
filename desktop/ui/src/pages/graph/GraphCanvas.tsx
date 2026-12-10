@@ -294,16 +294,20 @@ export default function GraphCanvas({
       const xs = nodes.map((n) => n.x ?? 0)
       const ys = nodes.map((n) => n.y ?? 0)
       if (firstBuild && xs.length) {
+        // ★★ 用“当前画布尺寸”fit，不用建图时缓存的 W/H。
+        //   第一次全屏会在建图过程中把容器拉宽，旧 W/H 会把节点 fit 到左侧。
+        const curW = box.clientWidth || W
+        const curH = box.clientHeight || H
         const minX = Math.min(...xs), maxX = Math.max(...xs)
         const minY = Math.min(...ys), maxY = Math.max(...ys)
         const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY)
         const pad = 60
-        const k = Math.min((W - pad * 2) / bw, (H - pad * 2) / bh, 2)
-        const tx = W / 2 - ((minX + maxX) / 2) * k
-        const ty = H / 2 - ((minY + maxY) / 2) * k
+        const k = Math.min((curW - pad * 2) / bw, (curH - pad * 2) / bh, 2)
+        const tx = curW / 2 - ((minX + maxX) / 2) * k
+        const ty = curH / 2 - ((minY + maxY) / 2) * k
         const t = zoomIdentity.translate(tx, ty).scale(k)
         svg.transition().duration(300).call(zoomRef.current!.transform, t)
-        graphLog('fit', { k: n1(k), bw: n1(bw), bh: n1(bh) })
+        graphLog('fit', { k: n1(k), bw: n1(bw), bh: n1(bh), w: curW, h: curH })
       }
       // 记住坐标供下次复用
       const m = new Map<string, { x: number; y: number; fx?: number | null; fy?: number | null }>()

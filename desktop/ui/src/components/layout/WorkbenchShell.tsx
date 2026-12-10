@@ -82,18 +82,11 @@ export default function WorkbenchShell({
         initial={sideBarInitialWidth}
         min={sideBarMinWidth}
         storageKey="astrolabe.workbench.sideBarWidth.v2"
-        collapsed={!sideBar || sideBarMaximized}
-        collapsedSide={sideBarMaximized ? 'right' : 'left'}
+        collapsed={!sideBar}
+        collapsedSide="left"
+        maximizeFixed={sideBarMaximized}
         snap
-        onCollapsedChange={(next, side) => {
-          // side=right ⇒ 用户从右边缘把编辑器拖回来，退出“侧栏拉满”。
-          if (side === 'right') {
-            onSideBarCollapsedChange?.(next, side)
-            return
-          }
-          // 普通左侧收起/展开照旧。
-          onSideBarCollapsedChange?.(next, side)
-        }}
+        onCollapsedChange={onSideBarCollapsedChange}
       >
         {sideBar ?? <div />}
           <SplitPane

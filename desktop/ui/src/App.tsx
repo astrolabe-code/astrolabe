@@ -147,7 +147,7 @@ export default function App() {
           onSideBarCollapsedChange={(next, side) => {
             // 右侧被挤掉 ⇒ 退出“图谱全屏”，但保留图谱面板打开。
             if (side === 'right') {
-              setSideBarMaximized(!next)
+              setSideBarMaximized(next)
               return
             }
             setPanel(next ? null : lastPanelRef.current)

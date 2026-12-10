@@ -151,10 +151,10 @@ export default function CommandPalette() {
       },
       {
         id: 'view.canvasFullscreen',
-        label: '视图：切换画布全屏',
+        label: '视图：画布全屏',
         group: '视图',
-        enabled: !!actions.toggleCanvasFullscreen,
-        run: () => actions.toggleCanvasFullscreen?.(),
+        enabled: !!actions.maximizeCanvasFullscreen,
+        run: () => actions.maximizeCanvasFullscreen?.(),
       },
       {
         id: 'project.workspace',

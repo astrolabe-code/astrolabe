@@ -188,8 +188,8 @@ export default function MenuBar() {
         { label: '—', disabled: true, onClick: () => undefined },
         {
           label: '画布全屏',
-          disabled: !actions.toggleCanvasFullscreen,
-          onClick: () => actions.toggleCanvasFullscreen?.(),
+          disabled: !actions.maximizeCanvasFullscreen,
+          onClick: () => actions.maximizeCanvasFullscreen?.(),
         },
       ],
     },

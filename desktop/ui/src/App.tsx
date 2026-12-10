@@ -74,18 +74,14 @@ export default function App() {
 
   useEffect(() => {
     patchRibbon({
-      toggleCanvasFullscreen: () => {
-        // ★ 只有「当前就是 graph 且已经拉满」才是退出；
-        //   其它情况（包括关闭后 panel=null）一律进入全屏。
-        const shouldMaximize = !(maximizedRef.current && panelRef.current === 'graph')
-        setSideBarMaximized(shouldMaximize)
-        if (shouldMaximize) {
-          lastPanelRef.current = 'graph'
-          setPanel('graph')
-        }
+      // ★ 单向动作：点一次就拉满，不再根据上次状态 toggle。
+      maximizeCanvasFullscreen: () => {
+        lastPanelRef.current = 'graph'
+        setPanel('graph')
+        setSideBarMaximized(true)
       },
     })
-    return () => clearRibbon(['toggleCanvasFullscreen'])
+    return () => clearRibbon(['maximizeCanvasFullscreen'])
   }, [])
 
     // ★ 顶栏布局按钮 / Ctrl+B 用：侧栏状态由 App 持有。

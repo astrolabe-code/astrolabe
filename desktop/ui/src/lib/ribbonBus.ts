@@ -15,7 +15,7 @@ export interface RibbonActions {
   copy?: () => void
   toggleImmersive?: () => void
   toggleFullscreen?: () => void
-  toggleCanvasFullscreen?: () => void
+  maximizeCanvasFullscreen?: () => void
   /** ★ 当前选中节点的 vid（ProjectPage 注册；思考面板新建白板用）⚠ */
   currentNodeVid?: number
   /** ★ 全局「选中节点」入口（图谱页注册；侧栏节点列表点一行时调用） */

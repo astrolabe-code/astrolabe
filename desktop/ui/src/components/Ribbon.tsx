@@ -202,7 +202,7 @@ export default function Ribbon({ active, onToggle }: RibbonProps) {
             {
               label: '图谱画布全屏',
               icon: <Maximize size={14} />,
-              fn: actions.toggleCanvasFullscreen,
+              fn: actions.maximizeCanvasFullscreen,
             },
           ].map((m) => (
             <button

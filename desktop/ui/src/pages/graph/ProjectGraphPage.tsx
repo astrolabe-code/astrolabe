@@ -145,7 +145,7 @@ export default function ProjectGraphPage() {
   const [curateOpen, setCurateOpen] = useState(false)
   // ★ 搜索胶囊是否展开
   const [searchOpen, setSearchOpen] = useState(false)
-  // ★★ 画布全屏已改为工作台 SplitPane 拉满：由 App 注册 toggleCanvasFullscreen。
+  // ★★ 画布全屏已改为工作台 SplitPane 拉满：由 App 注册 maximizeCanvasFullscreen。
   useEffect(() => {
     patchRibbon({ projectRef })
     return () => clearRibbon(['projectRef'])

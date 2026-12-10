@@ -51,12 +51,7 @@ interface SplitPaneProps {
   renderToggle?: () => ReactNode
   /** 收起时隐藏哪一栏（默认隐藏固定宽那一栏 = 侧栏） */
   collapsedSide?: 'fixed' | 'left' | 'right'
-  /**
-   * ★★ 把 fixed 栏自动拖到极限，另一栏保留挂载但被挤到边缘。
-   *   和 collapsed 不同：⛔ 不卸载子树，不会让页面注册的状态被清掉。
-   */
-  maximizeFixed?: boolean
-  /** ★ 每次用户请求拉满时递增；即使 maximizeFixed 已是 true 也强制重拉。 */
+  /** ★ 请求把 fixed 栏拖到极限；每次递增都执行一次，不维护状态。 */
   maximizeFixedToken?: number
 
   /** 转上下分栏的**容器宽度**阈值 px（默认 520；⛔ 不是窗口宽度）
@@ -145,7 +140,6 @@ export default function SplitPane({
   snap = false,
   snapThreshold = 48,
   storageKey,
-  maximizeFixed = false,
   maximizeFixedToken = 0,
   }: SplitPaneProps) {
   const innerRef = useRef<HTMLDivElement>(null)
@@ -212,10 +206,10 @@ export default function SplitPane({
 
   // ★ 监听只注册一次 ⇒ 配置放 ref，避免闭包拿到旧配置
   const cfg = useRef({
-    min, otherMin, fixed, vertical, snap, snapThreshold, collapsed, hiddenSide, maximizeFixed,
+    min, otherMin, fixed, vertical, snap, snapThreshold, collapsed, hiddenSide,
   })
   cfg.current = {
-    min, otherMin, fixed, vertical, snap, snapThreshold, collapsed, hiddenSide, maximizeFixed,
+    min, otherMin, fixed, vertical, snap, snapThreshold, collapsed, hiddenSide,
   }
 
 
@@ -253,34 +247,9 @@ export default function SplitPane({
     setSize(Math.min(max, Math.max(Math.min(min, max), restore)))
   }, [collapsed, hiddenSide, fixed, vertical, snap, initial, min, ref])
 
-  /**
-   * ★★ 外部 maximizeFixed：等价于用户把分隔条拖到极限。
-   *   ⛔ 不设置 collapsed / hiddenSide ⇒ 另一侧子树仍然挂载；
-   *   ✓ 记录旧尺寸，退出时恢复。
-   */
-  const prevMaximizeRef = useRef(maximizeFixed)
-  useEffect(() => {
-    const was = prevMaximizeRef.current
-    prevMaximizeRef.current = maximizeFixed
-    if (was === maximizeFixed) return
-    const el = ref.current
-    const inner = vertical
-      ? (el?.clientHeight ?? window.innerHeight)
-      : (el?.clientWidth ?? window.innerWidth)
-    const max = Math.max(0, inner - HANDLE_WIDTH)
-    if (maximizeFixed) {
-      if (sizeRef.current > 0 && sizeRef.current < max) {
-        lastSizeRef.current = sizeRef.current
-      }
-      setSize(fixed === 'left' ? max : 0)
-      return
-    }
-    let restore = lastSizeRef.current
-    if (!Number.isFinite(restore) || restore <= 0 || restore >= inner) restore = initial
-    setSize(Math.min(max, Math.max(Math.min(min, max), restore)))
-  }, [maximizeFixed, fixed, vertical, snap, min, initial, ref])
 
-  /** ★ 每次点击「画布全屏」都强制重拉，不受 maximizeFixed 是否已 true 影响。 */
+
+  /** ★ 每次收到拉满请求，都等价于用户把分隔条拖到极限；⛔ 不维护状态。 */
   const lastMaximizeTokenRef = useRef(maximizeFixedToken)
   useEffect(() => {
     if (lastMaximizeTokenRef.current === maximizeFixedToken) return
@@ -346,13 +315,6 @@ export default function SplitPane({
 
       const collapseFixed = sizeRef.current <= th
       const collapseOther = sizeRef.current >= max - th
-
-      // ★ 自动拉满后，用户手动从边缘拖回来 ⇒ 通知外部退出 maximizeFixed。
-      if (cfg.current.maximizeFixed && fx === 'left' && !collapseOther) {
-        if (sizeRef.current >= mn) lastSizeRef.current = sizeRef.current
-        onCollapsedChange(false, 'right')
-        return
-      }
 
       if (collapseFixed || collapseOther) {
         lastSizeRef.current = Math.max(mn, drag.startSize || initial)

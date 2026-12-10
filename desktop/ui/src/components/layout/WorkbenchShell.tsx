@@ -37,8 +37,7 @@ interface WorkbenchShellProps {
   /** 侧边栏初始/最小宽度 */
   sideBarInitialWidth?: number
   sideBarMinWidth?: number
-  /** ★ 当前侧栏被拉满、右侧编辑器被挤掉（等价于把分隔线拖到最右） */
-  sideBarMaximized?: boolean
+  /** ★ 画布全屏请求计数：变化时把侧栏拖到最右，不维护最大化状态。 */
   sideBarMaximizeToken?: number
   /** 拖到边缘自动收起 / 从边缘拖出自动展开；side=right 表示从“侧栏拉满”恢复 */
   onSideBarCollapsedChange?: (next: boolean, side?: 'left' | 'right') => void
@@ -55,7 +54,6 @@ export default function WorkbenchShell({
   activityBarWidth = 48,
   sideBarInitialWidth = 300,
   sideBarMinWidth = 170,
-  sideBarMaximized = false,
   sideBarMaximizeToken = 0,
   onSideBarCollapsedChange,
   panel,
@@ -86,7 +84,6 @@ export default function WorkbenchShell({
         storageKey="astrolabe.workbench.sideBarWidth.v2"
         collapsed={!sideBar}
         collapsedSide="left"
-        maximizeFixed={sideBarMaximized}
         maximizeFixedToken={sideBarMaximizeToken}
         snap
         onCollapsedChange={onSideBarCollapsedChange}

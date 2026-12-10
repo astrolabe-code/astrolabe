@@ -38,8 +38,7 @@ const ProjectGraphPage = lazy(() => import('./pages/graph/ProjectGraphPage'))
 export default function App() {
   const location = useLocation()
   const [panel, setPanel] = useState<PanelKind | null>(null)
-    /** ★ 图谱画布全屏 = 左侧功能面板拉满，右侧编辑器被挤掉 */
-    const [sideBarMaximized, setSideBarMaximized] = useState(false)
+  /** ★ 画布全屏请求：每次点击递增，让 SplitPane 直接拖到最大。 */
   const [sideBarMaximizeToken, setSideBarMaximizeToken] = useState(0)
     /** ★ 全局底部 Panel 可见性（VSCode Ctrl+J） */
     const [panelCollapsed, setPanelCollapsed] = useState(false)
@@ -47,14 +46,11 @@ export default function App() {
   /** 记住最后打开的侧栏，供拖边缘展开时恢复 */
   const lastPanelRef = useRef<PanelKind>('explorer')
   const panelRef = useRef<PanelKind | null>(panel)
-  const maximizedRef = useRef(sideBarMaximized)
   panelRef.current = panel
-  maximizedRef.current = sideBarMaximized
 
-  /** ★ 统一关闭侧栏：必须同时清掉图谱全屏状态，避免下次 toggle 反向。 */
+  /** ★ 统一关闭侧栏。 */
   const closeSideBar = useCallback(() => {
     setPanel(null)
-    setSideBarMaximized(false)
   }, [])
 
   const togglePanel = (k: PanelKind) => {
@@ -65,7 +61,6 @@ export default function App() {
     }
     lastPanelRef.current = k
     setPanel(k)
-    setSideBarMaximized(false)
   }
 
       // ★ VSCode 风格布局快捷键：Ctrl+B 侧栏，Ctrl+J 下方面板。
@@ -79,7 +74,6 @@ export default function App() {
       maximizeCanvasFullscreen: () => {
         lastPanelRef.current = 'graph'
         setPanel('graph')
-        setSideBarMaximized(true)
         setSideBarMaximizeToken((v) => v + 1)
         },
     })
@@ -89,12 +83,8 @@ export default function App() {
     // ★ 顶栏布局按钮 / Ctrl+B 用：侧栏状态由 App 持有。
     useEffect(() => {
       patchRibbon({
-        sideBarVisible: !!panel || sideBarMaximized,
+        sideBarVisible: !!panel,
         toggleSideBar: () => {
-          if (maximizedRef.current) {
-            setSideBarMaximized(false)
-            return
-          }
           if (panelRef.current) closeSideBar()
           else setPanel(lastPanelRef.current)
         },
@@ -103,10 +93,9 @@ export default function App() {
         openPanel: (kind) => {
           lastPanelRef.current = kind
           setPanel(kind)
-          setSideBarMaximized(false)
         },
       })
-      }, [panel, panelCollapsed, sideBarMaximized])
+      }, [panel, panelCollapsed])
 
 
       // ★ VSCode 风格布局快捷键：Ctrl+B 侧栏，Ctrl+J 下方面板。
@@ -168,14 +157,10 @@ export default function App() {
         <WorkbenchShell
           activityBar={<Ribbon active={panel} onToggle={togglePanel} />}
           sideBar={panel ? <RibbonPanel kind={panel} onClose={closeSideBar} /> : null}
-          sideBarMaximized={sideBarMaximized}
           sideBarMaximizeToken={sideBarMaximizeToken}
           onSideBarCollapsedChange={(next, side) => {
-            // 右侧被挤掉 ⇒ 退出“图谱全屏”，但保留图谱面板打开。
-            if (side === 'right') {
-              setSideBarMaximized(next)
-              return
-            }
+            // 右侧被拖到极限：不做状态切换，只保留当前面板。
+            if (side === 'right') return
             if (next) closeSideBar()
             else setPanel(lastPanelRef.current)
           }}

@@ -37,8 +37,10 @@ interface WorkbenchShellProps {
   /** 侧边栏初始/最小宽度 */
   sideBarInitialWidth?: number
   sideBarMinWidth?: number
-  /** 拖到边缘自动收起 / 从边缘拖出自动展开 */
-  onSideBarCollapsedChange?: (next: boolean) => void
+  /** ★ 当前侧栏被拉满、右侧编辑器被挤掉（等价于把分隔线拖到最右） */
+  sideBarMaximized?: boolean
+  /** 拖到边缘自动收起 / 从边缘拖出自动展开；side=right 表示从“侧栏拉满”恢复 */
+  onSideBarCollapsedChange?: (next: boolean, side?: 'left' | 'right') => void
   /** ★ 全局底部 Panel（编辑器区域下方，不跨左栏） */
   panel?: ReactNode | null
   panelCollapsed?: boolean
@@ -52,6 +54,7 @@ export default function WorkbenchShell({
   activityBarWidth = 48,
   sideBarInitialWidth = 300,
   sideBarMinWidth = 170,
+  sideBarMaximized = false,
   onSideBarCollapsedChange,
   panel,
   panelCollapsed = false,
@@ -79,10 +82,18 @@ export default function WorkbenchShell({
         initial={sideBarInitialWidth}
         min={sideBarMinWidth}
         storageKey="astrolabe.workbench.sideBarWidth.v2"
-        collapsed={!sideBar}
-        collapsedSide="left"
+        collapsed={!sideBar || sideBarMaximized}
+        collapsedSide={sideBarMaximized ? 'right' : 'left'}
         snap
-        onCollapsedChange={onSideBarCollapsedChange}
+        onCollapsedChange={(next, side) => {
+          // side=right ⇒ 用户从右边缘把编辑器拖回来，退出“侧栏拉满”。
+          if (side === 'right') {
+            onSideBarCollapsedChange?.(next, side)
+            return
+          }
+          // 普通左侧收起/展开照旧。
+          onSideBarCollapsedChange?.(next, side)
+        }}
       >
         {sideBar ?? <div />}
           <SplitPane

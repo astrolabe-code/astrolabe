@@ -29,6 +29,8 @@ const ProjectGraphPage = lazy(() => import('./pages/graph/ProjectGraphPage'))
 export default function App() {
   const location = useLocation()
   const [panel, setPanel] = useState<PanelKind | null>(null)
+    /** ★ 图谱画布全屏 = 左侧功能面板拉满，右侧编辑器被挤掉 */
+    const [sideBarMaximized, setSideBarMaximized] = useState(false)
     /** ★ 全局底部 Panel 可见性（VSCode Ctrl+J） */
     const [panelCollapsed, setPanelCollapsed] = useState(false)
     const panelView = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelView)
@@ -39,25 +41,50 @@ export default function App() {
     if (next) lastPanelRef.current = next
     return next
   })
+      // ★ VSCode 风格布局快捷键：Ctrl+B 侧栏，Ctrl+J 下方面板。
   useEffect(() => {
     patchRibbon({ closePanel: () => setPanel(null) })
+  }, [])
+
+  useEffect(() => {
+    patchRibbon({
+      toggleCanvasFullscreen: () => {
+        setSideBarMaximized((v) => {
+          const next = !v
+          if (next) {
+            lastPanelRef.current = 'graph'
+            setPanel('graph')
+          }
+          return next
+        })
+      },
+    })
+    return () => clearRibbon(['toggleCanvasFullscreen'])
   }, [])
 
     // ★ 顶栏布局按钮 / Ctrl+B 用：侧栏状态由 App 持有。
     useEffect(() => {
       patchRibbon({
-        sideBarVisible: !!panel,
-        toggleSideBar: () => setPanel((cur) => (cur ? null : lastPanelRef.current)),
+        sideBarVisible: !!panel || sideBarMaximized,
+        toggleSideBar: () => {
+          if (sideBarMaximized) {
+            setSideBarMaximized(false)
+            return
+          }
+          setPanel((cur) => (cur ? null : lastPanelRef.current))
+        },
         panelCollapsed,
         togglePanel: () => setPanelCollapsed((v) => !v),
         openPanel: (kind) => {
           lastPanelRef.current = kind
           setPanel(kind)
+          setSideBarMaximized(false)
         },
       })
-    }, [panel, panelCollapsed])
+      }, [panel, panelCollapsed, sideBarMaximized])
 
-    // ★ VSCode 风格布局快捷键：Ctrl+B 侧栏，Ctrl+J 下方面板。
+
+      // ★ VSCode 风格布局快捷键：Ctrl+B 侧栏，Ctrl+J 下方面板。
     useEffect(() => {
       const onKey = (e: KeyboardEvent) => {
         if (!(e.ctrlKey || e.metaKey)) return
@@ -66,7 +93,7 @@ export default function App() {
           const target = e.target as HTMLElement | null
           if (target?.closest?.('.milkdown-editor')) return
           e.preventDefault()
-          setPanel((cur) => (cur ? null : lastPanelRef.current))
+          ribbonActions().toggleSideBar?.()
         } else if (k === 'j') {
           e.preventDefault()
           ribbonActions().togglePanel?.()
@@ -116,7 +143,13 @@ export default function App() {
         <WorkbenchShell
           activityBar={<Ribbon active={panel} onToggle={togglePanel} />}
           sideBar={panel ? <RibbonPanel kind={panel} onClose={() => setPanel(null)} /> : null}
-          onSideBarCollapsedChange={(next) => {
+          sideBarMaximized={sideBarMaximized}
+          onSideBarCollapsedChange={(next, side) => {
+            // 右侧被挤掉 ⇒ 退出“图谱全屏”，但保留图谱面板打开。
+            if (side === 'right') {
+              setSideBarMaximized(!next)
+              return
+            }
             setPanel(next ? null : lastPanelRef.current)
           }}
           panel={panelView ?? null}

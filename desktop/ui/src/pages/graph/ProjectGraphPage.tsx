@@ -145,15 +145,10 @@ export default function ProjectGraphPage() {
   const [curateOpen, setCurateOpen] = useState(false)
   // ★ 搜索胶囊是否展开
   const [searchOpen, setSearchOpen] = useState(false)
-  // ★ 画布全屏（* 形似 code_network：右上角圆形按钮，* 全屏时隐藏右侧面板）⚠
-  const [fullscreen, setFullscreen] = useState(false)
-  // ★★ 画布全屏交给全局 ribbon 的 ⋮ 菜单
+  // ★★ 画布全屏已改为工作台 SplitPane 拉满：由 App 注册 toggleCanvasFullscreen。
   useEffect(() => {
-    patchRibbon({
-      projectRef,
-      toggleCanvasFullscreen: () => setFullscreen((v) => !v),
-    })
-    return () => clearRibbon(['toggleCanvasFullscreen'])
+    patchRibbon({ projectRef })
+    return () => clearRibbon(['projectRef'])
   }, [projectRef])
 
   // ★★★ 窄屏断点仍保留（写作区内部布局用），但外层不再做左右三栏。
@@ -1040,31 +1035,13 @@ export default function ProjectGraphPage() {
           flexDirection: 'column',
           gap: 0,
           // ★ 与列表页完全一致：顶部 0、左右 18px ⇒ 顶栏下面直接是卡片，顶满
-          // ★ 与列表页一致：正常模式贴边；全屏只覆盖编辑区，保留顶栏菜单和底部状态栏。
-          padding: fullscreen ? 12 : 0,
+          padding: 0,
           // ★★ 移动端用 `dvh`（* 动态视口高，* 避开地址栏伸缩）⚠
-          height: fullscreen
-            ? 'calc(100dvh - var(--nav-h, 35px) - 22px)'
-            : 'calc(100dvh - var(--nav-h, 35px))',
-          minHeight: fullscreen ? undefined : 520,
-          ...(fullscreen
-            ? {
-                position: 'fixed',
-                top: 'var(--nav-h, 35px)',
-                left: 0,
-                right: 0,
-                bottom: 22,
-                zIndex: 60,
-                background: 'var(--card)',
-                padding: 12,
-              }
-            : {}),
+          height: 'calc(100dvh - var(--nav-h, 35px))',
+          minHeight: 520,
         }}
       >
         {/* ★ 主区 **不留 gap**：* 间距全给分隔条，* 否则 12 + 6 会空出一条大缝 ⚠ */}
-        {fullscreen ? (
-          graphPanel
-        ) : (
           <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative', overflow: 'hidden' }}>
             {noteView || boardView ? (
               <DetailPane
@@ -1120,9 +1097,8 @@ export default function ProjectGraphPage() {
               />
             )}
           </div>
-        )}
 
-        {/* ★★★ **托底状态条**（* 所有者：「我页面底下也有一块的，你写的界面没了，
+          {/* ★★★ **托底状态条**（* 所有者：「我页面底下也有一块的，你写的界面没了，
             整个画布都是悬空的」）——* 一条固定高度，占住底部，画布不再悬空 ⚠ */}
         <div
           style={{

@@ -502,16 +502,36 @@ export default function GraphCanvas({
     const box = boxRef.current
     const svgEl = svgRef.current
     if (!box || !svgEl) return
-    let last = ''
+    let lastW = box.clientWidth
+    let lastH = box.clientHeight
+    let last = `${lastW}x${lastH}`
     const ro = new ResizeObserver(() => {
       const w = box.clientWidth, h = box.clientHeight
       const key = `${w}x${h}`
       if (key === last) return
+      const oldW = lastW, oldH = lastH
       const wasZero = last === '' || last === '0x0' || last.endsWith('x0')
+      lastW = w
+      lastH = h
       last = key
       if (w > 0 && h > 0) {
         select(svgEl).attr('width', w).attr('height', h).attr('viewBox', `0 0 ${w} ${h}`)
         graphLog('resize', { w, h })
+
+        // ★★ SplitPane 拖宽 / 全屏会把容器大幅拉宽或压窄。
+        //   只改 SVG 尺寸不够：旧 transform.tx/ty 是按旧中心算的，节点会跑出视野。
+        //   ⇒ 保持当前 zoom 和“画布中心对应的图坐标”，把中心平移量补到新尺寸。
+        const zoomBehavior = zoomRef.current
+        if (zoomBehavior && oldW > 0 && oldH > 0 && !wasZero) {
+          const t = tfRef.current
+          const centerDx = (w - oldW) / 2
+          const centerDy = (h - oldH) / 2
+          select(svgEl).call(
+            zoomBehavior.transform,
+            zoomIdentity.translate(t.x + centerDx, t.y + centerDy).scale(t.k),
+          )
+        }
+
         // ★ 从 0 高变成有效高度（例如 tab 首次显示）⇒ 重建图，否则只改 SVG 尺寸
         //   节点仍按旧的 900x600 初始坐标居中，看起来像空白。
         if (wasZero || !initedRef.current) setDataVersion((v) => v + 1)

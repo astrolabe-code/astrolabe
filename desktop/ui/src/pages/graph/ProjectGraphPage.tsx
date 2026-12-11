@@ -373,6 +373,14 @@ export default function ProjectGraphPage() {
         /** 有未保存修改（NoteEditPage 上报） */
         dirty: boolean
       }
+    | {
+        kind: 'board'
+        id: string
+        boardId: string
+        nodeId: number
+        title: string
+        focus?: string
+      }
 
   type ImitTab = Extract<PaneTab, { kind: 'imitation' }>
   type NoteTab = Extract<PaneTab, { kind: 'note' }>
@@ -520,6 +528,44 @@ export default function ProjectGraphPage() {
     return () => clearRibbon(['openNote'])
   }, [])
 
+
+  // ★ 侧栏点白板 / 新建白板 ⇒ 右栏 tab 打开（和笔记同一套）
+  useEffect(() => {
+    patchRibbon({
+      openBoard: (spec) => {
+        const id = `board-${spec.boardId}`
+        setPaneTabs((prev) =>
+          prev.some((x) => x.id === id)
+            ? prev
+            : [
+                ...prev,
+                {
+                  kind: 'board',
+                  id,
+                  boardId: spec.boardId,
+                  nodeId: spec.nodeId,
+                  title: spec.title || '白板',
+                  focus: spec.focus,
+                },
+              ],
+        )
+        setActiveTab(id)
+      },
+    })
+    return () => clearRibbon(['openBoard'])
+  }, [])
+
+  // ★ URL /board/:id 仍可用：只负责把对应白板作为右栏 tab 激活。
+  useEffect(() => {
+    if (!boardView?.boardId) return
+    ribbonActions().openBoard?.({
+      boardId: boardView.boardId,
+      nodeId: boardView.nodeId,
+      title: '白板',
+      focus: boardView.focus,
+    })
+  }, [boardView?.boardId, boardView?.nodeId, boardView?.focus])
+
   /** 保存失败的原因（空 = 正常） */
   const [saveErr, setSaveErr] = useState('')
 
@@ -588,6 +634,10 @@ export default function ProjectGraphPage() {
     const t = paneTabs.find((x) => x.id === activeTab)
     return t?.kind === 'note' ? t : null
   }, [paneTabs, activeTab])
+  const activeBoard = useMemo(() => {
+    const t = paneTabs.find((x) => x.id === activeTab)
+    return t?.kind === 'board' ? t : null
+  }, [paneTabs, activeTab])
 
   /** 源码 tab 的名字：当前节点所在文件名 */
   const sourceTabName = selected?.rel_path
@@ -619,14 +669,25 @@ export default function ProjectGraphPage() {
       )
     },
     [activeTab, saveImitById],
-  )
+    )
 
-  /** tab 栏数据：名字 / 脏标记 / 关闭动作，一套算完 */
+    // ★ 侧栏删除白板等场景：直接关闭右栏对应 tab。
+    useEffect(() => {
+    patchRibbon({ closePaneTab: closeTab })
+    return () => clearRibbon(['closePaneTab'])
+    }, [closeTab])
+
+    /** tab 栏数据：名字 / 脏标记 / 关闭动作，一套算完 */
   const tabs = useMemo(
     () =>
       paneTabs.map((t) => ({
         id: t.id,
-        name: t.kind === 'source' ? sourceTabName : t.kind === 'imitation' ? t.name : t.title,
+        name:
+          t.kind === 'source'
+            ? sourceTabName
+            : t.kind === 'imitation'
+              ? t.name
+              : t.title,
         closeable: true,
         dirty:
           t.kind === 'imitation'
@@ -1045,15 +1106,14 @@ export default function ProjectGraphPage() {
       >
         {/* ★ 主区 **不留 gap**：* 间距全给分隔条，* 否则 12 + 6 会空出一条大缝 ⚠ */}
           <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative', overflow: 'hidden' }}>
-            {noteView || boardView ? (
-              <DetailPane
-                projectRef={projectRef}
-                node={selected}
-                canWrite={canWrite}
-                noteView={noteView ? { ...noteView, nodeId: noteNodeId, parent: noteParent } : undefined}
-                boardView={boardView ?? undefined}
-              />
-            ) : (
+              {noteView ? (
+                <DetailPane
+                  projectRef={projectRef}
+                  node={selected}
+                  canWrite={canWrite}
+                  noteView={{ ...noteView, nodeId: noteNodeId, parent: noteParent }}
+                />
+              ) : (
               <RightSidebar
                 projectRef={projectRef}
                 node={selected}
@@ -1084,6 +1144,7 @@ export default function ProjectGraphPage() {
                 }}
                 saveError={saveErr}
                 activeNote={activeNote}
+                  activeBoard={activeBoard}
                 registerNoteFlush={(fn) => {
                   noteFlushRef.current = fn
                 }}

@@ -33,7 +33,11 @@ export interface RibbonActions {
     /** ★ 侧栏删除了仿写 ⇒ 右栏关掉对应 tab */
     imitationDeleted?: (ref: string) => void
     /** ★ 侧栏点一篇笔记 / 新建笔记 ⇒ 右栏 tab 里打开（和仿写同一套） */
-    openNote?: (spec: { ref?: string; nodeId: number; title?: string }) => void
+      openNote?: (spec: { ref?: string; nodeId: number; title?: string }) => void
+    /** ★ 侧栏点一块白板 / 新建白板 ⇒ 右栏 tab 里打开 */
+    openBoard?: (spec: { boardId: string; nodeId: number; title?: string; focus?: string }) => void
+    /** ★ 侧栏删除白板 ⇒ 关闭右栏对应 tab */
+    closePaneTab?: (id: string) => void
   /** ★ 白板打开时由 App 注册：收起左侧功能面板 */
   closePanel?: () => void
   createNote?: () => void

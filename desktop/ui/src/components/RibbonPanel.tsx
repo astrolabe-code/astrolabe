@@ -10,7 +10,7 @@ import type { NoteKind } from '../api/types'
 import ConfirmDialog from './ui/ConfirmDialog'
 import Explorer from './layout/Explorer'
 import { ribbonActions, subscribeRibbon, type PanelKind } from '../lib/ribbonBus'
-import { closeTab, openTab } from '../lib/tabBus'
+import { openTab } from '../lib/tabBus'
 
 interface RibbonPanelProps {
   kind: PanelKind
@@ -46,12 +46,14 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
     nav(path)
   }
 
-  /** ★ 打开这个节点挂载的某一块白板：列表里就有名字，直接拿它开标签 */
+  /** ★ 打开这个节点挂载的某一块白板：右栏 tab 打开，不再左栏展示 */
   const openBoard = (boardId: string, name?: string) => {
-    const path = `/p/${encodeURIComponent(projectRef)}/board/${encodeURIComponent(boardId)}`
-    openTab(path, name || '白板')
+    ribbonActions().openBoard?.({
+      boardId,
+      nodeId: curVid ?? 0,
+      title: name || '白板',
+    })
     onClose()
-    nav(`${path}?node=${curVid ?? 0}`)
   }
 
   /** ★★ 新建白板（跟「新建笔记」一样的动作）：后端建一块空白白板并打开它 ⚠ */
@@ -390,8 +392,8 @@ function ThinkingPane({ projectRef, curVid, onOpen }: {
   const [pendingDel, setPendingDel] = useState<BoardItem | null>(null)
   const [delBusy, setDelBusy] = useState(false)
   const [delErr, setDelErr] = useState('')
-  const nav = useNavigate()
-  const loc = useLocation()
+
+
 
   useEffect(() => {
     if (!projectRef) return
@@ -418,9 +420,7 @@ function ThinkingPane({ projectRef, curVid, onOpen }: {
     try {
       await personalApi.deleteBoard(projectRef, curVid ?? 0, id)
       setItems((prev) => (prev ?? []).filter((x) => x.id !== id))
-      const path = `/p/${encodeURIComponent(projectRef)}/board/${encodeURIComponent(id)}`
-      closeTab(path)
-      if (loc.pathname === path) nav(`/p/${encodeURIComponent(projectRef)}`)
+        ribbonActions().closePaneTab?.(`board-${id}`)
       setPendingDel(null)
     } catch (e) {
       setDelErr(errorMessage(e))

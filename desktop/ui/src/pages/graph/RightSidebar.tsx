@@ -15,6 +15,8 @@ import type { GraphNode } from '../../lib/mergeGraph'
 import CodeViewer from '../code/CodeViewer'
   import { LANG_LABEL } from '../code/cmSetup'
 import NoteEditPage from '../notes/NoteEditPage'
+  import ThinkingBoard from '../notes/ThinkingBoard'
+  import { useNotes } from '../../query/notes'
 import QaPanel from '../code/QaPanel'
 import MarkdownText from '../../components/ui/MarkdownText'
   import EditorBreadcrumb, { type Crumb } from '../../components/layout/EditorBreadcrumb'
@@ -54,6 +56,8 @@ interface Props {
   saveError: string
   /** ★ 当前激活的笔记 tab（null = 不是笔记） */
   activeNote: { id: string; ref: string; nodeId: number; title: string } | null
+  /** ★ 当前激活的白板 tab（null = 不是白板） */
+  activeBoard: { id: string; boardId: string; nodeId: number; title: string; focus?: string } | null
   /** ★ 笔记页把「关闭前落盘」函数交给容器 */
   registerNoteFlush?: (fn: (() => Promise<void>) | null) => void
   /** ★ 笔记页上报未保存状态 / 标题（tab 小黑点） */
@@ -105,10 +109,12 @@ export default function RightSidebar({
   onCloseTab,
   saveError,
   activeNote,
+  activeBoard,
   registerNoteFlush,
   onNoteState,
 }: Props) {
   const [lower, setLower] = useState<LowerTab>('detail')
+  const notesQ = useNotes(projectRef, { limit: 2000 })
     const panelCollapsed = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelCollapsed)
 
   // ★ 菜单栏「终端」：读取/切换底部 Panel 的 tab。
@@ -250,6 +256,12 @@ export default function RightSidebar({
         { label: activeNote.title || activeNote.id, muted: false },
       ]
     }
+      if (activeBoard) {
+        return [
+          { label: nodeLabel || '节点', title: node?.rel_path },
+          { label: activeBoard.title || activeBoard.boardId, muted: false },
+        ]
+      }
     if (imitation) {
       return [
         { label: nodeLabel || imitation.nodeName || '节点', title: node?.rel_path },
@@ -684,7 +696,17 @@ export default function RightSidebar({
                   minHeight: 0,
                 }}
               >
-                  {activeNote ? (
+                  {activeBoard ? (
+                    <ThinkingBoard
+                      open
+                      projectRef={projectRef}
+                      nodeId={activeBoard.nodeId}
+                      boardId={activeBoard.boardId}
+                      notes={notesQ.data || []}
+                      focusCardId={activeBoard.focus}
+                      onClose={() => onCloseTab(activeBoard.id)}
+                    />
+                  ) : activeNote ? (
                   // ★ 笔记编辑页嵌入（和仿写一样在右栏里写，⛔ 不跳独立页面）
                   <NoteEditPage
                     key={activeNote.id}

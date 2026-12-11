@@ -13,8 +13,8 @@ import { useNotes } from '../../query/notes'
 import { KIND_META, NOTE_KINDS } from '../../lib/kindMeta'
 import { useCollapsed } from '../../lib/useCollapsed'
 import { ribbonActions } from '../../lib/ribbonBus'
-import { personalApi, type ImitationMeta } from '../../api/personal'
-import { ChevronsDownUp, FileCode2, FilePlus2, FileText, RefreshCw } from 'lucide-react'
+import { personalApi, type BoardItem, type ImitationMeta } from '../../api/personal'
+import { ChevronsDownUp, FileCode2, FilePlus2, FileText, LayoutDashboard, RefreshCw } from 'lucide-react'
 import FileTree from '../../pages/code/FileTree'
 
 interface ExplorerProps {
@@ -107,12 +107,26 @@ export default function Explorer({
   const loc = useLocation()
   // ★ 侧栏笔记列表按当前节点过滤；vid=0 才表示全项目（其它页面仍用默认）。
   const notesQ = useNotes(projectRef, { limit: 2000 }, selectedVid ?? 0)
+
+  useEffect(() => {
+    if (!projectRef || !selectedVid) {
+      setBoards([])
+      return
+    }
+    let alive = true
+    personalApi.listBoards(projectRef, selectedVid)
+      .then((d) => { if (alive) setBoards(d.items || []) })
+      .catch(() => { if (alive) setBoards([]) })
+    return () => { alive = false }
+  }, [projectRef, selectedVid])
   const [openKind, setOpenKind] = useState<NoteKind | null>(null)
   /** ★ 仿写：正在输入的文件名（null = 没在新建） */
   const [newImitation, setNewImitation] = useState<string | null>(null)
   /** ★ 当前节点的仿写文件（后端返回；编号由后端分配） */
   const [imits, setImits] = useState<ImitationMeta[]>([])
   const [imitErr, setImitErr] = useState('')
+  /** ★ 当前节点的白板列表（像笔记一样作为目录分组展示） */
+  const [boards, setBoards] = useState<BoardItem[]>([])
   /** ★ 笔记区错误：新建失败 / 没选节点时在这里显示，⛔ 不塞进仿写区 */
   const [noteErr, setNoteErr] = useState('')
   const qc = useQueryClient()
@@ -153,7 +167,7 @@ export default function Explorer({
 
   /** Explorer 标题栏：折叠全部 Section（useCollapsed 从 localStorage 读初值）。 */
   const collapseAllSections = useCallback(() => {
-    for (const title of ['代码', '笔记', '仿写']) {
+    for (const title of ['代码', '笔记', '仿写', '白板']) {
       try { localStorage.setItem(`astrolabe.collapsed.explorer:${title}`, '1') } catch { /* ignore */ }
     }
     setSectionVersion((v) => v + 1)
@@ -487,6 +501,41 @@ export default function Explorer({
             )}
           </div>
         </Section>
+
+
+        {/* ── 白板（默认折叠）：像笔记一样按当前节点列出，点击进入右栏 tab ── */}
+        <Section title="白板" count={`${boards.length} 块`} defaultOpen={false}>
+          <div style={{ height: '100%', overflowY: 'auto', minHeight: 0 }}>
+            {boards.length === 0 ? (
+              <div style={{ padding: '4px 12px 8px 20px', fontSize: 10.5, color: 'var(--text-faint, #cbd5e1)' }}>
+                {selectedVid == null ? '先在图谱里选一个节点' : '这个节点还没有白板'}
+              </div>
+            ) : boards.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                title={b.qname || b.name || b.id}
+                onClick={() => ribbonActions().openBoard?.({
+                  boardId: b.id,
+                  nodeId: b.vid,
+                  title: b.name || '白板',
+                })}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 7,
+                  width: '100%', height: 24, padding: '0 10px 0 20px',
+                  border: 0, background: 'transparent', cursor: 'pointer',
+                  fontSize: 11.5, color: 'var(--text-sub, #475569)', textAlign: 'left',
+                }}
+              >
+                <LayoutDashboard size={13} style={{ flex: 'none', color: 'var(--text-faint, #94a3b8)' }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {b.name || '白板'}
+                </span>
+              </button>
+            ))}
+          </div>
+        </Section>
+
 
         {/* ★ 仿写区右键菜单（VS Code 风格：右键 → 新建文件） */}
         {imitMenu && (

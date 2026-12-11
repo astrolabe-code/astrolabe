@@ -181,10 +181,10 @@ export default function MenuBar() {
           onClick: () => actions.openPanel?.('search'),
         },
         {
-          label: '思考模式',
-          disabled: !actions.openPanel,
-          onClick: () => actions.openPanel?.('thinking'),
-        },
+            label: '新建白板',
+            disabled: !actions.createBoard || !actions.currentNodeVid,
+            onClick: () => actions.createBoard?.(),
+          },
         { label: '—', disabled: true, onClick: () => undefined },
         {
           label: '画布全屏',

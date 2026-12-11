@@ -144,11 +144,11 @@ export default function Ribbon({ active, onToggle }: RibbonProps) {
       />
       <Item
         icon={<Lightbulb size={ICON} strokeWidth={1.5} />}
-        label="思考模式 · 打开功能面板"
-        selected={active === 'thinking'}
+        label="在当前节点新建白板"
+        selected={false}
         onClick={() => {
           setMenu(false)
-          onToggle('thinking')
+          actions.createBoard?.()
         }}
       />
       {/* ★ 写笔记已移到标签栏的 ＋ 按钮（所有者：「新建笔记的按钮就移到在旁边」）

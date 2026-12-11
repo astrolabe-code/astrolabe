@@ -553,7 +553,30 @@ export default function ProjectGraphPage() {
       },
     })
     return () => clearRibbon(['openBoard'])
-  }, [])
+    }, [])
+
+    // ★ 左侧灯泡按钮：在当前节点新建白板，并作为右栏 tab 打开。
+    useEffect(() => {
+    patchRibbon({
+      createBoard: () => {
+        const vid = selectedVid
+        if (!projectRef || !vid) return
+        void (async () => {
+          try {
+            const d = await personalApi.newBoard(projectRef, vid)
+            ribbonActions().openBoard?.({
+              boardId: d.item.id,
+              nodeId: vid,
+              title: d.item.name || '白板',
+            })
+          } catch {
+            /* 新建失败静默 */
+          }
+        })()
+      },
+    })
+    return () => clearRibbon(['createBoard'])
+  }, [projectRef, selectedVid])
 
   // ★ URL /board/:id 仍可用：只负责把对应白板作为右栏 tab 激活。
   useEffect(() => {

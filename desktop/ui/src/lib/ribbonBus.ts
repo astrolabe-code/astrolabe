@@ -36,6 +36,8 @@ export interface RibbonActions {
       openNote?: (spec: { ref?: string; nodeId: number; title?: string }) => void
     /** ★ 侧栏点一块白板 / 新建白板 ⇒ 右栏 tab 里打开 */
     openBoard?: (spec: { boardId: string; nodeId: number; title?: string; focus?: string }) => void
+    /** ★ 在当前选中节点新建白板，并在右栏 tab 打开 */
+    createBoard?: () => void
     /** ★ 侧栏删除白板 ⇒ 关闭右栏对应 tab */
     closePaneTab?: (id: string) => void
   /** ★ 白板打开时由 App 注册：收起左侧功能面板 */
@@ -102,4 +104,4 @@ export function subscribeRibbon(l: () => void): () => void {
   }
 }
 
-export type PanelKind = 'search' | 'thinking' | 'explorer' | 'graph'
+export type PanelKind = 'search' | 'explorer' | 'graph'

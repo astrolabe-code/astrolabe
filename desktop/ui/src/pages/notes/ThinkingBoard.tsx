@@ -159,9 +159,7 @@ export default function ThinkingBoard({
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [pickerOpen])
-  useEffect(() => {
-    if (open) ribbonActions().closePanel?.()
-  }, [open])
+  // ★ 白板已是右栏普通 tab，打开时不再关闭左侧目录面板。
   /** ★ 点「上一张 / 下一张」逐张展开的卡；开始为空 ⇒ 只显示进入的那一张 */
   const [expanded, setExpanded] = useState<string[]>([])
   /** ★★ 当前选中的卡片：「上一张 / 下一张」相对它，而不是相对进入时的那张 */

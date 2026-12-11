@@ -127,6 +127,10 @@ export default function Explorer({
   const [imitErr, setImitErr] = useState('')
   /** ★ 当前节点的白板列表（像笔记一样作为目录分组展示） */
   const [boards, setBoards] = useState<BoardItem[]>([])
+  /** ★ 白板分组错误 */
+  const [boardErr, setBoardErr] = useState('')
+  /** ★ 白板分组右键菜单 */
+  const [boardMenu, setBoardMenu] = useState<{ x: number; y: number } | null>(null)
   /** ★ 笔记区错误：新建失败 / 没选节点时在这里显示，⛔ 不塞进仿写区 */
   const [noteErr, setNoteErr] = useState('')
   const qc = useQueryClient()
@@ -164,6 +168,30 @@ export default function Explorer({
       setNoteErr(String((e as Error)?.message || e))
     }
   }, [notesQ, projectRef, selectedVid, nav])
+
+
+  /** ★ 白板分组右键新建：和笔记一样先建白板，再在右栏 tab 打开。 */
+  const createBoardFromMenu = useCallback(async () => {
+    setBoardMenu(null)
+    setBoardErr('')
+    const vid = selectedVid ?? ribbonActions().currentNodeVid
+    if (vid == null) {
+      setBoardErr('先在图谱里选一个节点（白板要挂在节点下）')
+      return
+    }
+    try {
+      const d = await personalApi.newBoard(projectRef, vid)
+      setBoards((prev) => [d.item, ...prev.filter((x) => x.id !== d.item.id)])
+      ribbonActions().openBoard?.({
+        boardId: d.item.id,
+        nodeId: vid,
+        title: d.item.name || '白板',
+      })
+    } catch (e) {
+      setBoardErr(String((e as Error)?.message || e))
+    }
+  }, [projectRef, selectedVid])
+
 
   /** Explorer 标题栏：折叠全部 Section（useCollapsed 从 localStorage 读初值）。 */
   const collapseAllSections = useCallback(() => {
@@ -242,10 +270,11 @@ export default function Explorer({
 
   // ★ 右键菜单：点外面 / 按 Esc 关掉（仿写 / 笔记两个菜单共用这套）
   useEffect(() => {
-    if (!imitMenu && !noteMenu) return
+    if (!imitMenu && !noteMenu && !boardMenu) return
     const close = () => {
       setImitMenu(null)
       setNoteMenu(null)
+      setBoardMenu(null)
     }
     window.addEventListener('click', close)
     window.addEventListener('keydown', close)
@@ -253,7 +282,7 @@ export default function Explorer({
       window.removeEventListener('click', close)
       window.removeEventListener('keydown', close)
     }
-  }, [imitMenu, noteMenu])
+  }, [imitMenu, noteMenu, boardMenu])
 
   return (
     <div style={{ height: '100%', width: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', background: 'var(--bg, #fff)' }}>
@@ -504,8 +533,18 @@ export default function Explorer({
 
 
         {/* ── 白板（默认折叠）：像笔记一样按当前节点列出，点击进入右栏 tab ── */}
-        <Section title="白板" count={`${boards.length} 块`} defaultOpen={false}>
+        <Section title="白板" count={`${boards.length} 块`} defaultOpen={false}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setBoardMenu({ x: e.clientX, y: e.clientY })
+          }}
+        >
           <div style={{ height: '100%', overflowY: 'auto', minHeight: 0 }}>
+            {boardErr && (
+              <div style={{ padding: '4px 12px 8px 20px', fontSize: 10.5, color: 'var(--err, #dc2626)' }}>
+                {boardErr}
+              </div>
+            )}
             {boards.length === 0 ? (
               <div style={{ padding: '4px 12px 8px 20px', fontSize: 10.5, color: 'var(--text-faint, #cbd5e1)' }}>
                 {selectedVid == null ? '先在图谱里选一个节点' : '这个节点还没有白板'}
@@ -763,6 +802,30 @@ export default function Explorer({
             )}
           </div>
         )}
+
+
+        {/* ★ 白板分组右键菜单：右键折叠栏 → 新建白板 */}
+        {boardMenu && (
+          <div
+            style={{
+              position: 'fixed', left: boardMenu.x, top: boardMenu.y, zIndex: 1000,
+              background: '#fff', color: '#1f2937', border: '1px solid #d1d5db',
+              borderRadius: 6, boxShadow: '0 4px 16px rgba(0,0,0,.2)',
+              padding: '4px 0', minWidth: 160, fontSize: 12,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              onClick={() => void createBoardFromMenu()}
+              style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = '#eff6ff' }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
+            >
+              新建白板
+            </div>
+          </div>
+        )}
+
     </div>
   )
 }

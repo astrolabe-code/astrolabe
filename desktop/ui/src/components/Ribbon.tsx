@@ -3,7 +3,6 @@ import {
   Copy,
   FolderOpen,
     FolderTree,
-  Lightbulb,
   Maximize,
   MoreHorizontal,
   Search,
@@ -142,15 +141,7 @@ export default function Ribbon({ active, onToggle }: RibbonProps) {
           onToggle('search')
         }}
       />
-      <Item
-        icon={<Lightbulb size={ICON} strokeWidth={1.5} />}
-        label="在当前节点新建白板"
-        selected={false}
-        onClick={() => {
-          setMenu(false)
-          actions.createBoard?.()
-        }}
-      />
+
       {/* ★ 写笔记已移到标签栏的 ＋ 按钮（所有者：「新建笔记的按钮就移到在旁边」）
           ⇒ 左栏只保留全局固定图标，不随页面变化 */}
       {/* ★ 原「工具」下拉里的全局动作，拆成常驻图标（浏览器里没有该 API ⇒ 不渲染） */}

@@ -696,9 +696,23 @@ export default function ProjectGraphPage() {
 
     // ★ 侧栏删除白板等场景：直接关闭右栏对应 tab。
     useEffect(() => {
-    patchRibbon({ closePaneTab: closeTab })
-    return () => clearRibbon(['closePaneTab'])
+      patchRibbon({ closePaneTab: closeTab })
+      return () => clearRibbon(['closePaneTab'])
     }, [closeTab])
+
+    // ★ 白板重命名后同步右栏 tab 标题。
+    useEffect(() => {
+      patchRibbon({
+        boardRenamed: (boardId, name) => {
+          setPaneTabs((prev) =>
+            prev.map((t) =>
+              t.kind === 'board' && t.boardId === boardId ? { ...t, title: name } : t,
+            ),
+          )
+        },
+      })
+      return () => clearRibbon(['boardRenamed'])
+    }, [])
 
     /** tab 栏数据：名字 / 脏标记 / 关闭动作，一套算完 */
   const tabs = useMemo(

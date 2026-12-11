@@ -650,6 +650,13 @@ export const personalApi = {
       `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/boards/${encodeURIComponent(boardId)}/`,
       { layout },
     ),
+  /** ★ 只改白板名字：先读当前 layout，避免覆盖卡片布局 */
+  renameBoard: async (projectRef: string, vid: number, boardId: string, name: string) => {
+    const path = `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/boards/${encodeURIComponent(boardId)}/`
+    const layout = (await get<BoardLayout | null>(path)) || {}
+    return put<{ ok: boolean }>(path, { layout: { ...layout, name }, vid })
+  },
+
 
   /** ★ 新建一块空白白板，挂到指定节点（跟「新建笔记」一样） */
   newBoard: (projectRef: string, vid: number) =>

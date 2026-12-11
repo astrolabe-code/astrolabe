@@ -130,7 +130,9 @@ export default function Explorer({
   /** ★ 白板分组错误 */
   const [boardErr, setBoardErr] = useState('')
   /** ★ 白板分组右键菜单 */
-  const [boardMenu, setBoardMenu] = useState<{ x: number; y: number } | null>(null)
+  const [boardMenu, setBoardMenu] = useState<{ x: number; y: number; target?: BoardItem } | null>(null)
+  /** ★ 白板行内重命名 */
+  const [renamingBoard, setRenamingBoard] = useState<{ id: string; value: string } | null>(null)
   /** ★ 笔记区错误：新建失败 / 没选节点时在这里显示，⛔ 不塞进仿写区 */
   const [noteErr, setNoteErr] = useState('')
   const qc = useQueryClient()
@@ -545,33 +547,73 @@ export default function Explorer({
                 {boardErr}
               </div>
             )}
-            {boards.length === 0 ? (
-              <div style={{ padding: '4px 12px 8px 20px', fontSize: 10.5, color: 'var(--text-faint, #cbd5e1)' }}>
-                {selectedVid == null ? '先在图谱里选一个节点' : '这个节点还没有白板'}
-              </div>
-            ) : boards.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                title={b.qname || b.name || b.id}
-                onClick={() => ribbonActions().openBoard?.({
-                  boardId: b.id,
-                  nodeId: b.vid,
-                  title: b.name || '白板',
-                })}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 7,
-                  width: '100%', height: 24, padding: '0 10px 0 20px',
-                  border: 0, background: 'transparent', cursor: 'pointer',
-                  fontSize: 11.5, color: 'var(--text-sub, #475569)', textAlign: 'left',
-                }}
-              >
-                <LayoutDashboard size={13} style={{ flex: 'none', color: 'var(--text-faint, #94a3b8)' }} />
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {b.name || '白板'}
-                </span>
-              </button>
-            ))}
+              {boards.length === 0 ? (
+                <div style={{ padding: '4px 12px 8px 20px', fontSize: 10.5, color: 'var(--text-faint, #cbd5e1)' }}>
+                  {selectedVid == null ? '先在图谱里选一个节点' : '这个节点还没有白板'}
+                </div>
+              ) : boards.map((b) =>
+                renamingBoard && renamingBoard.id === b.id ? (
+                  <input
+                    key={b.id}
+                    autoFocus
+                    value={renamingBoard.value}
+                    onChange={(e) => setRenamingBoard({ id: b.id, value: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setRenamingBoard(null)
+                        return
+                      }
+                      if (e.key !== 'Enter') return
+                      const name = renamingBoard.value.trim()
+                      setRenamingBoard(null)
+                      if (!name || name === b.name) return
+                      void (async () => {
+                        try {
+                          await personalApi.renameBoard(projectRef, b.vid, b.id, name)
+                          setBoards((prev) => prev.map((x) => (x.id === b.id ? { ...x, name } : x)))
+                          ribbonActions().boardRenamed?.(b.id, name)
+                          setBoardErr('')
+                        } catch (e) {
+                          setBoardErr(String((e as Error)?.message || e))
+                        }
+                      })()
+                    }}
+                    onBlur={() => setRenamingBoard(null)}
+                    style={{
+                      width: 'calc(100% - 16px)', boxSizing: 'border-box', margin: '2px 8px',
+                      padding: '2px 6px', border: '1px solid var(--accent, #93c5fd)',
+                      borderRadius: 5, fontSize: 11.5, outline: 'none',
+                    }}
+                  />
+                ) : (
+                  <button
+                    key={b.id}
+                    type="button"
+                    title={b.qname || b.name || b.id}
+                    onClick={() => ribbonActions().openBoard?.({
+                      boardId: b.id,
+                      nodeId: b.vid,
+                      title: b.name || '白板',
+                    })}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setBoardMenu({ x: e.clientX, y: e.clientY, target: b })
+                    }}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 7,
+                      width: '100%', height: 24, padding: '0 10px 0 20px',
+                      border: 0, background: 'transparent', cursor: 'pointer',
+                      fontSize: 11.5, color: 'var(--text-sub, #475569)', textAlign: 'left',
+                    }}
+                  >
+                    <LayoutDashboard size={13} style={{ flex: 'none', color: 'var(--text-faint, #94a3b8)' }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {b.name || '白板'}
+                    </span>
+                  </button>
+                ),
+              )}
           </div>
         </Section>
 
@@ -815,14 +857,54 @@ export default function Explorer({
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div
-              onClick={() => void createBoardFromMenu()}
-              style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = '#eff6ff' }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
-            >
-              新建白板
-            </div>
+            {!boardMenu.target && (
+              <div
+                onClick={() => void createBoardFromMenu()}
+                style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = '#eff6ff' }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
+              >
+                新建白板
+              </div>
+            )}
+            {boardMenu.target && (
+              <>
+                <div
+                  onClick={() => {
+                    const b = boardMenu.target!
+                    setBoardMenu(null)
+                    setRenamingBoard({ id: b.id, value: b.name || '白板' })
+                  }}
+                  style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = '#eff6ff' }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
+                >
+                  重命名
+                </div>
+                <div
+                  onClick={() => {
+                    const b = boardMenu.target!
+                    setBoardMenu(null)
+                    if (!window.confirm(`删除「${b.name || '白板'}」？删除后不可恢复。`)) return
+                    void (async () => {
+                      try {
+                        await personalApi.deleteBoard(projectRef, b.vid, b.id)
+                        setBoards((prev) => prev.filter((x) => x.id !== b.id))
+                        ribbonActions().closePaneTab?.(`board-${b.id}`)
+                        setBoardErr('')
+                      } catch (e) {
+                        setBoardErr(String((e as Error)?.message || e))
+                      }
+                    })()
+                  }}
+                  style={{ padding: '5px 12px', cursor: 'pointer', whiteSpace: 'nowrap', color: '#dc2626' }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = '#fef2f2' }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
+                >
+                  删除
+                </div>
+              </>
+            )}
           </div>
         )}
 

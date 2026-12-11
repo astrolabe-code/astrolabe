@@ -38,6 +38,8 @@ export interface RibbonActions {
     openBoard?: (spec: { boardId: string; nodeId: number; title?: string; focus?: string }) => void
     /** ★ 在当前选中节点新建白板，并在右栏 tab 打开 */
     createBoard?: () => void
+    /** ★ 白板列表重命名 ⇒ 更新右栏 tab 标题 */
+    boardRenamed?: (boardId: string, name: string) => void
     /** ★ 侧栏删除白板 ⇒ 关闭右栏对应 tab */
     closePaneTab?: (id: string) => void
   /** ★ 白板打开时由 App 注册：收起左侧功能面板 */

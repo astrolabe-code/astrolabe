@@ -338,34 +338,6 @@ export default function RightSidebar({
                     ) : (
                       <>
                       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                        <thead>
-                          <tr>
-                            <th
-                              align="left"
-                              style={{
-                                padding: '2px 8px 6px 0',
-                                fontWeight: 600,
-                                fontSize: 11,
-                                color: 'var(--text-sub, #475569)',
-                                width: 68,
-                              }}
-                            >
-                              字段
-                            </th>
-                            <th
-                              align="left"
-                              style={{
-                                padding: '2px 8px 6px 0',
-                                fontWeight: 600,
-                                fontSize: 11,
-                                color: 'var(--text-sub, #475569)',
-                              }}
-                            >
-                              值
-                            </th>
-                            <th style={{ width: 22 }} />
-                          </tr>
-                        </thead>
                         <tbody>
                           {[
                             {

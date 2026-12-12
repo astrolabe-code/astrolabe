@@ -992,6 +992,9 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
         return ok({"cards": cards})
 
     # ★★★ 思考白板：一个节点可挂多块白板，按**白板 id** 读写（见 sidecar/board.py）
+    # ★★★ 思考白板：统一存取模型
+    #   · SQLite board 表 = 元信息（name / node_vid / no / mtime ...）
+    #   · JSON 文件       = 正文布局（pos / board / sizes / canvas）
     m = R_BOARD.match(path)
     if m:
         entry = projectstore.get(m.group(1))
@@ -999,44 +1002,119 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
             return bad("项目不存在", 404)
         try:
             bid = m.group(2)
+            conn = _conn()
+            meta = store.find_board(conn, bid)
             if method == "GET":
-                return ok(board.load(entry["data"], bid))
+                if not meta:
+                    return bad("白板不存在", 404)
+                layout = board.load(entry["data"], bid)
+                return ok({
+                    **layout,
+                    "id": bid,
+                    "vid": meta.get("node_vid") or 0,
+                    "no": meta.get("no") or 0,
+                    "name": meta.get("name") or "",
+                    "rel_path": meta.get("rel_path") or "",
+                })
             if method in ("POST", "PUT"):
+                if not meta:
+                    return bad("白板不存在", 404)
                 layout = body.get("layout") or {}
-                return ok(board.save(
-                    entry["data"], bid, layout, int(body.get("vid") or 0)
-                ))
+                board.save(entry["data"], bid, layout)
+                p = os.path.join(entry["data"], f"boards/{bid}.json")
+                try:
+                    size = int(os.path.getsize(p))
+                except OSError:
+                    size = 0
+                fields = {
+                    "mtime": int(time.time()),
+                    "size": size,
+                    "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                }
+                name = str(body.get("name") or (layout.get("name") if isinstance(layout, dict) else "") or "").strip()
+                if name:
+                    fields["name"] = name
+                store.update_board(conn, bid, **fields)
+                meta = store.find_board(conn, bid) or meta
+                return ok({
+                    "ok": True,
+                    "id": bid,
+                    "vid": meta.get("node_vid") or 0,
+                    "no": meta.get("no") or 0,
+                    "name": meta.get("name") or "",
+                    "rel_path": meta.get("rel_path") or "",
+                })
+            if method == "PATCH":
+                if not meta:
+                    return bad("白板不存在", 404)
+                name = str(body.get("name") or "").strip()
+                if not name:
+                    return bad("白板名字不能为空", 400)
+                store.update_board(conn, bid, name=name, updated_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
+                return ok({"ok": True, "id": bid, "name": name})
             if method == "DELETE":
-                return ok(board.delete_board(entry["data"], bid))
+                board.delete_board(entry["data"], bid)
+                store.delete_board(conn, bid)
+                return ok({"deleted": bid})
             return bad("不支持的方法", 405)
         except Exception as exc:
             return bad(str(exc), 400)
 
-    # ★★★ 白板列表 / 新建白板（面板「思考模式」用；节点名查索引补上）⚠
+    # ★★★ 白板列表 / 新建白板：元信息从 SQLite 读（节点名查索引补上）
     m = R_BOARDS.match(path)
     if m:
         entry = projectstore.get(m.group(1))
         if not entry or not entry.get("data"):
             return bad("项目不存在", 404)
+        conn = _conn()
         if method == "POST":
-            # ★ 新建一块空白白板，挂到指定节点（跟「新建笔记」一样的动作）
             try:
                 vid = int(body.get("node_vid") or body.get("vid") or 0)
-                return ok({"item": board.new_board(entry["data"], vid)})
+                made = board.new_board(entry["data"], vid)
+                bid = str(made["id"])
+                no = store.next_board_no(conn)
+                name = f"白板 {no}"
+                stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+                row = {
+                    "ref": bid,
+                    "node_vid": vid,
+                    "no": no,
+                    "name": name,
+                    "rel_path": f"boards/{bid}.json",
+                    "mtime": int(time.time()),
+                    "size": 2,
+                    "created_at": stamp,
+                    "updated_at": stamp,
+                }
+                store.insert_board(conn, row)
+                item = dict(row)
+                item["id"] = bid
+                item["vid"] = vid
+                return ok({"item": item})
             except Exception as exc:
                 return bad(str(exc), 400)
         if method != "GET":
             return bad("不支持的方法", 405)
-        items = board.list_boards(entry["data"])
-        pr = projectstore.find_project(m.group(1))
-        if pr is not None:
-            for it in items:
-                node = graphdb.get_code(entry["data"], int(it["vid"] or 0))
-                # ★ it["name"] 是白板自己的名字，别覆盖；节点名另给一个字段
-                it["node_name"] = node["name"] if node else f"节点 {it['vid']}"
-                it["qname"] = node["qname"] if node else ""
-                it["rel_path"] = node["rel_path"] if node else ""
+        vid = int(body.get("vid") or 0)
+        rows = store.boards_of(conn, vid if vid else None)
+        items = []
+        for r in rows:
+            it = {
+                "id": r.get("ref") or "",
+                "vid": int(r.get("node_vid") or 0),
+                "no": int(r.get("no") or 0),
+                "name": r.get("name") or "",
+                "rel_path": r.get("rel_path") or "",
+                "mtime": int(r.get("mtime") or 0),
+            }
+            node = graphdb.get_code(entry["data"], it["vid"])
+            it["node_name"] = node["name"] if node else f"节点 {it['vid']}"
+            it["qname"] = node["qname"] if node else ""
+            it["rel_path"] = node["rel_path"] if node else ""
+            items.append(it)
+        items.sort(key=lambda x: x["mtime"], reverse=True)
         return ok({"items": items})
+
 
     # ★★★ 代码展示：列文件树 / 读源码（见 sidecar/source.py）⚠
     #   · 文件树**全部显示**，⛔ 不按 .gitignore 过滤（所有者明确要求）

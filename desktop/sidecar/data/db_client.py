@@ -303,6 +303,12 @@ class StoreAPI:
     def curate_history(self, *args, **kwargs):
         return _call("store", "curate_history", args, kwargs)
 
+    def boards_of(self, *args, **kwargs):
+        return _call("store", "boards_of", args, kwargs)
+
+    def delete_board(self, *args, **kwargs):
+        return _call("store", "delete_board", args, kwargs)
+
     def delete_imitation(self, *args, **kwargs):
         return _call("store", "delete_imitation", args, kwargs)
 
@@ -314,6 +320,9 @@ class StoreAPI:
 
     def fields_of(self, *args, **kwargs):
         return _call("store", "fields_of", args, kwargs)
+
+    def find_board(self, *args, **kwargs):
+        return _call("store", "find_board", args, kwargs)
 
     def find_imitation(self, *args, **kwargs):
         return _call("store", "find_imitation", args, kwargs)
@@ -351,6 +360,9 @@ class StoreAPI:
     def imitations_of(self, *args, **kwargs):
         return _call("store", "imitations_of", args, kwargs)
 
+    def insert_board(self, *args, **kwargs):
+        return _call("store", "insert_board", args, kwargs)
+
     def insert_imitation(self, *args, **kwargs):
         return _call("store", "insert_imitation", args, kwargs)
 
@@ -362,6 +374,9 @@ class StoreAPI:
 
     def log_curate(self, *args, **kwargs):
         return _call("store", "log_curate", args, kwargs)
+
+    def next_board_no(self, *args, **kwargs):
+        return _call("store", "next_board_no", args, kwargs)
 
     def next_imitation_no(self, *args, **kwargs):
         return _call("store", "next_imitation_no", args, kwargs)
@@ -407,6 +422,9 @@ class StoreAPI:
 
     def summarized_node_count(self, *args, **kwargs):
         return _call("store", "summarized_node_count", args, kwargs)
+
+    def update_board(self, *args, **kwargs):
+        return _call("store", "update_board", args, kwargs)
 
     def update_imitation(self, *args, **kwargs):
         return _call("store", "update_imitation", args, kwargs)
@@ -606,8 +624,7 @@ class BoardAPI:
     def delete_board(self, *args, **kwargs):
         return _call("board", "delete_board", args, kwargs)
 
-    def list_boards(self, *args, **kwargs):
-        return _call("board", "list_boards", args, kwargs)
+
 
     def load(self, *args, **kwargs):
         return _call("board", "load", args, kwargs)

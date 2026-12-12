@@ -178,16 +178,22 @@ export interface BoardLayout {
   board?: number[]
   sizes?: Record<number, { w: number; h: number }>
   canvas?: { w: number; h: number }
-  /** ★ 白板名字（用户留空就不写这个字段，列表显示默认名） */
+  /** ★ GET 响应里带出的元信息（存 SQLite board 表，不存 JSON） */
   name?: string
+  id?: string
+  vid?: number
+  no?: number
+  rel_path?: string
 }
 
 /** ★ 一块白板（挂在一个节点上；一个节点可以有多块，跟笔记一样） */
 export interface BoardItem {
-  /** 白板 id：<vid>_<毫秒时间戳>；历史白板是纯数字 <vid> */
+  /** 白板 id：12 位十六进制；对应 boards/<id>.json */
   id: string
   vid: number
-  /** 白板自己的名字；空 = 用户没写，显示默认名 */
+  /** 人读编号（SQLite board.no，单调递增） */
+  no?: number
+  /** 白板自己的名字（存 SQLite board.name） */
   name?: string
   node_name?: string
   qname?: string
@@ -650,12 +656,12 @@ export const personalApi = {
       `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/boards/${encodeURIComponent(boardId)}/`,
       { layout },
     ),
-  /** ★ 只改白板名字：先读当前 layout，避免覆盖卡片布局 */
-  renameBoard: async (projectRef: string, vid: number, boardId: string, name: string) => {
-    const path = `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/boards/${encodeURIComponent(boardId)}/`
-    const layout = (await get<BoardLayout | null>(path)) || {}
-    return put<{ ok: boolean }>(path, { layout: { ...layout, name }, vid })
-  },
+  /** ★ 只改白板元信息（SQLite board 表），不碰 JSON 布局 */
+  renameBoard: (projectRef: string, vid: number, boardId: string, name: string) =>
+    patch<{ ok: boolean }>(
+      `/api/projects/${encodeURIComponent(projectRef)}/nodes/${vid}/boards/${encodeURIComponent(boardId)}/`,
+      { name },
+    ),
 
 
   /** ★ 新建一块空白白板，挂到指定节点（跟「新建笔记」一样） */

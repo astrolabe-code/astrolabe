@@ -191,18 +191,21 @@ export default function ThinkingBoard({
     setConfirmOpen(true)
   }
 
-  /** ★ 弹窗确认：名字 + 布局一起写回后端 */
+  /** ★ 弹窗确认：名字写 SQLite 元信息，布局写 JSON 文件 */
   const doSave = () => {
     const name = draftTitle.trim() || boardName
+    const layout = { pos, board: [...onBoard], sizes, canvas }
+    const renamed = name && name !== boardName
+      ? personalApi.renameBoard(projectRef, nodeId, boardId, name)
+      : Promise.resolve()
     setBoardName(name)
-    personalApi
-      .saveBoard(projectRef, nodeId, boardId, {
-        pos, board: [...onBoard], sizes, canvas,
-        ...(name ? { name } : {}),
-      })
+    renamed
+      .then(() => personalApi.saveBoard(projectRef, nodeId, boardId, layout))
       .then(() => {
-        // ★★ 保存后把弹窗里改过的名字同步给这条白板标签
-        if (name) setTabTitle(loc.pathname, name)
+        if (name) {
+          setTabTitle(loc.pathname, name)
+          ribbonActions().boardRenamed?.(boardId, name)
+        }
         setSaved(true)
         window.setTimeout(() => setSaved(false), 1600)
       })
@@ -267,20 +270,18 @@ export default function ThinkingBoard({
     }
   }, [open, nodeId, notes, boardId])
 
-  // ★★★ 布局 / 名字变更后防抖写回后端（替代原 localStorage 即时写）
+  // ★★★ 布局变更后防抖写 JSON；名字由保存弹窗单独写 SQLite。
   useEffect(() => {
     if (!loadedRef.current) return
     const t = setTimeout(() => {
-      const name = boardName.trim()
       personalApi
         .saveBoard(projectRef, nodeId, boardId, {
           pos, board: [...onBoard], sizes, canvas,
-          ...(name ? { name } : {}),
         })
         .catch(() => {})
     }, 400)
     return () => clearTimeout(t)
-  }, [pos, sizes, onBoard, canvas, projectRef, boardId, boardName])
+  }, [pos, sizes, onBoard, canvas, projectRef, boardId, nodeId])
 
   /** 本节点笔记 + 外来卡，统一用全局卡片 id 认人 */
   const globalIdOf = (local: number): string | null => {

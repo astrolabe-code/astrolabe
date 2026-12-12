@@ -467,7 +467,8 @@ def _make_tool_executor(project):
                 return err
             vid = int(node.get("vid") or 0)
             try:
-                boards = [b for b in _bd().list_boards(project["data"]) if int(b.get("vid") or 0) == vid]
+                # ★ 统一模型：白板元信息从 SQLite board 表读，布局才从 JSON 读。
+                boards = _st().boards_of(context.conn(), vid)
             except Exception as exc:  # noqa: BLE001
                 return f"读白板失败：{exc}"
             if not boards:
@@ -481,7 +482,7 @@ def _make_tool_executor(project):
                 pass
             out = []
             for b in boards[:5]:
-                data = _bd().load(project["data"], str(b.get("id") or "")) or {}
+                data = _bd().load(project["data"], str(b.get("ref") or "")) or {}
                 ids = [int(x) for x in (data.get("board") or []) if str(x).isdigit()]
                 names = [titles.get(i) or f"笔记 {i}" for i in ids[:20]]
                 out.append(

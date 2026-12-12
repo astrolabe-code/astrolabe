@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import datetime
 import hashlib
 import sqlite3
+import tempfile
 import time
 
 from data import library
@@ -90,6 +92,25 @@ CREATE TABLE IF NOT EXISTS imitation (
 CREATE UNIQUE INDEX IF NOT EXISTS ix_imitation_no ON imitation (no);
 CREATE INDEX IF NOT EXISTS ix_imitation_node ON imitation (node_vid);
 
+-- ★★ 白板：和 imitation 同一套模型 —— 元信息在库里，JSON 只存布局。
+--   · ref 对外唯一（12 位 hex / 文件名 stem）
+--   · no 只给界面排序 / 默认名，永不复用
+--   · rel_path = boards/<ref>.json
+CREATE TABLE IF NOT EXISTS board (
+  id          INTEGER PRIMARY KEY,
+  ref         TEXT NOT NULL UNIQUE,
+  node_vid    INTEGER NOT NULL,
+  no          INTEGER NOT NULL,
+  name        TEXT NOT NULL DEFAULT '',
+  rel_path    TEXT NOT NULL,
+  mtime       REAL NOT NULL DEFAULT 0,
+  size        INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_board_no ON board (no);
+CREATE INDEX IF NOT EXISTS ix_board_node ON board (node_vid);
+
 -- ★★ 修补日志：谁 / 何时 / 改了什么 / **为什么**（`reason` 必填，见 `curate.py` 口径）
 -- ★ 键值元数据：目前只放 `next_no`（编号单调递增，**永不复用**）
 CREATE TABLE IF NOT EXISTS meta (
@@ -146,6 +167,7 @@ def connect(data_dir: str) -> sqlite3.Connection:
     conn = sqlite3.connect(library.db_path(data_dir), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _migrate_board_meta(conn, data_dir)
     return conn
 
 
@@ -426,6 +448,137 @@ def update_imitation(conn: sqlite3.Connection, ref: str, **fields) -> None:
 def delete_imitation(conn: sqlite3.Connection, ref: str) -> None:
     with conn:
         conn.execute("DELETE FROM imitation WHERE ref = ?", (str(ref),))
+
+
+# ---------------------------------------------------------------- 白板元信息
+# ★★ 和 imitation 同一套模型：
+#   · SQLite = 元信息真相（名字 / 节点 / 编号 / 路径 / 时间）
+#   · JSON   = 正文真相（pos / board / sizes / canvas）
+
+
+def next_board_no(conn: sqlite3.Connection) -> int:
+    """下一个白板编号：单调递增，永不复用。"""
+    row = conn.execute(
+        "SELECT value FROM meta WHERE key = 'next_board_no'"
+    ).fetchone()
+    cur = int(row["value"]) if row else 0
+    floor = int(
+        conn.execute("SELECT COALESCE(MAX(no), 0) AS n FROM board").fetchone()["n"]
+    )
+    nxt = max(cur, floor) + 1
+    with conn:
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('next_board_no', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(nxt),),
+        )
+    return nxt
+
+
+def boards_of(conn: sqlite3.Connection, node_vid: int | None = None) -> list[dict]:
+    sql = "SELECT * FROM board"
+    args: list = []
+    if node_vid is not None:
+        sql += " WHERE node_vid = ?"
+        args.append(int(node_vid))
+    sql += " ORDER BY no DESC"
+    return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def find_board(conn: sqlite3.Connection, ref: str) -> dict | None:
+    r = conn.execute(
+        "SELECT * FROM board WHERE ref = ?", (str(ref),)
+    ).fetchone()
+    return dict(r) if r else None
+
+
+def insert_board(conn: sqlite3.Connection, row: dict) -> None:
+    cols = (
+        "ref", "node_vid", "no", "name", "rel_path",
+        "mtime", "size", "created_at", "updated_at",
+    )
+    with conn:
+        conn.execute(
+            f"INSERT INTO board ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+            tuple(row.get(c) for c in cols),
+        )
+
+
+def update_board(conn: sqlite3.Connection, ref: str, **fields) -> None:
+    if not fields:
+        return
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with conn:
+        conn.execute(
+            f"UPDATE board SET {sets} WHERE ref = ?",
+            (*fields.values(), str(ref)),
+        )
+
+
+def delete_board(conn: sqlite3.Connection, ref: str) -> None:
+    with conn:
+        conn.execute("DELETE FROM board WHERE ref = ?", (str(ref),))
+
+
+def _migrate_board_meta(conn: sqlite3.Connection, data_dir: str) -> None:
+    """把旧 JSON 里的 name / vid 迁进 board 表，并从 JSON 中清掉元信息。"""
+    d = os.path.join(data_dir, "boards")
+    if not os.path.isdir(d):
+        return
+    for fn in os.listdir(d):
+        if not fn.endswith(".json"):
+            continue
+        ref = fn[:-5]
+        if not re.fullmatch(r"[0-9a-f]{12}", ref):
+            continue
+        p = os.path.join(d, fn)
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                continue
+            vid = int(data.get("vid") or 0)
+            name = str(data.get("name") or "").strip()
+            mtime = int(os.path.getmtime(p))
+            size = int(os.path.getsize(p))
+        except Exception:  # noqa: BLE001 —— 坏文件跳过，不阻塞开库
+            continue
+
+        row = find_board(conn, ref)
+        if row is None:
+            if name == "":
+                count = int(conn.execute(
+                    "SELECT COUNT(*) AS c FROM board WHERE node_vid = ?", (vid,)
+                ).fetchone()["c"])
+                name = f"白板 {count + 1}"
+            stamp = datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%dT%H:%M:%S")
+            insert_board(conn, {
+                "ref": ref,
+                "node_vid": vid,
+                "no": next_board_no(conn),
+                "name": name,
+                "rel_path": f"boards/{fn}",
+                "mtime": mtime,
+                "size": size,
+                "created_at": stamp,
+                "updated_at": stamp,
+            })
+        elif "name" in data or "vid" in data:
+            # 库里已有元信息 ⇒ 只同步时间，名字仍以库为准
+            update_board(conn, ref, mtime=mtime, size=size)
+
+        # JSON 只保留正文布局
+        if "name" in data or "vid" in data:
+            layout = {k: v for k, v in data.items() if k not in ("name", "vid")}
+            tmp = ""
+            try:
+                fd, tmp = tempfile.mkstemp(dir=d, suffix=".tmp")
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(layout, f, ensure_ascii=False, indent=2)
+                os.replace(tmp, p)
+            except Exception:  # noqa: BLE001
+                if tmp and os.path.exists(tmp):
+                    os.remove(tmp)
 
 
 CURATE_ACTIONS = (

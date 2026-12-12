@@ -14,6 +14,7 @@ import type { SourceFile } from '../../api/code'
 import type { GraphNode } from '../../lib/mergeGraph'
 import CodeViewer from '../code/CodeViewer'
   import { LANG_LABEL } from '../code/cmSetup'
+  import { kindLabel } from '../../lib/kindLabel'
 import NoteEditPage from '../notes/NoteEditPage'
   import ThinkingBoard from '../notes/ThinkingBoard'
   import { useNotes } from '../../query/notes'
@@ -349,7 +350,7 @@ export default function RightSidebar({
                                 width: 68,
                               }}
                             >
-                              Key
+                              字段
                             </th>
                             <th
                               align="left"
@@ -360,7 +361,7 @@ export default function RightSidebar({
                                 color: 'var(--text-sub, #475569)',
                               }}
                             >
-                              Value
+                              值
                             </th>
                             <th style={{ width: 22 }} />
                           </tr>
@@ -371,7 +372,7 @@ export default function RightSidebar({
                               k: '名称',
                               v: node.qname && node.qname !== node.name ? node.qname : node.name,
                             },
-                            { k: '类型', v: node.kind },
+                            { k: '类型', v: kindLabel(node.kind) },
                             {
                               k: '位置',
                               v: node.rel_path
@@ -382,7 +383,7 @@ export default function RightSidebar({
                             ...(node.signature ? [{ k: '签名', v: node.signature }] : []),
                             { k: '来源', v: node.origin === 'manual' ? '手动添加' : '解析生成' },
                             ...(node.patched ? [{ k: '状态', v: '已被修改' }] : []),
-                            { k: 'id', v: String(node.vid) },
+                            { k: '节点 ID', v: String(node.vid) },
                           ].map((r) => (
                             <tr
                               key={r.k}

@@ -115,7 +115,11 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
               expanded={codeData.expanded}
               onToggleDir={codeData.toggleDir}
               activePath={codeData.activePath}
-              onPickFile={codeData.pickFile}
+              onPickFile={(path) => {
+                const openSource = ribbonActions().openSource
+                if (openSource) openSource({ path })
+                else codeData.pickFile(path)
+              }}
               onOpenNote={(n) => {
                 // ★ 图谱页注册了 openNote ⇒ 在右栏 tab 里打开；其余页面仍走路由
                 const open = ribbonActions().openNote

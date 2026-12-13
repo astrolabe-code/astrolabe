@@ -351,7 +351,14 @@ export default function ProjectGraphPage() {
    *   打开 = 往数组里加一项，关闭 = 从数组里删一项，脏标记 = 各自字段算。
    */
   type PaneTab =
-    | { kind: 'source'; id: 'source' }
+      | {
+          kind: 'source',
+          /** `source:<path>`，一个文件一个 tab */
+          id: string
+          path: string
+          title: string
+          line?: number | null
+        }
     | {
         kind: 'imitation'
         id: string
@@ -395,14 +402,16 @@ export default function ProjectGraphPage() {
 
     const restoreTabs = (): PaneTab[] => {
       const saved: SavedPaneTab[] = savedWorkspace?.paneTabs ?? []
-      // ★ 旧存档里的默认源码 tab 不算“用户显式打开”，直接丢掉。
-      const sourceOpened = savedWorkspace?.sourceOpened === true
       const out: PaneTab[] = []
       for (const t of saved) {
         if (t.kind === 'source') {
-          if (sourceOpened && !out.some((x) => x.kind === 'source')) {
-            out.push({ kind: 'source', id: 'source' })
-          }
+          if (t.path) out.push({
+            kind: 'source',
+            id: t.id || `source:${t.path}`,
+            path: t.path,
+            title: t.title || t.path.split('/').pop() || '源码',
+            line: t.line ?? null,
+          })
         } else if (t.kind === 'imitation') {
           out.push({ ...t, text: '', savedText: '', dirty: false, docVersion: 0 })
         } else if (t.kind === 'note') {
@@ -441,6 +450,23 @@ export default function ProjectGraphPage() {
   )
   const sourceOpen = paneTabs.some((t) => t.kind === 'source')
 
+
+  /** ★ 当前源码 tab 激活时，点节点让它跟随节点（只改当前 tab，不新建/不切换）。 */
+  useEffect(() => {
+    const t = paneTabsRef.current.find((x) => x.id === activeTab)
+    if (t?.kind !== 'source' || !selected?.rel_path) return
+    const title = selected.rel_path.split('/').pop() || '源码'
+    const line = selected.line > 0 ? selected.line : null
+    if (t.path !== selected.rel_path || t.title !== title || (t.line ?? null) !== line) {
+      setPaneTabs((prev) => prev.map((x) =>
+        x.id === activeTab && x.kind === 'source'
+          ? { ...x, path: selected.rel_path, title, line }
+          : x,
+      ))
+    }
+  }, [activeTab, selected?.rel_path, selected?.line])
+
+
   /** 只改仿写那一条 */
   const patchImit = useCallback((id: string, patch: Partial<ImitTab>) => {
     setPaneTabs((prev) =>
@@ -474,7 +500,11 @@ export default function ProjectGraphPage() {
   useEffect(() => {
     if (!projectRef) return
     const savedTabs: SavedPaneTab[] = paneTabs.map((t) => {
-      if (t.kind === 'source') return { kind: 'source', id: 'source' }
+      if (t.kind === 'source') {
+        return {
+          kind: 'source', id: t.id, path: t.path, title: t.title, line: t.line ?? null,
+        }
+      }
       if (t.kind === 'imitation') {
         return {
           kind: 'imitation', id: t.id, ref: t.ref, no: t.no, node_vid: t.node_vid,
@@ -602,6 +632,29 @@ export default function ProjectGraphPage() {
       },
     })
     return () => clearRibbon(['openNote'])
+
+
+  // ★ VSCode 口径：打开源码文件；同一 path 已有 tab 则跳回，不重复开。
+  useEffect(() => {
+    patchRibbon({
+      openSource: (spec) => {
+        const path = spec.path
+        if (!path) return
+        const id = `source:${path}`
+        const title = spec.title || path.split('/').pop() || '源码'
+        const existed = paneTabsRef.current.some((t) => t.kind === 'source' && t.path === path)
+        setPaneTabs((prev) => {
+          if (prev.some((t) => t.kind === 'source' && t.path === path)) return prev
+          return [...prev, { kind: 'source', id, path, title, line: spec.line ?? null }]
+        })
+        setActiveTab(id)
+        codeData.openFile(path, spec.line ?? null)
+        void existed
+      },
+    })
+    return () => clearRibbon(['openSource'])
+  }, [codeData])
+
   }, [])
 
 
@@ -739,10 +792,6 @@ export default function ProjectGraphPage() {
   }, [paneTabs, activeTab])
 
   /** 源码 tab 的名字：当前节点所在文件名 */
-  const sourceTabName = selected?.rel_path
-    ? selected.rel_path.split('/').pop() || '源码'
-    : '源码'
-
   /**
    * ★★ **关闭一个 tab —— 全项目只有这一份实现**。
    *
@@ -795,12 +844,7 @@ export default function ProjectGraphPage() {
     () =>
       paneTabs.map((t) => ({
         id: t.id,
-        name:
-          t.kind === 'source'
-            ? sourceTabName
-            : t.kind === 'imitation'
-              ? t.name
-              : t.title,
+          name: t.kind === 'imitation' ? t.name : t.title,
         closeable: true,
         dirty:
           t.kind === 'imitation'
@@ -810,7 +854,7 @@ export default function ProjectGraphPage() {
               : false,
         onClose: () => closeTab(t.id),
       })),
-    [paneTabs, sourceTabName, closeTab],
+    [paneTabs, closeTab],
   )
 
 
@@ -1117,16 +1161,12 @@ export default function ProjectGraphPage() {
               fullGraph={g}
               selectedVid={selectedVid}
               onSelect={setSelectedVid}
-              // ★ 节点右键「显示源码」：选中节点并显式切到右栏源码 tab。
-              onOpenCode={(vid) => {
-                setSelectedVid(vid)
-                setPaneTabs((prev) =>
-                  prev.some((t) => t.kind === 'source')
-                    ? prev
-                    : [{ kind: 'source', id: 'source' } as PaneTab, ...prev],
-                )
-                setActiveTab('source')
-              }}
+                // ★ 节点右键「显示源码」：选中节点并显式打开/跳回源码 tab。
+                onOpenCode={(vid) => {
+                  setSelectedVid(vid)
+                  const n = g?.nodes?.find((x) => x.vid === vid)
+                  if (n?.rel_path) ribbonActions().openSource?.({ path: n.rel_path, title: n.name, line: n.line })
+                }}
               onAddToPath={(vid) => {
                 const node = view?.nodes.find((n) => n.vid === vid)
                 if (node) void addToPath(node)
@@ -1232,7 +1272,11 @@ export default function ProjectGraphPage() {
                   }}
                 tabs={tabs}
                 activeTab={activeTab}
-                onSelectTab={setActiveTab}
+                onSelectTab={(id) => {
+                  setActiveTab(id)
+                  const t = paneTabsRef.current.find((x) => x.id === id)
+                  if (t?.kind === 'source' && t.path) codeData.openFile(t.path, t.line ?? null)
+                }}
                 onCloseTab={(id) => {
                   // ★ 一份实现：找到那个 tab，让它自己关自己
                   tabs.find((t) => t.id === id)?.onClose()

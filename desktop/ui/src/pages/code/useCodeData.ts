@@ -89,10 +89,15 @@ export function useCodeData(projectRef: string, node: GraphNode | null): CodeDat
     })
   }, [])
 
-  const pickFile = useCallback((path: string) => {
+  const openFile = useCallback((path: string, line: number | null = null) => {
+    if (!path) return
     setActivePath(path)
-    setFocusLine(null)
+    setFocusLine(line && line > 0 ? line : null)
   }, [])
+
+  const pickFile = useCallback((path: string) => {
+    openFile(path, null)
+  }, [openFile])
 
   /** 刷新文件树 + 当前源码（目录面板的刷新按钮） */
   const refreshCodeData = useCallback(() => {
@@ -101,7 +106,7 @@ export function useCodeData(projectRef: string, node: GraphNode | null): CodeDat
   }, [])
 
   return useMemo(
-    () => ({ tree, treeError, expanded, toggleDir, activePath, pickFile, source, sourceError, loading, focusLine, refreshCodeData }),
-    [tree, treeError, expanded, toggleDir, activePath, pickFile, source, sourceError, loading, focusLine, refreshCodeData],
+    () => ({ tree, treeError, expanded, toggleDir, activePath, pickFile, openFile, source, sourceError, loading, focusLine, refreshCodeData }),
+    [tree, treeError, expanded, toggleDir, activePath, pickFile, openFile, source, sourceError, loading, focusLine, refreshCodeData],
   )
 }

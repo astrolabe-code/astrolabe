@@ -18,6 +18,8 @@ export interface CodeData {
   /** 当前打开的文件（相对项目根） */
   activePath: string
   pickFile: (path: string) => void
+  /** ★ VSCode 口径：打开指定文件，并可跳到指定行 */
+  openFile: (path: string, focusLine?: number | null) => void
   /** 源码 */
   source: SourceFile | null
   sourceError: string

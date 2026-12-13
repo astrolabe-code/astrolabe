@@ -18,7 +18,15 @@ const PREFIX = 'astrolabe.workspace.v1:'
 export type SavedLowerTab = 'detail' | 'path' | 'qa'
 
 export type SavedPaneTab =
-  | { kind: 'source'; id: 'source' }
+  | {
+      kind: 'source'
+      /** 对外唯一：`source:<vid>` 或 `source:<path>` */
+      id: string
+      nodeId?: number
+      path?: string
+      title: string
+      line?: number | null
+    }
   | {
       kind: 'imitation'
       id: string

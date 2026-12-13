@@ -34,6 +34,8 @@ export interface RibbonActions {
     imitationDeleted?: (ref: string) => void
     /** ★ 侧栏点一篇笔记 / 新建笔记 ⇒ 右栏 tab 里打开（和仿写同一套） */
       openNote?: (spec: { ref?: string; nodeId: number; title?: string }) => void
+    /** ★ 目录点源码文件 / 节点右键显示源码 ⇒ 右栏源码 tab（按 path 去重） */
+    openSource?: (spec: { path: string; title?: string; line?: number | null }) => void
     /** ★ 侧栏点一块白板 / 新建白板 ⇒ 右栏 tab 里打开 */
     openBoard?: (spec: { boardId: string; nodeId: number; title?: string; focus?: string }) => void
     /** ★ 在当前选中节点新建白板，并在右栏 tab 打开 */

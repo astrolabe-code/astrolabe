@@ -222,7 +222,6 @@ export default function MenuBar() {
         { label: '—', disabled: true, onClick: () => undefined },
         ...([
           ['detail', '详情'],
-          ['flow', '执行流'],
           ['path', '学习路径'],
           ['qa', '问答'],
         ] as const).map(([tab, label]) => ({

@@ -775,20 +775,6 @@ export default function ProjectGraphPage() {
     }
   }, [selectedVid])
 
-  // ★★ 执行流：点某条链 → 高亮链上节点（传空数组清除）
-  const [flowVids, setFlowVids] = useState<number[]>([])
-  // ★ 当前高亮的是「哪一条执行流」
-  const [highlightKey, setHighlightKey] = useState<string | null>(null)
-  const pickHighlight = (vids: number[], key: string | null) => {
-    setFlowVids(vids)
-    setHighlightKey(key)
-  }
-  const nameMap = useMemo(() => {
-    const m = new Map<number, string>()
-    for (const n of g?.nodes || []) m.set(n.vid, n.name)
-    return m
-  }, [g])
-
   /** ★ kind 统计（* 图例按**全图**数据来，* ⛔ 不用子集误导）⚠ */
   const kinds = useMemo(() => {
     const m = new Map<string, number>()
@@ -1062,7 +1048,6 @@ export default function ProjectGraphPage() {
               onPhase={setPhase}
               fullGraph={g}
               selectedVid={selectedVid}
-              highlightVids={flowVids}
               onSelect={setSelectedVid}
               // ★ 全屏代码区已废弃 ⇒ 选中节点并把右栏切到「代码」
               onOpenCode={(vid) => setSelectedVid(vid)}
@@ -1158,9 +1143,6 @@ export default function ProjectGraphPage() {
                 sourceError={codeData.sourceError}
                 loading={codeData.loading}
                 focusLine={codeData.focusLine}
-                onPickHighlight={pickHighlight}
-                activeKey={highlightKey}
-                nameOf={(v) => nameMap.get(v) || String(v)}
                 onPickNode={(v) => { setSelectedVid(v); setFocusVid(v) }}
                 imitation={activeImit}
                 onImitationChange={(text) => {

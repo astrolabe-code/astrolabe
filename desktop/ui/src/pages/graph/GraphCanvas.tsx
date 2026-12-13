@@ -61,7 +61,6 @@ interface GraphCanvasProps {
   graph?: EffectiveGraph
   fullGraph?: EffectiveGraph
   selectedVid?: number | null
-  highlightVids?: number[]
   focusVid?: number | null
   onSelect: (vid: number) => void
   onPhase?: (phase: string) => void
@@ -94,7 +93,6 @@ export default function GraphCanvas({
   graph,
   fullGraph,
   selectedVid,
-  highlightVids,
   focusVid,
   onSelect,
   onPhase,
@@ -450,39 +448,19 @@ export default function GraphCanvas({
     if (!nodeSel.size()) return
 
     const sel = selectedVid != null ? String(selectedVid) : null
-    const hl = new Set((highlightVids ?? []).map(String))
+      nodeSel.select('circle')
+        .attr('r', (d) => selectedVid != null && d.id === String(selectedVid) ? d.r * 1.3 : d.r)
+        .attr('stroke', (d) => selectedVid != null && d.id === String(selectedVid) ? '#22d3ee' : (d.node.patched ? '#fbbf24' : '#ffffff'))
+        .attr('stroke-width', (d) => selectedVid != null && d.id === String(selectedVid) ? 3.5 : (d.node.patched ? 2.5 : 2))
+        .attr('fill-opacity', 1)
 
-    nodeSel.select('circle')
-      .attr('r', (d) => {
-        const base = d.r
-        if (sel && d.id === sel) return base * 1.3
-        if (hl.has(d.id)) return base * 1.18
-        return base
-      })
-      .attr('stroke', (d) => {
-        if (sel && d.id === sel) return '#22d3ee'
-        if (hl.has(d.id)) return '#f59e0b'
-        return d.node.patched ? '#fbbf24' : '#ffffff'
-      })
-      .attr('stroke-width', (d) => {
-        if (sel && d.id === sel) return 3.5
-        if (hl.has(d.id)) return 3
-        return d.node.patched ? 2.5 : 2
-      })
-      .attr('fill-opacity', (d) => {
-        // ★★ 选中（sel）**不再压暗其他节点** ——
-        //   页面一打开就把默认焦点设为选中，压暗 0.35 会让整张图发浅（所有者反馈）。
-        //   只有「执行流高亮」才压暗非相关节点。
-        if (!hl.size) return 1
-        return hl.has(d.id) || d.id === sel ? 1 : 0.45
-      })
-
-    nodeSel.select('text').attr('fill', (d) => {
-      if (sel && d.id === sel) return '#22d3ee'
-      if (hl.has(d.id)) return '#f59e0b'
-      return 'var(--text-muted, #94a3b8)'
-    })
-  }, [selectedVid, highlightVids, dataVersion])
+      nodeSel.select('text').attr(
+        'fill',
+        (d) => selectedVid != null && d.id === String(selectedVid)
+          ? '#22d3ee'
+          : 'var(--text-muted, #94a3b8)',
+      )
+    }, [selectedVid, dataVersion])
 
   // ============================================================ 聚焦
   useEffect(() => {

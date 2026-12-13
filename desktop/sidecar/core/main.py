@@ -335,7 +335,6 @@ R_GRAPH = re.compile(r"^/api/projects/([^/]+)/graph/$")
 R_GNEI = re.compile(r"^/api/projects/([^/]+)/graph/neighbors/$")
 R_GNOTES = re.compile(r"^/api/projects/([^/]+)/graph/notes/$")
 R_GPATH = re.compile(r"^/api/projects/([^/]+)/graph/path/$")
-R_GFLOW = re.compile(r"^/api/projects/([^/]+)/graph/flows/$")
 R_CURATE = re.compile(r"^/api/projects/([^/]+)/curate/$")
 R_AICFG = re.compile(r"^/api/ai/config/$")
 R_AIPROBE = re.compile(r"^/api/ai/probe/$")
@@ -1452,46 +1451,6 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
 
     # ★★ 图库：从 SQLite 重建（图库损坏 / 想强制对齐时）
     # ★★ 图库：两点之间的最短调用路径
-    # ★★ 执行流：某节点所在的调用链（入口 → … → 终点），现算不存库
-    m = R_GFLOW.match(path)
-    if m:
-        p = _project(m.group(1))
-        data = p["data"] if p else ""
-        if not p:
-            return bad("项目不存在", 404)
-        if method != "GET":
-            return bad("不支持的方法", 405)
-        try:
-            _graph_ready(p)
-            vid = int(body.get("vid") or 0)
-            if not vid:
-                return bad("缺少 vid")
-            return ok(graphdb.flows_of(data, vid))
-        except Exception as exc:  # noqa: BLE001
-            return bad(f"查询失败：{exc}", 500)
-
-    m = R_GPATH.match(path)
-    if m:
-        p = _project(m.group(1))
-        data = p["data"] if p else ""
-        if not p:
-            return bad("项目不存在", 404)
-        try:
-            a = int(body.get("from") or 0)
-            b = int(body.get("to") or 0)
-            depth = int(body.get("depth") or 10)
-        except (TypeError, ValueError):
-            return bad("from / to / depth 不合法")
-        if not a or not b:
-            return bad("需要 from 和 to")
-        try:
-            _graph_ready(p)
-            return ok(graphdb.shortest_path(data, a, b, depth))
-        except GraphSyncError as exc:
-            return bad(str(exc), 500)
-        except Exception as exc:  # noqa: BLE001
-            return bad(f"图库查询失败：{exc}", 500)
-
     # ★ 哪些是人手补的（图上打标）+ 修补历史
     # ★★ AI：配置读写与连通性探测（⛔ key 明文永不出这个进程）
     m = R_AICFG.match(path)

@@ -2,7 +2,7 @@
  * 右栏：上下分栏（复用通用 SplitPane，⛔ 不自己写拖动）。
  *
  *   上 = 代码（你正在读的东西）
- *   下 = 关于当前节点的信息（知识点 / 执行流 / 学习路径 / 问答）
+ *   下 = 关于当前节点的信息（知识点 / 学习路径 / 问答）
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, Copy, RefreshCw } from 'lucide-react'
@@ -21,10 +21,9 @@ import NoteEditPage from '../notes/NoteEditPage'
 import QaPanel from '../code/QaPanel'
 import MarkdownText from '../../components/ui/MarkdownText'
   import EditorBreadcrumb, { type Crumb } from '../../components/layout/EditorBreadcrumb'
-import FlowPanel from './FlowPanel'
 import LearningPathPanel from './LearningPathPanel'
 
-export type LowerTab = 'detail' | 'flow' | 'path' | 'qa'
+export type LowerTab = 'detail' | 'path' | 'qa'
 
 interface Props {
   projectRef: string
@@ -33,9 +32,6 @@ interface Props {
   sourceError: string
   loading: boolean
   focusLine: number | null
-  onPickHighlight: (vids: number[], key: string | null) => void
-  activeKey?: string | null
-  nameOf: (vid: number) => string
   onPickNode?: (vid: number) => void
   /** ★ 当前激活的仿写（null = 源码 tab）；空白文件，语言由文件名后缀决定 */
   imitation: { id: string; name: string; text: string; lang: string; nodeName: string; docVersion: number } | null
@@ -66,7 +62,6 @@ interface Props {
 
 const LOWER_LABEL: Record<LowerTab, string> = {
   detail: '详情',
-  flow: '执行流',
   path: '学习路径',
   qa: '问答',
 }
@@ -96,9 +91,6 @@ export default function RightSidebar({
   sourceError,
   loading,
   focusLine,
-  onPickHighlight,
-  activeKey,
-  nameOf,
   onPickNode,
   imitation,
   onImitationChange,
@@ -280,7 +272,7 @@ export default function RightSidebar({
     // ★★ 下半 panel 注册给全局 Workbench；状态仍由 RightSidebar 持有。
     const panelView: ReactNode = (
       <>
-          {/* 下半：知识点 / 执行流 / 学习路径 / 问答 */}
+          {/* 下半：知识点 / 学习路径 / 问答 */}
           <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
             <div
               style={{
@@ -510,16 +502,6 @@ export default function RightSidebar({
                     )}
                   </div>
 
-                ) : lower === 'flow' ? (
-                  <div style={{ padding: 8 }}>
-                    <FlowPanel
-                      projectRef={projectRef}
-                      vid={node?.vid ?? null}
-                      nameOf={nameOf}
-                      onPick={onPickHighlight}
-                      activeKey={activeKey}
-                    />
-                  </div>
                 ) : lower === 'path' ? (
                   <div style={{ padding: 10 }}>
                     <LearningPathPanel

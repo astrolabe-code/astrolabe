@@ -18,14 +18,13 @@
 当前节点完整源码
 它调用谁的完整源码        ← 关键：一句调用的函数，答案在下一层
 谁调用它的完整源码
-它在哪几条执行流里
 同文件还有哪些函数（签名）
 代码里的可疑点（魔数 / 位运算 / 吞错误）
 ```
 
 ## 借鉴 GitNexus 的什么
 
-它的 `MODULE_USER_PROMPT` 把 **源码 + 模块内调用 + 跨模块出/入 + 执行流**
+它的 `MODULE_USER_PROMPT` 把 **源码 + 模块内调用 + 跨模块出/入**
 一起发给模型（`generator.js` 的 `generateLeafPage`），并按 30k token 截断。
 我们照这个结构，但按**节点粒度**做，预算小得多（约 8k–15k token）。
 
@@ -54,8 +53,6 @@ from data import snapshot
 MAX_NODE_LINES = 200
 #: 上下游各最多给几个邻居的完整源码
 MAX_NEIGHBORS = 12
-#: 每次最多带几条执行流
-MAX_FLOWS = 2
 #: 同文件其它函数：**少而全**
 #   ⚠ 所有者 2026-11-17：「你给那么多函数签名，还不如给ai少点签名，多点源码」
 #     原来 15 个「名字+行号」价值很低，改成 5 个带源码。
@@ -160,7 +157,6 @@ def build(
     root: str,
     vid: int,
     max_neighbors: int = MAX_NEIGHBORS,
-    max_flows: int = MAX_FLOWS,
     with_neighbors: bool = True,
 ) -> dict:
     """组装一个节点的上下文包。
@@ -176,7 +172,6 @@ def build(
       "siblings": [{name, line}],                    # 同文件的其它函数
       "downstream": [{vid, name, file, line, snippet, truncated}],
       "upstream":   [...],
-      "flows":   [{length, labels: ["main", "read", ...]}],
       "suspicious": ["魔数：4096", ...],
       "dropped": {"downstream": 3, "upstream": 1},   # 因上限被丢掉的个数
     }
@@ -315,22 +310,6 @@ def build(
         except Exception:  # noqa: BLE001
             children = []
 
-    # ---- 5) 执行流（复用已有实现）
-    flows: list[dict] = []
-    if with_neighbors:
-        try:
-            for f in (graphdb.flows_of(data_dir, int(vid)).get("items") or [])[:max_flows]:
-                steps = [int(x) for x in (f.get("steps") or [])]
-                labels = []
-                for st in steps[:12]:
-                    n = graphdb.get_code(data_dir, st)
-                    labels.append(str((n or {}).get("name") or st))
-                flows.append(
-                    {"length": int(f.get("length") or len(steps)), "labels": labels}
-                )
-        except Exception:  # noqa: BLE001
-            flows = []
-
     # 统计给出的邻居里有多少条边是手工补的
     _manual_count = sum(
         1
@@ -358,7 +337,6 @@ def build(
         "children": children,
         "downstream": [x for x in (pack_node(v) for v in down_ids) if x],
         "upstream": [x for x in (pack_node(v) for v in up_ids) if x],
-        "flows": flows,
         # ★ 文件语义：`__init__.py` 这类「本来就没代码」的文件，提前告诉模型
         "file_hint": file_hint(rel_self),
         # ★★ 可靠性说明：不让模型把「没看到调用者」当成「没人调用」

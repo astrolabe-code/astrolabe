@@ -474,9 +474,6 @@ class GraphdbAPI:
     def entry_candidates(self, *args, **kwargs):
         return _call("graphdb", "entry_candidates", args, kwargs)
 
-    def flows_of(self, *args, **kwargs):
-        return _call("graphdb", "flows_of", args, kwargs)
-
     def get_code(self, *args, **kwargs):
         return _call("graphdb", "get_code", args, kwargs)
 

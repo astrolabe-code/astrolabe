@@ -94,7 +94,6 @@ export default function CommandPalette() {
   const commands = useMemo<Command[]>(() => {
     const terminalTabs: Array<[string, string]> = [
       ['detail', '终端：切到详情'],
-      ['flow', '终端：切到执行流'],
       ['path', '终端：切到学习路径'],
       ['qa', '终端：切到问答'],
     ]

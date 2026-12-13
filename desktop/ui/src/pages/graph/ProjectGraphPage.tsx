@@ -834,24 +834,10 @@ export default function ProjectGraphPage() {
     return () => clearRibbon(['refreshGraph'])
   }, [qc, project.refetch])
 
-  // ★ 把当前选中节点同步给 ribbonBus（侧栏节点列表高亮 / 新建白板用）
-  const initializedSelectionRef = useRef(false)
+  // ★ 把当前选中节点同步给 ribbonBus（侧栏节点列表高亮 / 新建白板用）。
+  //   ⛔ 选中节点不再自动切换右栏 tab；显示源码由节点右键菜单显式触发。
   useEffect(() => {
     patchRibbon({ currentNodeVid: selectedVid ?? undefined })
-    // ★ 只在用户后续主动点节点时打开源码；
-    //   页面初始化 / 图谱加载后的第一个有效节点⛔ 不覆盖存档里的激活 tab。
-    if (selectedVid != null && !initializedSelectionRef.current) {
-      initializedSelectionRef.current = true
-      return
-    }
-    if (selectedVid != null) {
-      setPaneTabs((prev) =>
-        prev.some((t) => t.kind === 'source')
-          ? prev
-          : [{ kind: 'source', id: 'source' } as PaneTab, ...prev],
-      )
-      setActiveTab('source')
-    }
   }, [selectedVid])
 
   /** ★ kind 统计（* 图例按**全图**数据来，* ⛔ 不用子集误导）⚠ */
@@ -1128,8 +1114,16 @@ export default function ProjectGraphPage() {
               fullGraph={g}
               selectedVid={selectedVid}
               onSelect={setSelectedVid}
-              // ★ 全屏代码区已废弃 ⇒ 选中节点并把右栏切到「代码」
-              onOpenCode={(vid) => setSelectedVid(vid)}
+              // ★ 节点右键「显示源码」：选中节点并显式切到右栏源码 tab。
+              onOpenCode={(vid) => {
+                setSelectedVid(vid)
+                setPaneTabs((prev) =>
+                  prev.some((t) => t.kind === 'source')
+                    ? prev
+                    : [{ kind: 'source', id: 'source' } as PaneTab, ...prev],
+                )
+                setActiveTab('source')
+              }}
               onAddToPath={(vid) => {
                 const node = view?.nodes.find((n) => n.vid === vid)
                 if (node) void addToPath(node)

@@ -682,7 +682,7 @@ export default function GraphCanvas({
 
               {/* ── 操作项 ── */}
               {[
-                { label: '打开源码', run: () => onOpenCode?.(ctxMenu.vid), has: !!onOpenCode },
+                { label: '显示源码', run: () => onOpenCode?.(ctxMenu.vid), has: !!onOpenCode },
                 { label: '写小结', run: () => onWriteSummary?.(ctxMenu.vid), has: !!onWriteSummary },
                 { label: '标注知识点', run: () => onAnnotateConcepts?.(ctxMenu.vid), has: !!onAnnotateConcepts },
                 { label: '加入学习路径', run: () => onAddToPath?.(ctxMenu.vid), has: !!onAddToPath },

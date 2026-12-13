@@ -419,10 +419,6 @@ export default function ProjectGraphPage() {
       return paneTabs.some((t) => t.id === saved) ? saved : (paneTabs[0]?.id ?? '')
     })
 
-    const [activeTab, setActiveTab] = useState<string>(() => {
-      const saved = savedWorkspace?.activeTab || 'source'
-      return paneTabs.some((t) => t.id === saved) ? saved : 'source'
-    })
 
   /** ★ 同步镜像：ribbon 回调 / 关闭动作里要**立刻**读到最新值（state 还没提交） */
   const paneTabsRef = useRef<PaneTab[]>(paneTabs)
@@ -495,6 +491,7 @@ export default function ProjectGraphPage() {
       paneTabs: savedTabs,
       activeTab,
       showAllNodes,
+        sourceOpened: paneTabs.some((t) => t.kind === 'source'),
     })
   }, [projectRef, selectedVid, paneTabs, activeTab, showAllNodes])
 
@@ -767,7 +764,7 @@ export default function ProjectGraphPage() {
       const rest = paneTabsRef.current.filter((x) => x.id !== id)
       setPaneTabs(rest)
       setActiveTab((cur) =>
-        cur === id ? rest.find((x) => x.kind === 'source')?.id || rest[0]?.id || '' : cur,
+        cur === id ? (rest[0]?.id ?? '') : cur,
       )
     },
     [activeTab, saveImitById],

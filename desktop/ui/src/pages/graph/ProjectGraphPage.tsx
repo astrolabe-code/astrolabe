@@ -834,10 +834,16 @@ export default function ProjectGraphPage() {
     return () => clearRibbon(['refreshGraph'])
   }, [qc, project.refetch])
 
-  // ★ 把当前选中节点同步给 ribbonBus（侧栏节点列表高亮 / 思考面板新建白板用）
+  // ★ 把当前选中节点同步给 ribbonBus（侧栏节点列表高亮 / 新建白板用）
+  const initializedSelectionRef = useRef(false)
   useEffect(() => {
     patchRibbon({ currentNodeVid: selectedVid ?? undefined })
-    // ★ 选了别的节点 ⇒ 源码 tab 重新打开并聚焦（关掉后点节点还能看到代码）
+    // ★ 只在用户后续主动点节点时打开源码；
+    //   页面初始化 / 图谱加载后的第一个有效节点⛔ 不覆盖存档里的激活 tab。
+    if (selectedVid != null && !initializedSelectionRef.current) {
+      initializedSelectionRef.current = true
+      return
+    }
     if (selectedVid != null) {
       setPaneTabs((prev) =>
         prev.some((t) => t.kind === 'source')

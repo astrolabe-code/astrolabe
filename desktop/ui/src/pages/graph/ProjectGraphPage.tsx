@@ -632,7 +632,7 @@ export default function ProjectGraphPage() {
       },
     })
     return () => clearRibbon(['openNote'])
-
+  }, [])
 
   // ★ VSCode 口径：打开源码文件；同一 path 已有 tab 则跳回，不重复开。
   useEffect(() => {
@@ -655,7 +655,6 @@ export default function ProjectGraphPage() {
     return () => clearRibbon(['openSource'])
   }, [codeData])
 
-  }, [])
 
 
   // ★ 侧栏点白板 / 新建白板 ⇒ 右栏 tab 打开（和笔记同一套）

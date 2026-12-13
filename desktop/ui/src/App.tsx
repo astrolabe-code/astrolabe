@@ -21,6 +21,7 @@ import WorkbenchShell from './components/layout/WorkbenchShell'
 import AppStatusBar from './components/layout/AppStatusBar'
 import type { PanelKind } from './lib/ribbonBus'
 import { patchRibbon, clearRibbon, ribbonActions, subscribeRibbon } from './lib/ribbonBus'
+import { readProjectWorkspace, writeProjectWorkspace } from './lib/workspaceState'
 
 /** ★★ 图谱页懒加载 —— G6 是大件，只在打开图谱时才下载 ⚠ */
 const ProjectGraphPage = lazy(() => import('./pages/graph/ProjectGraphPage'))
@@ -35,16 +36,44 @@ const ProjectGraphPage = lazy(() => import('./pages/graph/ProjectGraphPage'))
  * ⚠ 与网页版的关系：**没有关系**。网页版的路由在 `frontend/src/App.tsx`，
  *    改那边不会影响这里（反之亦然）。
  */
+/** 从 `/p/<ref>/...` 取项目 ref；首页为空 */
+function projectRefFromPath(pathname: string): string {
+  const m = pathname.match(/^\/p\/([^/]+)/)
+  return m ? decodeURIComponent(m[1]) : ''
+}
+
 export default function App() {
   const location = useLocation()
-  const [panel, setPanel] = useState<PanelKind | null>(null)
+  const workspaceProjectRef = projectRefFromPath(location.pathname)
+  const [panel, setPanel] = useState<PanelKind | null>(
+    () => readProjectWorkspace(workspaceProjectRef)?.sidePanel ?? null,
+  )
     /** ★ 全局底部 Panel 可见性（VSCode Ctrl+J） */
-    const [panelCollapsed, setPanelCollapsed] = useState(false)
+    const [panelCollapsed, setPanelCollapsed] = useState(
+      () => readProjectWorkspace(workspaceProjectRef)?.panelCollapsed ?? false,
+    )
     const panelView = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelView)
   /** 记住最后打开的侧栏，供拖边缘展开时恢复 */
   const lastPanelRef = useRef<PanelKind>('explorer')
   const panelRef = useRef<PanelKind | null>(panel)
   panelRef.current = panel
+
+  /** ★ 切换项目时恢复该项目自己的工作台状态；同项目内编辑照常保存。 */
+  const [workspaceLoadedFor, setWorkspaceLoadedFor] = useState(workspaceProjectRef)
+  useEffect(() => {
+    if (workspaceLoadedFor === workspaceProjectRef) return
+    const ws = readProjectWorkspace(workspaceProjectRef)
+    const savedPanel = ws?.sidePanel ?? null
+    setPanel(savedPanel)
+    if (savedPanel) lastPanelRef.current = savedPanel
+    setPanelCollapsed(ws?.panelCollapsed ?? false)
+    setWorkspaceLoadedFor(workspaceProjectRef)
+  }, [workspaceProjectRef, workspaceLoadedFor])
+
+  useEffect(() => {
+    if (workspaceLoadedFor !== workspaceProjectRef || !workspaceProjectRef) return
+    writeProjectWorkspace(workspaceProjectRef, { sidePanel: panel, panelCollapsed })
+  }, [workspaceProjectRef, workspaceLoadedFor, panel, panelCollapsed])
 
   /** ★ 统一关闭侧栏。 */
   const closeSideBar = useCallback(() => {
@@ -154,6 +183,7 @@ export default function App() {
             · 语义集中在 WorkbenchShell，页面只负责路由
             · 活动栏不可拖 ⇒ 普通 div；只有侧栏那条线用 SplitPane */}
         <WorkbenchShell
+          key={workspaceProjectRef || 'home'}
           activityBar={<Ribbon active={panel} onToggle={togglePanel} />}
           sideBar={panel ? <RibbonPanel kind={panel} onClose={closeSideBar} /> : null}
           onSideBarCollapsedChange={(next, side) => {
@@ -165,6 +195,16 @@ export default function App() {
           panel={panelView ?? null}
           panelCollapsed={panelCollapsed}
           onPanelCollapsedChange={setPanelCollapsed}
+          sideBarStorageKey={
+            workspaceProjectRef
+              ? `astrolabe.workbench.sideBarWidth.v3:${workspaceProjectRef}`
+              : 'astrolabe.workbench.sideBarWidth.v2'
+          }
+          panelStorageKey={
+            workspaceProjectRef
+              ? `astrolabe.workbench.panelHeight.v2:${workspaceProjectRef}`
+              : 'astrolabe.workbench.panelHeight.v1'
+          }
           >
       <Routes>
         <Route path="/" element={<PersonalHome />} />

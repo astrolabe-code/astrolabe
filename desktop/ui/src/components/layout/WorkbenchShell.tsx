@@ -45,6 +45,9 @@ interface WorkbenchShellProps {
   panel?: ReactNode | null
   panelCollapsed?: boolean
   onPanelCollapsedChange?: (next: boolean) => void
+  /** ★ 按项目隔离的分栏尺寸存储键；不传则用全局键 */
+  sideBarStorageKey?: string
+  panelStorageKey?: string
   children: ReactNode
 }
 
@@ -58,6 +61,8 @@ export default function WorkbenchShell({
   panel,
   panelCollapsed = false,
   onPanelCollapsedChange,
+  sideBarStorageKey = 'astrolabe.workbench.sideBarWidth.v2',
+  panelStorageKey = 'astrolabe.workbench.panelHeight.v1',
   children,
   }: WorkbenchShellProps) {
   const registerMaximizeSideBar = useCallback((maximize: () => void) => {
@@ -85,7 +90,7 @@ export default function WorkbenchShell({
         fixed="left"
         initial={sideBarInitialWidth}
         min={sideBarMinWidth}
-        storageKey="astrolabe.workbench.sideBarWidth.v2"
+        storageKey={sideBarStorageKey}
         collapsed={!sideBar}
         collapsedSide="left"
         registerMaximize={registerMaximizeSideBar}
@@ -100,6 +105,7 @@ export default function WorkbenchShell({
             min={90}
             otherMin={240}
             breakpoint={0}
+            storageKey={panelStorageKey}
             collapsed={!panel || panelCollapsed}
             collapsedSide="right"
             snap

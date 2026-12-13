@@ -15,6 +15,7 @@ import type { GraphNode } from '../../lib/mergeGraph'
 import CodeViewer from '../code/CodeViewer'
   import { LANG_LABEL } from '../code/cmSetup'
   import { kindLabel } from '../../lib/kindLabel'
+  import { readProjectWorkspace, writeProjectWorkspace } from '../../lib/workspaceState'
 import NoteEditPage from '../notes/NoteEditPage'
   import ThinkingBoard from '../notes/ThinkingBoard'
   import { useNotes } from '../../query/notes'
@@ -104,18 +105,22 @@ export default function RightSidebar({
   registerNoteFlush,
   onNoteState,
 }: Props) {
-  const [lower, setLower] = useState<LowerTab>('detail')
+  const [lower, setLower] = useState<LowerTab>(() => {
+    const saved = readProjectWorkspace(projectRef)?.lowerTab
+    return saved === 'detail' || saved === 'path' || saved === 'qa' ? saved : 'detail'
+  })
   const notesQ = useNotes(projectRef, { limit: 2000 })
     const panelCollapsed = useSyncExternalStore(subscribeRibbon, () => ribbonActions().panelCollapsed)
 
   // ★ 菜单栏「终端」：读取/切换底部 Panel 的 tab。
   useEffect(() => {
+    writeProjectWorkspace(projectRef, { lowerTab: lower })
     patchRibbon({
       panelTab: lower,
       setPanelTab: (tab) => setLower(tab as LowerTab),
     })
     return () => clearRibbon(['panelTab', 'setPanelTab'])
-  }, [lower])
+  }, [lower, projectRef])
 
 
   /**

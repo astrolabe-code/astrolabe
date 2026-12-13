@@ -32,7 +32,8 @@ import AppLayout from '../../components/AppLayout'
 import { RailButton } from '../../components/PageBar'
 import { FileCode2 } from 'lucide-react'
 import { patchRibbon, clearRibbon, ribbonActions } from '../../lib/ribbonBus'
-  import { publishWorkbenchStatus, clearWorkbenchStatus } from '../../lib/statusBus'
+import { readProjectWorkspace, writeProjectWorkspace, type SavedPaneTab } from '../../lib/workspaceState'
+    import { publishWorkbenchStatus, clearWorkbenchStatus } from '../../lib/statusBus'
 import Button from '../../components/ui/Button'
 import EmptyState from '../../components/ui/EmptyState'
 import GraphCanvas from './GraphCanvas'
@@ -78,6 +79,8 @@ const EMPTY_VIDS: number[] = []
 
 export default function ProjectGraphPage() {
   const { projectRef = '' } = useParams<{ projectRef: string }>()
+  /** ★ 每个项目自己的界面存档（同项目内只在这里读一次） */
+  const savedWorkspace = useMemo(() => readProjectWorkspace(projectRef), [projectRef])
   const graph = useFullGraph(projectRef)
   const qc = useQueryClient()
   const project = useProject(projectRef)
@@ -123,10 +126,14 @@ export default function ProjectGraphPage() {
   const navigate = useNavigate()
 
   /** 有效焦点：URL 有就用 URL 的；没有则 g 加载后设为默认第一个节点 */
-  const [defaultFocusVid, setDefaultFocusVid] = useState<number | null>(null)
+  const [defaultFocusVid, setDefaultFocusVid] = useState<number | null>(
+    urlVid ?? savedWorkspace?.selectedVid ?? null,
+  )
   const deepVid = urlVid ?? defaultFocusVid
 
-  const [selectedVid, setSelectedVid] = useState<number | null>(urlVid)
+  const [selectedVid, setSelectedVid] = useState<number | null>(
+    urlVid ?? savedWorkspace?.selectedVid ?? null,
+  )
   // ★★ `D104`：* 流星轨迹开关（* 默认开；* 嫌吵能关）⚠
   // ★ 默认跟用户设置走；* 工具栏开关只是本次会话的临时覆盖 ⚠
   // ★ 流星开关来自「设置 → 外观」（`lib/uiPrefs`）；图谱页不再提供开关 ⚠
@@ -136,7 +143,7 @@ export default function ProjectGraphPage() {
   // ★★ `D105`：* 已展示多少个（* null = 还没初始化 ⇒* 用 initialBatch()）
   const [shownCount, setShownCount] = useState<number | null>(null)
   // ★★★ 2026-11-05：**「显示全部」是开关**（所有者：「再点击一次要恢复没点显示全部之前显示的节点」）
-  const [showAllNodes, setShowAllNodes] = useState(false)
+  const [showAllNodes, setShowAllNodes] = useState(savedWorkspace?.showAllNodes ?? false)
   // ★ 代码工作区
   const beforeShowAllRef = useRef<number | null>(null)
   const [pathOpen, setPathOpen] = useState(false)
@@ -247,17 +254,18 @@ export default function ProjectGraphPage() {
   useEffect(() => {
     if (!g || orderVids.length === 0) return
 
-    // ① 没有 URL 参数 ⇒ 设默认焦点（只设一次）
-    if (urlVid == null && defaultFocusVid == null) {
+    // ① 没有 URL 参数 ⇒ 用存档节点；存档节点失效则用第一个节点
+    if (urlVid == null && (defaultFocusVid == null || !orderVids.includes(defaultFocusVid))) {
       setDefaultFocusVid(orderVids[0])
       return   // 等下一轮 deepVid 生效再设 shownCount
     }
     if (deepVid == null) return
 
     // ② 焦点已定 ⇒ 一次设好 shownCount（它 + 邻居），⛔ 不再走 initialBatch
-    if (focusVids.length) setShownCount(focusVids.length)
+    if (focusVids.length) setShownCount(showAllNodes ? orderVids.length : focusVids.length)
+    else if (showAllNodes) setShownCount(orderVids.length)
     setSelectedVid(deepVid)
-  }, [urlVid, defaultFocusVid, deepVid, g, orderVids, focusVids.length])
+  }, [urlVid, defaultFocusVid, deepVid, g, orderVids, focusVids.length, showAllNodes])
 
 
   /** ★★ `D105`：交给画布的**子集**（* 边只留两端都在集合里的）⚠ */
@@ -385,10 +393,30 @@ export default function ProjectGraphPage() {
   type ImitTab = Extract<PaneTab, { kind: 'imitation' }>
   type NoteTab = Extract<PaneTab, { kind: 'note' }>
 
-  const [paneTabs, setPaneTabs] = useState<PaneTab[]>([
-    { kind: 'source', id: 'source' },
-  ])
-  const [activeTab, setActiveTab] = useState<string>('source')
+    const restoreTabs = (): PaneTab[] => {
+      const saved: SavedPaneTab[] = savedWorkspace?.paneTabs?.length
+        ? savedWorkspace.paneTabs
+        : [{ kind: 'source', id: 'source' }]
+      const out: PaneTab[] = []
+      for (const t of saved) {
+        if (t.kind === 'source') {
+          if (!out.some((x) => x.kind === 'source')) out.push({ kind: 'source', id: 'source' })
+        } else if (t.kind === 'imitation') {
+          out.push({ ...t, text: '', savedText: '', dirty: false, docVersion: 0 })
+        } else if (t.kind === 'note') {
+          out.push({ ...t, dirty: false })
+        } else if (t.kind === 'board') {
+          out.push(t)
+        }
+      }
+      if (!out.some((x) => x.kind === 'source')) out.unshift({ kind: 'source', id: 'source' })
+      return out
+    }
+    const [paneTabs, setPaneTabs] = useState<PaneTab[]>(restoreTabs)
+    const [activeTab, setActiveTab] = useState<string>(() => {
+      const saved = savedWorkspace?.activeTab || 'source'
+      return paneTabs.some((t) => t.id === saved) ? saved : 'source'
+    })
 
   /** ★ 同步镜像：ribbon 回调 / 关闭动作里要**立刻**读到最新值（state 还没提交） */
   const paneTabsRef = useRef<PaneTab[]>(paneTabs)
@@ -419,6 +447,51 @@ export default function ProjectGraphPage() {
       ),
     )
   }, [])
+
+
+  /** ★ 恢复出来的仿写 tab 只有元信息，这里按后端正文重新灌入。 */
+  useEffect(() => {
+    if (!projectRef) return
+    for (const t of paneTabs) {
+      if (t.kind !== 'imitation' || t.text || t.docVersion > 0) continue
+      const id = t.id
+      void personalApi.readImitation(projectRef, t.node_vid, t.ref).then((d) => {
+        imitTextRef.current[id] = d.text
+        patchImit(id, {
+          text: d.text,
+          savedText: d.text,
+          docVersion: t.docVersion + 1,
+          name: d.name || t.name,
+          lang: d.lang || t.lang,
+        })
+      }).catch(() => undefined)
+    }
+  }, [projectRef, paneTabs, patchImit])
+
+  /** ★ 每个项目的界面状态写回 localStorage（只写元信息，不写正文）。 */
+  useEffect(() => {
+    if (!projectRef) return
+    const savedTabs: SavedPaneTab[] = paneTabs.map((t) => {
+      if (t.kind === 'source') return { kind: 'source', id: 'source' }
+      if (t.kind === 'imitation') {
+        return {
+          kind: 'imitation', id: t.id, ref: t.ref, no: t.no, node_vid: t.node_vid,
+          name: t.name, lang: t.lang, nodeName: t.nodeName,
+        }
+      }
+      if (t.kind === 'note') {
+        return { kind: 'note', id: t.id, ref: t.ref, nodeId: t.nodeId, title: t.title }
+      }
+      return { kind: 'board', id: t.id, boardId: t.boardId, nodeId: t.nodeId, title: t.title, focus: t.focus }
+    })
+    writeProjectWorkspace(projectRef, {
+      selectedVid,
+      paneTabs: savedTabs,
+      activeTab,
+      showAllNodes,
+    })
+  }, [projectRef, selectedVid, paneTabs, activeTab, showAllNodes])
+
 
   // ★ 侧栏「仿写」点一个文件（或新建后）⇒ 右栏打开它
   useEffect(() => {

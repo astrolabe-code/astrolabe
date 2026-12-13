@@ -287,12 +287,11 @@ _REQ_POOL = ThreadPoolExecutor(max_workers=8)
 # ★ 解析耗时不可控（大项目几十秒）⇒ 超时放宽到 15 分钟
 _PARSER_WORKER = worker_host.Worker("parser", timeout=900)
 # ★ 图算法（Louvain）：纯计算，慢但不会几分钟 ⇒ 2 分钟够
-_RECO_WORKER = worker_host.Worker("recommend", timeout=120)
 
 
 def _shutdown_workers() -> None:
     """★ 退出时收掉所有 worker —— ⛔ 别在用户机器上留孤儿进程。"""
-    for w in (_AI_WORKER, _PARSER_WORKER, _RECO_WORKER):
+    for w in (_AI_WORKER, _PARSER_WORKER):
         try:
             w.close()
         except Exception:  # noqa: BLE001
@@ -337,7 +336,6 @@ R_GNEI = re.compile(r"^/api/projects/([^/]+)/graph/neighbors/$")
 R_GNOTES = re.compile(r"^/api/projects/([^/]+)/graph/notes/$")
 R_GPATH = re.compile(r"^/api/projects/([^/]+)/graph/path/$")
 R_GFLOW = re.compile(r"^/api/projects/([^/]+)/graph/flows/$")
-R_GCOMM = re.compile(r"^/api/projects/([^/]+)/graph/communities/$")
 R_CURATE = re.compile(r"^/api/projects/([^/]+)/curate/$")
 R_AICFG = re.compile(r"^/api/ai/config/$")
 R_AIPROBE = re.compile(r"^/api/ai/probe/$")
@@ -1454,29 +1452,6 @@ def _handle_no_lock(method: str, raw_path: str, body: dict | None) -> tuple[int,
 
     # ★★ 图库：从 SQLite 重建（图库损坏 / 想强制对齐时）
     # ★★ 图库：两点之间的最短调用路径
-    # ★★ 社区聚类：按关系把节点聚成「一伙的」，现算不存库
-    m = R_GCOMM.match(path)
-    if m:
-        p = _project(m.group(1))
-        data = p["data"] if p else ""
-        if not p:
-            return bad("项目不存在", 404)
-        if method != "GET":
-            return bad("不支持的方法", 405)
-        try:
-            _graph_ready(p)
-            # ★★ 图算法在独立进程：core 只负责把图取出来（它才握有 graph.lbug）
-            #   Louvain（纯 Python）几千节点要跑到秒级，留在 core 会卡住保存请求
-            snap = graphdb.graph_snapshot(data)
-            return ok(
-                _RECO_WORKER.request(
-                    "communities",
-                    {"nodes": snap["nodes"], "edges": snap["edges"]},
-                )
-            )
-        except Exception as exc:  # noqa: BLE001
-            return bad(f"聚类失败：{exc}", 500)
-
     # ★★ 执行流：某节点所在的调用链（入口 → … → 终点），现算不存库
     m = R_GFLOW.match(path)
     if m:

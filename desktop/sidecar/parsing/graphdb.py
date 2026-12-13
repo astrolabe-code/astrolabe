@@ -932,32 +932,6 @@ def graph_snapshot(data_dir: str) -> dict:
     return {"nodes": nodes, "edges": edges}
 
 
-def communities_of(
-    data_dir: str,
-    min_size: int = 2,
-    max_items: int = 8,
-    max_nodes: int = 300,
-    max_iter: int = 20,
-) -> dict:
-    """社区聚类（**保留这个入口只为本机/测试方便**）。
-
-    ⚠ 生产路径走 `recommend` worker：core 取 `graph_snapshot()` 传给 worker，
-      避免把 Louvain 的秒级计算留在主进程里。
-      这里直接调同一份算法，保证两边结果一致（⛔ 不维护第二份实现）。
-    """
-    import graph_algo
-
-    snap = graph_snapshot(data_dir)
-    return graph_algo.communities(
-        snap["nodes"],
-        snap["edges"],
-        min_size=min_size,
-        max_items=max_items,
-        max_nodes=max_nodes,
-        max_iter=max_iter,
-    )
-
-
 
 def edges_of(data_dir: str, vid: int) -> dict:
     """单跳出入边。图库的边没有主键 ⇒ id 用 src-dst-kind 合成。"""

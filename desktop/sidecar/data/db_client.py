@@ -458,8 +458,6 @@ class GraphdbAPI:
     def code_vids(self, *args, **kwargs):
         return _call("graphdb", "code_vids", args, kwargs)
 
-    def communities_of(self, *args, **kwargs):
-        return _call("graphdb", "communities_of", args, kwargs)
 
     def counts(self, *args, **kwargs):
         return _call("graphdb", "counts", args, kwargs)

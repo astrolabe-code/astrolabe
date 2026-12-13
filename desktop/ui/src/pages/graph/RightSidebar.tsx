@@ -2,7 +2,7 @@
  * 右栏：上下分栏（复用通用 SplitPane，⛔ 不自己写拖动）。
  *
  *   上 = 代码（你正在读的东西）
- *   下 = 关于当前节点的信息（知识点 / 社区 / 执行流 / 学习路径 / 问答）
+ *   下 = 关于当前节点的信息（知识点 / 执行流 / 学习路径 / 问答）
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, Copy, RefreshCw } from 'lucide-react'
@@ -21,11 +21,10 @@ import NoteEditPage from '../notes/NoteEditPage'
 import QaPanel from '../code/QaPanel'
 import MarkdownText from '../../components/ui/MarkdownText'
   import EditorBreadcrumb, { type Crumb } from '../../components/layout/EditorBreadcrumb'
-import CommunityPanel from './CommunityPanel'
 import FlowPanel from './FlowPanel'
 import LearningPathPanel from './LearningPathPanel'
 
-export type LowerTab = 'detail' | 'community' | 'flow' | 'path' | 'qa'
+export type LowerTab = 'detail' | 'flow' | 'path' | 'qa'
 
 interface Props {
   projectRef: string
@@ -67,7 +66,6 @@ interface Props {
 
 const LOWER_LABEL: Record<LowerTab, string> = {
   detail: '详情',
-  community: '社区',
   flow: '执行流',
   path: '学习路径',
   qa: '问答',
@@ -282,7 +280,7 @@ export default function RightSidebar({
     // ★★ 下半 panel 注册给全局 Workbench；状态仍由 RightSidebar 持有。
     const panelView: ReactNode = (
       <>
-          {/* 下半：知识点 / 社区 / 执行流 / 问答 */}
+          {/* 下半：知识点 / 执行流 / 学习路径 / 问答 */}
           <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%' }}>
             <div
               style={{
@@ -512,10 +510,6 @@ export default function RightSidebar({
                     )}
                   </div>
 
-                ) : lower === 'community' ? (
-                  <div style={{ padding: 8 }}>
-                    <CommunityPanel projectRef={projectRef} onPick={onPickHighlight} activeKey={activeKey} />
-                  </div>
                 ) : lower === 'flow' ? (
                   <div style={{ padding: 8 }}>
                     <FlowPanel

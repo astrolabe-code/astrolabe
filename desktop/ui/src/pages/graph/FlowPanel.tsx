@@ -29,7 +29,7 @@ interface Props {
   nameOf?: (vid: number) => string
   /** 选中一条链 → 交给画布高亮；`key` 为 null 表示取消 */
   onPick: (vids: number[], key: string | null) => void
-  /** 当前被高亮的是谁（与社区面板共用） */
+  /** 当前被高亮的是哪条执行流 */
   activeKey?: string | null
 }
 

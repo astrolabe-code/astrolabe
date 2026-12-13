@@ -777,7 +777,7 @@ export default function ProjectGraphPage() {
 
   // ★★ 执行流：点某条链 → 高亮链上节点（传空数组清除）
   const [flowVids, setFlowVids] = useState<number[]>([])
-  // ★ 当前高亮的是「哪一条」—— 社区与执行流共用一个，避免两边都显示选中但只亮一种
+  // ★ 当前高亮的是「哪一条执行流」
   const [highlightKey, setHighlightKey] = useState<string | null>(null)
   const pickHighlight = (vids: number[], key: string | null) => {
     setFlowVids(vids)

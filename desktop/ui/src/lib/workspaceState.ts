@@ -55,6 +55,8 @@ export interface ProjectWorkspace {
   panelCollapsed: boolean
   sidePanel: PanelKind | null
   showAllNodes: boolean
+  /** ★ 源码 tab 是否由用户显式打开（节点右键“显示源码”） */
+  sourceOpened: boolean
   savedAt: number
 }
 

@@ -70,9 +70,21 @@ def login_user(request, user, *, remember: bool = True) -> None:
     """★★ **登录** —— 种 session + 按「记住我」设有效期 ⚠
 
     ⚠ 必须在**同一个响应**里种下 `sessionid` Cookie（Django 的标准行为）✅
+
+    ## ★ 为什么往 session 里塞 IP / UA（2026-10-25）
+
+    > 所有者：「**admin 一个用户有五个记录，太奇怪了吧？**」
+
+    根因不是"会话太多了"（多设备登录本来就该有多条），
+    而是**那五行长得一模一样** —— 没有 IP、没有设备、没有登录时间，
+    根本分不出"这是哪台设备"，看着就像重复数据 ⚠
+
+    ⇒ 登录时把这三点记进 session，后台列表才说得清 ✅
+      ⚠ 只用于**展示**，⛔ 任何权限判断都不读它们 ⚠
     """
     django_auth.login(request, user)
     request.session.set_expiry(session_expiry(remember))
+
 
 
 def logout_user(request) -> None:

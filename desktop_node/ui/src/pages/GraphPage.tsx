@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Minus, Plus, RefreshCw, X } from 'lucide-react'
-import { useParams } from 'react-router-dom'
+import { Minus, Plus, RefreshCw, Wrench, X } from 'lucide-react'
+import { useParams, useSearchParams } from 'react-router-dom'
 import {
   forceCenter,
   forceCollide,
@@ -11,6 +11,7 @@ import {
   type SimulationNodeDatum,
 } from 'd3-force'
 import { invoke } from '../api'
+import CuratePanel from '../components/CuratePanel'
 import type { Graph, GraphEdge } from '../../../shared/contract'
 
 const W = 900
@@ -26,6 +27,8 @@ interface SimNode extends SimulationNodeDatum {
   file: string
   line: number
   degree: number
+  /** parsed / manual */
+  origin: string
 }
 
 interface Layout {
@@ -102,6 +105,8 @@ function buildLayout(graph: Graph, seed: number): Layout {
 export default function GraphPage() {
   const { ref = '' } = useParams()
   const [graph, setGraph] = useState<Graph | null>(null)
+  const [rev, setRev] = useState(0)
+  const [curateOpen, setCurateOpen] = useState(false)
   const [seed, setSeed] = useState(0)
   const [layout, setLayout] = useState<Layout | null>(null)
   const [zoom, setZoom] = useState(1)
@@ -116,12 +121,21 @@ export default function GraphPage() {
     invoke('graph.full', ref)
       .then(setGraph)
       .catch(() => {})
-  }, [ref])
+  }, [ref, rev])
 
   const computed = useMemo(() => (graph ? buildLayout(graph, seed) : null), [graph, seed])
   useEffect(() => {
     setLayout(computed)
   }, [computed])
+
+  // 深链 ?node=<vid>：从节点列表「在图谱中查看」过来时选中该节点
+  const [params] = useSearchParams()
+  useEffect(() => {
+    const vid = Number(params.get('node') || 0)
+    if (!vid || !layout) return
+    const hit = layout.nodes.find((n) => n.id === vid)
+    if (hit) setSelected(hit)
+  }, [params, layout])
 
   const pos = useMemo(() => new Map(layout?.nodes.map((n) => [n.id, n]) ?? []), [layout])
 
@@ -214,6 +228,9 @@ export default function GraphPage() {
           <span><i className="line call" />调用</span>
           <span><i className="line include" />包含</span>
         </div>
+        <button type="button" className="btn ghost" onClick={() => setCurateOpen(true)}>
+          <Wrench size={12} /> 改图
+        </button>
         <button type="button" className="btn ghost" onClick={() => setSeed((s) => s + 1)}>
           <RefreshCw size={12} /> 重新布局
         </button>
@@ -251,7 +268,7 @@ export default function GraphPage() {
                 return (
                   <line
                     key={e.id}
-                    className={`graph-edge ${e.type}${dim ? ' dimmed' : ''}`}
+                    className={`graph-edge ${e.type}${e.origin === 'manual' ? ' manual' : ''}${dim ? ' dimmed' : ''}`}
                     x1={a.x ?? 0}
                     y1={a.y ?? 0}
                     x2={b.x ?? 0}
@@ -276,7 +293,7 @@ export default function GraphPage() {
                       cx={n.x ?? 0}
                       cy={n.y ?? 0}
                       r={5 + Math.min(n.degree, 8) + (n.kind === 'file' ? 2 : 0)}
-                      className={n.kind}
+                      className={`${n.kind}${n.origin === 'manual' ? ' manual' : ''}`}
                     />
                     {(zoom > 0.75 || n.degree > 2) && (
                       <text x={(n.x ?? 0) + 11} y={(n.y ?? 0) + 4}>
@@ -302,6 +319,14 @@ export default function GraphPage() {
             </div>
           )}
         </div>
+      )}
+
+      {curateOpen && (
+        <CuratePanel
+          projectRef={ref}
+          onChanged={() => setRev((v) => v + 1)}
+          onClose={() => setCurateOpen(false)}
+        />
       )}
     </div>
   )

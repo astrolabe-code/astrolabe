@@ -1,49 +1,76 @@
 import { useEffect, useState } from 'react'
-import { FolderPlus, Trash2 } from 'lucide-react'
+import { FolderOpen, Plus, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { invoke } from '../api'
-import type { Project } from '../../../shared/contract'
+import type { Project, ScanResult } from '../../../shared/contract'
+
+interface ParsedProject {
+  ref: string
+  name: string
+  nodes: number
+  edges: number
+}
 
 export default function HomePage() {
   const nav = useNavigate()
   const [projects, setProjects] = useState<Project[]>([])
-  const [root, setRoot] = useState('')
-  const [quick, setQuick] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [blankOpen, setBlankOpen] = useState(false)
+  const [blankName, setBlankName] = useState('新结构')
   const [error, setError] = useState('')
 
-  const load = async () => {
-    try {
-      setProjects(await invoke('projects.list'))
-    } catch (e) {
-      setError(String(e))
-    }
-  }
+  // 选目录 ⇒ 先看扫描结果，⛔ 不直接跳进项目页
+  const [picked, setPicked] = useState('')
+  const [scan, setScan] = useState<ScanResult | null>(null)
+  const [scanning, setScanning] = useState(false)
+  const [parsing, setParsing] = useState(false)
+  const [parsed, setParsed] = useState<ParsedProject | null>(null)
 
   useEffect(() => {
-    void load()
+    invoke('projects.list')
+      .then(setProjects)
+      .catch((e) => setError(String(e)))
+      .finally(() => setLoading(false))
   }, [])
 
-  const add = async () => {
-    if (!root.trim()) return
+  const pick = async () => {
+    setError('')
     try {
-      const p = await invoke('projects.add', root.trim())
-      setRoot('')
-      setError('')
-      await load()
-      nav(`/p/${p.ref}`, { state: { title: p.name } })
+      const dir = await invoke('dialog.pickDirectory')
+      if (!dir) return
+      setPicked(dir)
+      setScan(null)
+      setParsed(null)
+      setScanning(true)
+      setScan(await invoke('fs.scan', dir))
     } catch (e) {
       setError(String(e))
+    } finally {
+      setScanning(false)
     }
   }
 
-  const quickNote = async () => {
-    if (!quick.trim() || !projects.length) return
+  const startParse = async () => {
+    if (!picked || !scan) return
+    setParsing(true)
+    setError('')
     try {
-      const p = projects[0]
-      const n = await invoke('notes.save', p.ref, '', quick.trim(), '写一笔', 0)
-      setQuick('')
-      setError('')
-      nav(`/p/${p.ref}/notes/${n.ref}`, { state: { title: '写一笔' } })
+      const p = await invoke('projects.add', picked)
+      const r = await invoke('project.parse', p.ref)
+      setParsed({ ref: p.ref, name: p.name, nodes: r.nodes, edges: r.edges })
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setParsing(false)
+    }
+  }
+
+  const createBlank = async () => {
+    setError('')
+    try {
+      const p = await invoke('projects.createBlank', blankName.trim() || '新结构')
+      setBlankOpen(false)
+      nav(`/p/${p.ref}`, { state: { title: p.name } })
     } catch (e) {
       setError(String(e))
     }
@@ -51,65 +78,151 @@ export default function HomePage() {
 
   const remove = async (ref: string) => {
     await invoke('projects.remove', ref)
-    await load()
+    setProjects(await invoke('projects.list'))
   }
 
-  return (
-    <div className="home">
-      <div className="home-head">
-        <h1>Astrolabe</h1>
-        <div className="faint">把笔记钉在代码结构上</div>
-      </div>
+  const back = () => {
+    setPicked('')
+    setScan(null)
+    setParsed(null)
+    setError('')
+  }
 
-      <div className="home-quick card">
-        <div className="home-quick-title">写一笔</div>
-        <textarea
-          value={quick}
-          onChange={(e) => setQuick(e.target.value)}
-          placeholder="随手记下来…"
-          rows={3}
-        />
-        <button type="button" className="btn primary" onClick={() => void quickNote()}>
-          保存并打开
-        </button>
-      </div>
+  // ---------------------------------------------------------------- 扫描结果页
+  if (picked) {
+    return (
+      <div className="import-page">
+        <div className="import-shell">
+          <div className="import-path">{picked}</div>
 
-      <div className="home-add card">
-        <input
-          value={root}
-          onChange={(e) => setRoot(e.target.value)}
-          placeholder="项目源码目录的绝对路径"
-        />
-        <button type="button" className="btn primary" onClick={() => void add()}>
-          <FolderPlus size={13} /> 导入项目
-        </button>
-      </div>
+          {scanning && <div className="faint">正在扫描…</div>}
 
-      {error && <div className="home-error">{error}</div>}
+          {scan && !scanning && (
+            <div className="import-card">
+              <div>
+                找到 <b>{scan.files}</b> 个可读文件 · 用时 {scan.elapsedMs} ms
+              </div>
+              <div className="import-ext">
+                {scan.byExt.slice(0, 6).map((x) => `${x.ext} ${x.n}`).join(' · ')}
+              </div>
+              {!!scan.otherFiles && (
+                <div className="faint import-other">
+                  另有 {scan.otherFiles} 个代码文件这一版还解析不了
+                  {scan.otherByExt.length
+                    ? `（${scan.otherByExt.map((x) => `${x.ext} ${x.n}`).join(' · ')}）`
+                    : ''}
+                </div>
+              )}
+            </div>
+          )}
 
-      <div className="home-grid">
-        {projects.map((p) => (
-          <div key={p.ref} className="card home-card">
+          {error && <div className="home-error">{error}</div>}
+
+          {!parsed && (
             <button
               type="button"
-              className="home-card-main"
-              onClick={() => nav(`/p/${p.ref}`, { state: { title: p.name } })}
+              className="import-primary"
+              disabled={parsing || !scan}
+              onClick={() => void startParse()}
             >
-              <div className="home-card-title">{p.name}</div>
-              <div className="faint home-card-path">{p.root}</div>
+              {parsing ? '正在解析…' : '开始解析'}
             </button>
-            <button
-              type="button"
-              className="home-card-del"
-              title="从清单移除"
-              onClick={() => void remove(p.ref)}
-            >
-              <Trash2 size={12} />
+          )}
+
+          {parsed && (
+            <div className="import-done">
+              <div>
+                解析完成：<b>{parsed.name}</b> · {parsed.nodes} 个节点 · {parsed.edges} 条关系
+              </div>
+              <button
+                type="button"
+                className="import-primary"
+                onClick={() => nav(`/p/${parsed.ref}`, { state: { title: parsed.name } })}
+              >
+                打开
+              </button>
+            </div>
+          )}
+
+          <button type="button" className="import-back" onClick={back}>
+            返回
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // ---------------------------------------------------------------- 首页
+  return (
+    <div className="home-page">
+      <div className="home-heading">
+        <span>已导入的源码</span>
+        <span className="faint">
+          {projects.length > 1 ? `共 ${projects.length} 个` : projects.length === 0 ? '还没有导入' : ''}
+        </span>
+        {projects.length > 0 && (
+          <button type="button" className="home-add-small" onClick={() => void pick()}>
+            <Plus size={12} /> 导入新源码
+          </button>
+        )}
+      </div>
+
+      {loading && <div className="faint">读取中…</div>}
+
+      {!loading && projects.length === 0 && (
+        <div className="home-empty">
+          <div className="home-empty-tip">选择一个源码目录，解析出结构后，就能在函数旁边写笔记</div>
+          <button type="button" className="home-primary" onClick={() => void pick()}>
+            <FolderOpen size={18} /> 选择源码目录
+          </button>
+          <div className="home-blank-row">
+            <button type="button" className="home-link" onClick={() => setBlankOpen((v) => !v)}>
+              或者：从零建一个结构（不用源码，自己加节点和连线）
             </button>
           </div>
-        ))}
-        {projects.length === 0 && <div className="faint">还没有项目，先导入一个源码目录</div>}
-      </div>
+          {blankOpen && (
+            <div className="home-blank-form">
+              <input
+                value={blankName}
+                onChange={(e) => setBlankName(e.target.value)}
+                placeholder="结构名字"
+              />
+              <button type="button" className="home-primary small" onClick={() => void createBlank()}>
+                创建
+              </button>
+            </div>
+          )}
+          <div className="home-note">笔记存在你选的那个目录里（.astrolabe/），不会上传。</div>
+        </div>
+      )}
+
+      {projects.length > 0 && (
+        <div className="home-grid">
+          {projects.map((p) => (
+            <div key={p.ref} className="home-card">
+              <button
+                type="button"
+                className="home-card-main"
+                title={p.root}
+                onClick={() => nav(`/p/${p.ref}`, { state: { title: p.name } })}
+              >
+                <div className="home-card-title">{p.name}</div>
+                <div className="faint home-card-path">{p.root}</div>
+              </button>
+              <button
+                type="button"
+                className="home-card-del"
+                title="从清单移除"
+                onClick={() => void remove(p.ref)}
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {error && <div className="home-error">{error}</div>}
     </div>
   )
 }

@@ -172,34 +172,54 @@ def index_stats() -> dict:
 
 
 def backup_status() -> dict:
-    """★ 最近一次备份的产出（* 备份目录只读挂载）⚠
+    """★ 最近一次备份的产出（* 读**清单**，不碰备份文件本身）⚠
 
-    ```\n    看的是**文件**：最新 db-*.sql.gz 的时间与大小\n    超过 36 小时没新文件 ⇒ 标红（* 说明 cron 没跑或脚本失败）\n    ```\n
+    ## ⚠★★ 2026-11-03 改：web 容器**不再挂载备份目录**
+
+    ```
+    改前  web 挂 /home/ma/backup（只读）⇒ 后台列出备份
+          ⚠ 但网站被攻破时，攻击者能**读走全部备份**（含 password hash、用户数据）
+    改后  宿主机定时把「文件名 / 大小 / 时间」写成一份 JSON，
+          web 只挂那**一个文件** ⇒ 后台照样能看"备份是否最新"，但拿不到内容 ✅
+    ```
+
+    清单由 `deploy/systemd/astrolabe-backup-manifest.sh` 生成（建议 */30 跑一次）。
+
+    Returns:
+        `{ok, latest:{name,size,time,age_hours}, count, stale, kuma_latest, error}`
+        `stale=True` ⇒ 最新备份超过 36 小时（说明 cron 没跑或脚本失败）
     """
-    import glob
+    import json
     import os
-    from datetime import datetime as _dt
 
     data: dict = {"ok": True, "items": [], "stale": False, "error": ""}
+    path = os.environ.get("BACKUP_MANIFEST", "/tmp/backup-manifest.json")
     try:
-        db_files = sorted(glob.glob("/backup/db-*.sql.gz"))
-        if not db_files:
+        if not os.path.exists(path):
+            data["ok"] = False
+            data["error"] = "备份清单未生成（宿主机 astrolabe-backup-manifest 没跑过）"
+            return data
+
+        with open(path, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+
+        data["generated_at"] = manifest.get("generated_at") or ""
+        data["count"] = int(manifest.get("count") or 0)
+        data["kuma_latest"] = manifest.get("kuma_latest") or ""
+
+        latest = manifest.get("latest")
+        if not latest:
             data["ok"] = False
             data["error"] = "还没有任何数据库备份"
             return data
-        latest = db_files[-1]
-        mtime = os.path.getmtime(latest)
-        age_hours = (time.time() - mtime) / 3600
+
         data["latest"] = {
-            "name": os.path.basename(latest),
-            "size": os.path.getsize(latest),
-            "time": _dt.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M"),
-            "age_hours": round(age_hours, 1),
+            "name": latest.get("name", ""),
+            "size": int(latest.get("size") or 0),
+            "time": latest.get("time", ""),
+            "age_hours": float(latest.get("age_hours") or 0),
         }
-        data["stale"] = age_hours > 36  # ⚠ 超过 36h 说明昨天的没跑成 ⚠
-        data["count"] = len(db_files)
-        kuma = sorted(glob.glob("/backup/uptime-kuma-2*.tar.gz"))
-        data["kuma_latest"] = os.path.basename(kuma[-1]) if kuma else ""
+        data["stale"] = data["latest"]["age_hours"] > 36
     except Exception as exc:  # pragma: no cover
         data["ok"] = False
         data["error"] = f"{type(exc).__name__}: {exc}"

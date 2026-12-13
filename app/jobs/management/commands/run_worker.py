@@ -15,7 +15,7 @@ import logging
 import os
 import signal
 import socket
-
+import time
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from django.utils import timezone
@@ -49,6 +49,15 @@ class Command(BaseCommand):
 
         while running:
             close_old_connections()  # ★ 长驻进程：避免陈旧连接
+
+            # ★★★ 2026-11-04：**保护模式** ⇒ 暂停领取新作业（立即降载）⚠
+            #   开关打开时没人能提交新作业；队列里已有的会跑完（不硬中断）
+            from core import maintenance
+
+            if maintenance.is_on():
+                time.sleep(2)
+                continue
+
             job_id = queue.dequeue(timeout=5)
             if job_id is None:
                 continue

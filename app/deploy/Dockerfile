@@ -60,6 +60,14 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -i "${PIP_INDEX}" -r requirements.txt
 
+# ★★★ 2026-11-02：**容器内也认识 uid 1001**（宿主上是 `astrolabe`）⚠
+#   不加这一步的话，容器里 `id` / `ps` 只显示数字 `1001`，看不出是谁 ——
+#   排查问题时会误以为是"来路不明的账号"。
+#   ⚠ 只建账号、不切默认用户：实际以谁运行由 compose 的 `user:` 决定
+#     （这样 web/worker 是 1001，而 db/redis 仍用各自镜像的用户）
+RUN groupadd -g 1001 astrolabe \
+ && useradd -u 1001 -g 1001 -M -s /usr/sbin/nologin astrolabe
+
 EXPOSE 8000
 
 # ⚠ 占位命令 —— 实际由 compose 的 command 覆盖（web 用 gunicorn，worker 用 run_worker）

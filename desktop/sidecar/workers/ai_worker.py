@@ -126,16 +126,43 @@ def op_complete(args: dict) -> dict:
     )
     # ★ 新请求取消旧请求；补全 10 秒内没出结果就算了（VS Code：用户无感）
     ev, deadline = _begin("complete", 10.0)
+    raw = ""
+    err = ""
     try:
-        text = ai.chat_once(messages, max_tokens=60, deadline_s=deadline, cancel=ev)
+        # ★ 推理模型会把 max_tokens 吃在 thinking 上；60 太小 ⇒ 正文恒空。
+        #   brief() 最终只显示十几个字，所以这里给足生成额度。
+        raw = ai.chat_once(messages, max_tokens=300, deadline_s=deadline, cancel=ev)
     except CancelledError:
+        print(
+            "[COMPLETE] cancelled before=" + repr(before[-30:]),
+            file=sys.stderr,
+            flush=True,
+        )
         return {"text": ""}          # 被新请求取代 ⇒ 静默
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        err = ai.redact(exc)
+        print(
+            "[COMPLETE] error before=" + repr(before[-30:]) + " err=" + repr(err[:120]),
+            file=sys.stderr,
+            flush=True,
+        )
         return {"text": ""}          # AI 挂了 ⇒ 只是没有补全，⛔ 不报错给用户
     finally:
         _end("complete", ev)
     # ★ after=作者已写的尾部：模型常把它抄一遍，由 brief 剥掉
-    return {"text": ai.brief(text, after=before[-30:])}
+    brief = ai.brief(raw, after=before[-30:])
+    # ★ 诊断：只写 stderr，不污染 worker 协议 stdout。
+    try:
+        print(
+            "[COMPLETE] "
+            f"before={before[-30:]!r} rawLen={len(raw)} briefLen={len(brief)} "
+            f"raw={raw[:120]!r} brief={brief[:120]!r} err={err[:120]!r}",
+            file=sys.stderr,
+            flush=True,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return {"text": brief}
 
 
 def op_title(args: dict) -> dict:

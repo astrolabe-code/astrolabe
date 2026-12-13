@@ -394,13 +394,15 @@ export default function ProjectGraphPage() {
   type NoteTab = Extract<PaneTab, { kind: 'note' }>
 
     const restoreTabs = (): PaneTab[] => {
-      const saved: SavedPaneTab[] = savedWorkspace?.paneTabs?.length
-        ? savedWorkspace.paneTabs
-        : [{ kind: 'source', id: 'source' }]
+      const saved: SavedPaneTab[] = savedWorkspace?.paneTabs ?? []
+      // ★ 旧存档里的默认源码 tab 不算“用户显式打开”，直接丢掉。
+      const sourceOpened = savedWorkspace?.sourceOpened === true
       const out: PaneTab[] = []
       for (const t of saved) {
         if (t.kind === 'source') {
-          if (!out.some((x) => x.kind === 'source')) out.push({ kind: 'source', id: 'source' })
+          if (sourceOpened && !out.some((x) => x.kind === 'source')) {
+            out.push({ kind: 'source', id: 'source' })
+          }
         } else if (t.kind === 'imitation') {
           out.push({ ...t, text: '', savedText: '', dirty: false, docVersion: 0 })
         } else if (t.kind === 'note') {
@@ -409,10 +411,14 @@ export default function ProjectGraphPage() {
           out.push(t)
         }
       }
-      if (!out.some((x) => x.kind === 'source')) out.unshift({ kind: 'source', id: 'source' })
       return out
     }
     const [paneTabs, setPaneTabs] = useState<PaneTab[]>(restoreTabs)
+    const [activeTab, setActiveTab] = useState<string>(() => {
+      const saved = savedWorkspace?.activeTab || ''
+      return paneTabs.some((t) => t.id === saved) ? saved : (paneTabs[0]?.id ?? '')
+    })
+
     const [activeTab, setActiveTab] = useState<string>(() => {
       const saved = savedWorkspace?.activeTab || 'source'
       return paneTabs.some((t) => t.id === saved) ? saved : 'source'
@@ -567,7 +573,7 @@ export default function ProjectGraphPage() {
         const rest = paneTabsRef.current.filter((x) => x.id !== id)
         setPaneTabs(rest)
         setActiveTab((cur) =>
-          cur === id ? rest.find((x) => x.kind === 'source')?.id || rest[0]?.id || '' : cur,
+          cur === id ? (rest[0]?.id ?? '') : cur,
         )
       },
     })

@@ -129,11 +129,112 @@ db/redis/meili 出网 + DNS   全部失败 ✅（Docker 29.x，CVE-2024-29018 �
 ```
 nginx   0.0.0.0:80 → 8080          ← 唯一公网入口
 nginx   127.0.0.1:8090 → 8081      后台
-db      127.0.0.1:15432            Navicat 走 SSH 隧道
-redis   127.0.0.1:16379
-meili   127.0.0.1:17700
 kuma    127.0.0.1:3001
-其余容器 **不发布端口**
+其余容器 **不发布任何端口**（web/worker/heat/searchsync/db/redis/meili）
+```
+
+⚠★ **为什么 db / redis / meili 不发布端口**（2026-11-03 实测结论）：
+
+```
+它们只挂在 `data`（internal: true）网络上
+⇒ Docker 会**静默丢弃** publish 的端口：不报错、容器照常 running，
+  但 NetworkSettings.Ports = {"5432/tcp": null}，宿主机根本连不上
+
+复现：internal 网络 + -p 127.0.0.1:15999:80 → 端口 null；
+      同一容器再连一个非 internal 网络 → 端口立刻生效
+
+⇒ 二者不可兼得：要么发布端口（必须挂非 internal 网络 ⇒ 重新获得出网能力），
+  要么保持 internal（出不了网，但宿主机连不上）
+⇒ ★ 所有者选的是**后者**（安全性优先），要看数据走下面的命令
+```
+
+### 数据面固定 IP（2026-11-03）
+
+```
+data 网络固定子网   172.28.0.0/24
+db                  172.28.0.11     ← Navicat / SSH 隧道写这个
+redis               172.28.0.12
+meilisearch         172.28.0.13
+其它容器（web/worker/heat/searchsync/kuma）仍动态分配
+```
+
+⚠★ **为什么要固定**：这些 IP 要写进 Navicat 的隧道配置；动态分配时每次重建容器都会变，
+  工具里的配置就失效。固定后**重建容器 IP 不变**（已实测 `--force-recreate` 后仍是 .11）。
+
+⚠ 换机器/改 compose 时要同步改这里和 Navicat，否则隧道指向不存在的地址。
+
+### 保护模式（保命开关）的访客体验（2026-11-04）
+
+```
+开关打开后，**未登录访客**在 SPA 入口（/app/）看到一张提示页（503），
+而不是"能打开但什么都点不动"的前端；**已登录用户**照常进 SPA。
+```
+
+实现分两处（**同一份模板**）：
+
+```
+① Django 中间件（web/middleware.ProtectModeMiddleware）
+   · 页面请求 → 渲染 core/templates/protect.html（503 + Retry-After: 30 + no-store）
+   · API 请求 → JSON 503 {code: protect_mode}
+② nginx 入口拦截（只在 /app/ 与 / 两个 location）
+   · map：$astrolabe_protect_flag（标志文件存在=1）+ $astrolabe_has_session（有 sessionid cookie）
+   · "保护中 且 无 session" ⇒ error_page 503 → /__protect.html（静态副本）
+   ⚠ error_page 只写在两个 SPA location 里 —— ⛔ 放 server 级会把
+     Django 的 /api 503 JSON 也换成 HTML
+```
+
+⚠★ 两个副本必须一致：改了 `core/templates/protect.html` 之后跑
+
+```bash
+cd /home/ma/astrolabe/app/deploy && ./render-protect.sh
+```
+
+⚠ nginx 的两行挂载（缺了提示页会 404、或拦截永不触发）：
+
+```yaml
+- ./protect.html:/etc/nginx/protect.html:ro
+- /home/ma/astrolabe/data/uploads/.runtime:/etc/nginx/runtime:ro   # ⚠ 必须绝对路径
+```
+
+### 怎么查数据（不发布端口时的正确姿势）
+
+```bash
+cd /home/ma/astrolabe/app/deploy
+
+# PostgreSQL：进交互式 psql（本地 socket 是 trust，不用密码）
+docker compose exec db psql -U astrolabe_app -d astrolabe
+
+# 单条 SQL
+docker compose exec -T db psql -U astrolabe_app -d astrolabe -tAc "select count(*) from graph_node;"
+
+# 导出一张表到宿主机
+docker compose exec -T db psql -U astrolabe_app -d astrolabe -c "\copy (select * from core_user) to stdout csv header" > /tmp/users.csv
+
+# Redis
+docker compose exec redis sh -c 'valkey-cli -a "$REDISCLI_AUTH" --no-auth-warning info keyspace'
+
+# Meilisearch
+docker compose exec meilisearch sh -c 'wget -qO- http://127.0.0.1:7700/health'
+
+# 真想用 Navicat：见下方「Navicat 走 SSH 隧道」
+```
+
+### Navicat 走 SSH 隧道（不发布端口也能看）
+
+```
+常规页
+  主机 localhost · 端口 15432 · 用户 astrolabe_app · 库 astrolabe
+SSH 页（勾「使用 SSH 隧道」）
+  主机 服务器IP · 端口 22 · 用户 ma · 认证 密码/密钥
+  数据库主机 172.28.0.11 · 端口 5432
+```
+
+命令行等价：
+
+```bash
+ssh -L 15432:172.28.0.11:5432 ma@服务器IP
+# Redis：   ssh -L 16379:172.28.0.12:6379 ma@服务器IP
+# Meili：   ssh -L 17700:172.28.0.13:7700 ma@服务器IP
 ```
 
 ---

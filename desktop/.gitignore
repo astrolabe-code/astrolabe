@@ -15,5 +15,9 @@ out/
 packaging/out/
 packaging/work/
 
+# ★ 每次 Windows 打包生成的依赖审计报告 / PyInstaller DEBUG 日志
+packaging/packaged-libs-report.txt
+packaging/pyinstaller-build.log
+
 # 打包专用虚拟环境（PyInstaller 跑在里面）
 .venv-build/

@@ -24,7 +24,7 @@
 
 from __future__ import annotations
 
-from django.db.models import Count, Q
+from django.db.models import Case, Count, IntegerField, Q, Value, When
 from django.http import HttpRequest, JsonResponse
 from django.views.decorators.http import require_http_methods
 
@@ -172,10 +172,26 @@ def nodes(request: HttpRequest, project_ref: str) -> JsonResponse:
     # ★★ `B179`：基图**只查一次**，再交给序列化器 ——
     #   ⚠★★ 否则每个节点都会去查一次库（**N+1**）★ 一页几百个节点会慢一个量级 ⚠
     bg = scope.base_graph_of(project_ref)
+    # ★★ 入口排第一排（与个人版同口径）⚠
+    #   · 学习者第一个问题是"从哪开始"⇒ main / __main__ / main.* 必须落在第一页
+    #   · ⚠ 排序必须在**数据库**里：列表是分页的，前端只能排已加载的那一页
+    #     （个人版踩过：main 在 init/main.c，按路径排在 100 名之外，永远看不见）
+    #   · ⛔ 不影响分页稳定性：CASE 之后仍按 node_id 兜底
+    entry_first = Case(
+        When(
+            kind__in=(kinds.kind_id("function"), kinds.kind_id("method")),
+            name__in=("main", "__main__"),
+            then=Value(0),
+        ),
+        When(kind=kinds.kind_id("file"), name__istartswith="main.", then=Value(0)),
+        default=Value(1),
+        output_field=IntegerField(),
+    )
+
     # ★ 固定排序（保证分页稳定）—— ❌ 不要用未排序的切片
     items = [
         node_json(n, base_graph=bg)
-        for n in qs.order_by("node_id")[offset : offset + limit]
+        for n in qs.order_by(entry_first, "node_id")[offset : offset + limit]
     ]
 
     return ok_flat(total=total, limit=limit, offset=offset, items=items)

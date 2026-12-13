@@ -18,6 +18,8 @@ MIT 许可（⛔ 无 copyleft）· Django 5.1 官方支持 · 模板覆盖 admin
 ⚠ `AuditLog` **只读**：审计日志是「最大权力唯一的约束」，⛔ 后台里不许改 ⚠
 """
 from django.contrib import admin
+from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.utils.safestring import mark_safe
 from django.contrib.auth.admin import GroupAdmin as BaseGroupAdmin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import Group, User
@@ -36,6 +38,9 @@ from core.admin_moderation import (
     restore_notes,
     restore_projects,
 )
+from core.admin_access import register_access_url
+from core.admin_reviews import register_reviews_url
+from core.admin_settings import register_settings_url
 from core.admin_ops import register_ops_url
 from core.models import (
     AppSetting,
@@ -44,8 +49,11 @@ from core.models import (
     Invite,
     Note,
     NoteComment,
+    OAuthIdentity,
     Project,
+    ProjectReview,
     ProjectStorage,
+    SearchTerm,
     UserProfile,
 )
 
@@ -104,6 +112,37 @@ class UserAdmin(BaseUserAdmin, PagedAdmin):
         super().save_model(request, obj, form, change)
     search_fields = ("username", "email")
     ordering = ("-date_joined",)
+
+    # ★★ 详情页加一块「他的内容」（2026-10-25）⚠
+    #   · · 原来排查一个用户：去笔记列表搜用户名、去项目列表搜、去会话页翻 —— 到处跑 ⚠
+    #   · · 现在点一下直达（* 带 `?<字段>__id__exact=` 过滤）✅
+    readonly_fields = ("content_links",)
+    fieldsets = BaseUserAdmin.fieldsets + (
+        ("他的内容", {"fields": ("content_links",), "description": "点进去是已按这个人过滤好的列表"}),
+    )
+
+    @admin.display(description="内容")
+    def content_links(self, obj):
+        from django.urls import reverse
+        from django.utils.html import format_html
+
+        if obj is None or not obj.pk:
+            return "—"
+
+        pk = obj.pk
+        items = [
+            ("笔记", f"{reverse('admin:core_note_changelist')}?created_by__id__exact={pk}"),
+            ("评论", f"{reverse('admin:core_notecomment_changelist')}?created_by__id__exact={pk}"),
+            ("项目", f"{reverse('admin:core_project_changelist')}?owner__id__exact={pk}"),
+            ("审核", f"{reverse('admin:core_projectreview_changelist')}?submitted_by__id__exact={pk}"),
+            ("在线会话", f"{reverse('admin:access-online')}?q={obj.get_username()}"),
+            ("审计日志", f"{reverse('admin:core_auditlog_changelist')}?q={obj.get_username()}"),
+        ]
+        links = "".join(
+            f'<a href="{url}" style="margin-right:14px;white-space:nowrap">{label}</a>'
+            for label, url in items
+        )
+        return format_html('<div style="line-height:2">{}</div>', mark_safe(links))
 
 
 @admin.register(Group)
@@ -284,6 +323,7 @@ class ProjectAdmin(PagedAdmin):
         "created_at",
     )
     list_filter = ("is_public", "state", "provider")
+    date_hierarchy = "created_at"
     search_fields = ("name", "project_ref", "owner__username", "repo_url")
     readonly_fields = ("project_ref", "node_count", "edge_count", "repo_url", "provider")
     autocomplete_fields = ("owner",)
@@ -311,6 +351,8 @@ class NoteAdmin(PagedAdmin):
     list_display = ("ref", "title", "created_by", "kind", "is_public", "state", "created_at")
     list_filter = ("kind", "is_public", "state")
     search_fields = ("title", "ref", "created_by__username", "project_name")
+    # ★ 日期钻取（* 与作业页一致：点日期逐级收窄）⚠
+    date_hierarchy = "created_at"
     readonly_fields = ("ref",)
     autocomplete_fields = ("created_by",)
 
@@ -350,6 +392,7 @@ class NoteCommentAdmin(PagedAdmin):
     list_display = ("id", "note", "kind", "is_paragraph", "created_by", "state", "created_at")
     list_filter = ("kind", "is_paragraph", "state")
     search_fields = ("body", "created_by__username")
+    date_hierarchy = "created_at"
     autocomplete_fields = ("note", "created_by")
 
     # ★ 后台删除评论 = **物理删除**（* 与笔记同一口径，管理员删除不留数据）⚠
@@ -390,10 +433,11 @@ class AuditLogAdmin(PagedAdmin):
         return False
 
 
-@admin.register(AppSetting)
-class AppSettingAdmin(PagedAdmin):
-    list_display = ("key", "updated_by", "updated_at")
-    search_fields = ("key",)
+# ⚠★ 2026-10-25：**参数裸表已从后台移除** ⚠
+#   · · 它只有 `键 / 值 / 谁改的 / 时间` 四列，改值等于手填 JSON，
+#     没有说明、没有校验、门禁项也没保护 ⚠
+#   · · 现在统一走「系统 → 站点参数」（`/admin/settings/`）✅
+#   · · 真要绕过页面改库（应急），用 `manage.py shell` —— ⛔ 不留后门 ⚠
 
 
 @admin.register(ProjectStorage)
@@ -404,3 +448,110 @@ class ProjectStorageAdmin(PagedAdmin):
 
 # ★★ 把「运维概览」挂进后台（`/admin/ops/` · 2026-10-24）⚠
 register_ops_url()
+
+# ★★ 把「访问审计」挂进后台（`/admin/access/` · 2026-10-25）⚠
+register_access_url()
+
+# ★★ 把「站点参数」挂进后台（`/admin/settings/` · 2026-10-25）⚠
+register_settings_url()
+
+# ★★ 把「审核队列」挂进后台（`/admin/reviews/` · 2026-10-25）⚠
+register_reviews_url()
+
+
+# ===========================================================================
+# ★★ 2026-10-25 补齐：审核记录 / 热搜词 / 第三方身份
+# ===========================================================================
+
+
+@admin.register(ProjectReview)
+class ProjectReviewAdmin(PagedAdmin):
+    """★★ **审核记录**（全量档案）—— 只读 ⚠
+
+    ⚠ 与「审核队列」（`/admin/reviews/`）分工不同：
+      · 审核队列 = **工作台**：只看待审核，点按钮放行 / 打回
+      · 本页     = **档案**：能按项目 / 人 / 时间 / 结果筛，回答"这个人提交过几次、被谁打回"
+
+    ⚠ 这里**不给改**：审核的每一次决定都必须经由 `review_actions`，
+      ⛔ 直接改字段会绕过「放行时重投作业」「打回必须写理由」这些规则 ⚠
+    """
+
+    list_display = ("review_id", "project_name", "submitted_by_name", "reason_code", "decision_tag", "decided_by", "created_at")
+    list_filter = ("decision", "reason_code")
+    search_fields = ("project_name", "project_ref", "submitted_by_name", "repo_url", "decision_note")
+    search_help_text = "输入项目名 / 提交人 / 仓库地址搜索"
+    ordering = ("-created_at",)
+    date_hierarchy = "created_at"
+
+    fieldsets = (
+        ("项目", {"fields": ("project", "project_ref", "project_name", "repo_url")}),
+        ("为什么进审核", {"fields": ("reason_code", "reason_text", "evidence", "suggestion")}),
+        ("提交", {"fields": ("submitted_by", "submitted_by_name", "appeal_of", "appeal_note")}),
+        ("决定", {"fields": ("decision", "decided_by", "decided_at", "decision_note", "user_message", "auto_decided")}),
+        ("额度", {"fields": ("quota_refunded",)}),
+    )
+    readonly_fields = [f.name for f in ProjectReview._meta.fields]
+
+    def has_view_permission(self, request, obj=None):
+        return True
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="编号", ordering="id")
+    def review_id(self, obj):
+        return obj.pk
+
+    @admin.display(description="结果")
+    def decision_tag(self, obj):
+        from django.utils.html import format_html
+
+        colors = {"approved": "#15803d", "rejected": "#dc2626", "pending": "#a16207"}
+        return format_html(
+            '<span style="color:{};font-weight:600">{}</span>',
+            colors.get(obj.decision, "#111"),
+            obj.get_decision_display(),
+        )
+
+
+@admin.register(SearchTerm)
+class SearchTermAdmin(PagedAdmin):
+    """★ **热搜词** —— 只读（* 它与索引侧的统计同源，手改会打架）⚠"""
+
+    list_display = ("term", "count")
+    search_fields = ("term",)
+    search_help_text = "输入搜索词"
+    ordering = ("-count",)
+
+    def has_view_permission(self, request, obj=None):
+        return True
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return True   # ★ 允许删（* 清掉无意义的热词，比如测试留下的）
+
+
+@admin.register(OAuthIdentity)
+class OAuthIdentityAdmin(PagedAdmin):
+    """★ **第三方身份** —— 排查"这个用户绑了哪个 GitHub"⚠"""
+
+    list_display = ("user", "provider", "login", "last_login_at")
+    list_filter = ("provider",)
+    search_fields = ("user__username", "login", "provider_user_id")
+    search_help_text = "输入用户名 / 第三方账号搜索"
+    ordering = ("-last_login_at",)
+    readonly_fields = ("provider_user_id", "avatar_url")
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("user")

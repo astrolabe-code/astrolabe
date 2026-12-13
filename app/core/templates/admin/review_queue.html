@@ -1,0 +1,220 @@
+{% extends "admin/base_site.html" %}
+{% comment %}
+  ★★ 审核队列（2026-10-25）⚠
+
+  所有者：「**许可证审核通过或打回，没有窗口**」
+
+  ⇒ 待审核列表 + 「放行 / 打回」按钮 ⇒ 点开**原生 <dialog> 弹窗**填理由 ⚠
+  ⇒ 表格沿用后台统一的 `result-list`（与列表页同一套 class）✅
+{% endcomment %}
+
+{% block content %}
+{% with box="lg:rounded-b-default -mx-1 px-1 overflow-x-auto lg:border lg:border-base-200 lg:mx-0 lg:px-0 lg:shadow-xs lg:dark:border-base-800 lg:bg-white lg:dark:bg-base-900" %}
+{% with tbl="result-list block border-base-200 border-spacing-none border-separate w-full lg:table" %}
+{% with th="align-middle font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap lg:px-3" %}
+{% with td="align-middle px-3 py-2 text-left lg:border-t lg:border-base-200 lg:table-cell dark:lg:border-base-800" %}
+
+<style>
+  /* ★ 弹窗用浏览器原生的 <dialog>：自带遮罩、Esc 关闭、焦点陷阱 ⚠
+     ⛔ 不引第三方 JS —— 少一个依赖就少一处能坏的地方 */
+  dialog {
+    /* ⚠ unfold 的全局样式会把 dialog 的 margin 压掉 ⇒ 必须显式写 auto 才居中 ⚠ */
+    margin: auto;
+    border: 1px solid rgba(128,128,128,.35);
+    border-radius: 8px; padding: 0; max-width: 560px; width: calc(100% - 32px);
+    background: #fff; color: #111;
+  }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  @media (prefers-color-scheme: dark) {
+    dialog { background: #1f2937; color: #e5e7eb; }
+  }
+  dialog .dlg-head { padding: 14px 18px 0; font-size: 15px; font-weight: 600; }
+  dialog .dlg-body { padding: 10px 18px; }
+  dialog .dlg-foot {
+    padding: 12px 18px 16px; display: flex; gap: 8px; justify-content: flex-end;
+  }
+  dialog textarea, dialog input[type="text"] {
+    width: 100%; border: 1px solid rgba(128,128,128,.4); border-radius: 6px;
+    padding: 8px 10px; font-size: 13px; font-family: inherit;
+    background: transparent; color: inherit; box-sizing: border-box;
+  }
+  .btn-primary {
+    background: #0891b2; color: #fff; border: none; border-radius: 6px;
+    padding: 7px 14px; font-size: 13px; cursor: pointer;
+  }
+  .btn-plain {
+    background: none; border: 1px solid rgba(128,128,128,.4); border-radius: 6px;
+    padding: 7px 14px; font-size: 13px; cursor: pointer; color: inherit;
+  }
+  .btn-danger { background: #dc2626; color: #fff; border: none; border-radius: 6px;
+    padding: 7px 14px; font-size: 13px; cursor: pointer; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; margin-left: 6px; }
+  .tag-appeal { background: rgba(8,145,178,.15); color: #0e7490; }
+</style>
+
+<div style="max-width:1120px">
+
+  <h2 style="font-size:14px;font-weight:600;margin:0 0 4px">待审核 {{ pending_total }} 条</h2>
+  <p style="font-size:12px;opacity:.6;margin:0 0 10px">
+    放行后会自动重投解析作业（项目在审核期间没有图）；打回必须写理由 —— 用户会看到。
+  </p>
+
+  <div class="{{ box }}">
+    <table class="{{ tbl }}">
+      <thead>
+        <tr>
+          <th class="{{ th }}" style="width:200px">项目</th>
+          <th class="{{ th }}" style="width:140px">提交人</th>
+          <th class="{{ th }}">为什么进审核</th>
+          <th class="{{ th }}" style="width:135px">提交时间</th>
+          <th class="{{ th }}" style="width:150px">操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in pending %}
+        <tr>
+          <td class="{{ td }}" data-label="项目">
+            <div style="font-weight:500">{{ r.project }}
+              {% if r.appeal %}<span class="tag tag-appeal">申诉</span>{% endif %}
+            </div>
+            {% if r.repo %}
+            <div style="font-size:11.5px;opacity:.55;font-family:ui-monospace,Menlo,monospace">{{ r.repo }}</div>
+            {% endif %}
+          </td>
+          <td class="{{ td }}" data-label="提交人">{{ r.by }}</td>
+          <td class="{{ td }}" data-label="原因">
+            <div style="font-size:12.5px;line-height:1.6">{{ r.reason }}</div>
+            {% if r.suggestion %}
+            <div style="font-size:11.5px;opacity:.6;margin-top:3px">建议：{{ r.suggestion }}</div>
+            {% endif %}
+            <div style="font-size:11px;opacity:.4;margin-top:2px">原因码 {{ r.reason_code }}</div>
+          </td>
+          <td class="{{ td }}" data-label="提交时间" style="font-size:12.5px">{{ r.created }}</td>
+          <td class="{{ td }}" data-label="操作">
+            <div style="display:flex;gap:10px">
+              <button type="button" class="btn-primary"
+                      onclick="document.getElementById('ok-{{ r.id }}').showModal()">放行</button>
+              <button type="button" class="btn-danger"
+                      onclick="document.getElementById('no-{{ r.id }}').showModal()">打回</button>
+            </div>
+          </td>
+        </tr>
+
+        {# ---- 放行弹窗 ---- #}
+        <dialog id="ok-{{ r.id }}">
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="approve">
+            <input type="hidden" name="review_id" value="{{ r.id }}">
+            <div class="dlg-head">放行「{{ r.project }}」</div>
+            <div class="dlg-body">
+              <p style="font-size:12.5px;opacity:.7;margin:0 0 8px;line-height:1.7">
+                放行后项目会重新进入解析。备注可以不填（只有管理员能看到）。
+              </p>
+              <textarea name="note" rows="3" placeholder="备注（可选）：我们看了什么、依据什么决定"></textarea>
+            </div>
+            <div class="dlg-foot">
+              <button type="button" class="btn-plain" onclick="this.closest('dialog').close()">取消</button>
+              <button type="submit" class="btn-primary">确认放行</button>
+            </div>
+          </form>
+        </dialog>
+
+        {# ---- 打回弹窗 ---- #}
+        <dialog id="no-{{ r.id }}">
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="reject">
+            <input type="hidden" name="review_id" value="{{ r.id }}">
+            <div class="dlg-head">打回「{{ r.project }}」</div>
+            <div class="dlg-body">
+              <p style="font-size:12.5px;opacity:.7;margin:0 0 10px;line-height:1.7">
+                ⚠ 理由必填，<b>用户会看到这句话</b>。写清楚缺什么、怎么补，别只写"不符合要求"。
+              </p>
+              <label style="font-size:12.5px;display:block;margin-bottom:4px">打回理由（用户可见）</label>
+              <textarea name="note" rows="3" required
+                        placeholder="例如：许可证文件缺失，请在仓库根目录放一份 LICENSE"></textarea>
+
+              <label style="font-size:12.5px;display:block;margin:10px 0 4px">
+                给用户的一句话（可选，更简短）
+              </label>
+              <input type="text" name="user_message" placeholder="例如：补一份 LICENSE 再提交">
+            </div>
+            <div class="dlg-foot">
+              <button type="button" class="btn-plain" onclick="this.closest('dialog').close()">取消</button>
+              <button type="submit" class="btn-danger">确认打回</button>
+            </div>
+          </form>
+        </dialog>
+        {% empty %}
+        <tr><td class="{{ td }}" colspan="5" style="opacity:.55;font-size:12.5px">没有待审核的项目。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if pending_pages > 1 %}
+    <div style="padding:8px 12px;border-top:1px solid rgba(128,128,128,.2);font-size:12.5px;
+                display:flex;gap:12px;align-items:center">
+      {% if pending_page > 1 %}
+        <a href="?p={{ pending_page|add:"-1" }}&page={{ done_page }}" style="text-decoration:none;color:#0891b2">‹ 上一页</a>
+      {% endif %}
+      <span style="opacity:.7">第 {{ pending_page }} / {{ pending_pages }} 页</span>
+      {% if pending_page < pending_pages %}
+        <a href="?p={{ pending_page|add:"1" }}&page={{ done_page }}" style="text-decoration:none;color:#0891b2">下一页 ›</a>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <h2 style="font-size:14px;font-weight:600;margin:26px 0 8px">
+    已处理记录（共 {{ done_total }} 条）
+  </h2>
+  <div class="{{ box }}">
+    <table class="{{ tbl }}">
+      <thead>
+        <tr>
+          <th class="{{ th }}" style="width:200px">项目</th>
+          <th class="{{ th }}" style="width:80px">结果</th>
+          <th class="{{ th }}" style="width:120px">处理人</th>
+          <th class="{{ th }}">理由 / 备注</th>
+          <th class="{{ th }}" style="width:135px">处理时间</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in done %}
+        <tr>
+          <td class="{{ td }}" data-label="项目">{{ r.project }}</td>
+          <td class="{{ td }}" data-label="结果">
+            {% if r.decision == "approved" %}
+              <span style="color:#15803d;font-weight:600">放行</span>
+            {% elif r.decision == "rejected" %}
+              <span style="color:#dc2626;font-weight:600">打回</span>
+            {% else %}
+              <span style="opacity:.6">待审核</span>
+            {% endif %}
+          </td>
+          <td class="{{ td }}" data-label="处理人">{{ r.decided_by|default:"—" }}</td>
+          <td class="{{ td }}" data-label="理由" style="font-size:12.5px">{{ r.note|default:"—" }}</td>
+          <td class="{{ td }}" data-label="时间" style="font-size:12.5px">{{ r.decided_at|default:"—" }}</td>
+        </tr>
+        {% empty %}
+        <tr><td class="{{ td }}" colspan="5" style="opacity:.55;font-size:12.5px">还没有处理记录。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if done_pages > 1 %}
+    <div style="padding:8px 12px;border-top:1px solid rgba(128,128,128,.2);font-size:12.5px;
+                display:flex;gap:12px;align-items:center">
+      {% if done_page > 1 %}
+        <a href="?page={{ done_page|add:"-1" }}&p={{ pending_page }}" style="text-decoration:none;color:#0891b2">‹ 上一页</a>
+      {% endif %}
+      <span style="opacity:.7">第 {{ done_page }} / {{ done_pages }} 页</span>
+      {% if done_page < done_pages %}
+        <a href="?page={{ done_page|add:"1" }}&p={{ pending_page }}" style="text-decoration:none;color:#0891b2">下一页 ›</a>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+{% endwith %}{% endwith %}{% endwith %}{% endwith %}
+{% endblock %}

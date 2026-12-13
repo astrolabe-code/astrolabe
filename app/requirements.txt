@@ -6,10 +6,11 @@
 # ⚠ TODO（发布前）：锁定精确版本，保证可复现构建
 
 # ---- Web 框架 ----
-Django==5.1.4
+# ★★★ 2026-11-03：5.1.4 → **5.2.18 LTS**（支持到 2028-04）⚠
+#   起因：pip-audit 在 5.1.4 上报了 **33 条已知漏洞**（多数已在 5.1.13+/5.2.x 修复）
+Django==5.2.18
 # ★ 管理后台主题（MIT，无传染性）—— 2026-10-24 所有者要求用现成组件 ⚠
-django-unfold==0.80.0
-djangorestframework==3.15.2
+django-unfold==0.110.1      # ★ 0.110 起要求 django>=5.2 + python>=3.12（本机匹配）
 
 # ---- ASGI 服务器（ARCHITECTURE.md：Web 层用 ASGI 就绪的配置）----
 gunicorn==23.0.0
@@ -29,5 +30,5 @@ tree-sitter-java==0.23.5      # Java
 # ⚠ 汇编：无成熟语法包 ⇒ 一期用轻量符号提取（B116 方案 A），见 codeparser/asm.py
 
 # ---- 其他 ----
-python-dotenv==1.0.1
+python-dotenv==1.2.4          # ★ 1.0.1 有 2 条已知漏洞
 markdown-it-py>=3.0,<4.0

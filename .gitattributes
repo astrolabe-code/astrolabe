@@ -1,0 +1,4 @@
+# ★★ Windows 批处理必须 CRLF —— 否则 cmd 会把行切错，
+#    报一堆 "'itter' 不是内部或外部命令" 这类看不懂的错（实测踩过）
+*.bat   text eol=crlf
+*.cmd   text eol=crlf

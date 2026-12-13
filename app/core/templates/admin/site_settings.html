@@ -1,0 +1,174 @@
+{% extends "admin/base_site.html" %}
+{% comment %}
+  ★★ 站点参数（2026-10-25）⚠
+
+  所有者：
+    「站点参数栏是什么意思？有什么作用。」
+    「对，就这样改，还有，**不要整英文呀，用中文写**。」
+
+  ⇒ 分组 + 中文名 + 说明 + 类型校验 + 门禁保护
+  ⇒ 表格沿用后台统一的 `result-list`（与列表页同一套 class）⚠
+{% endcomment %}
+
+{% block content %}
+{% with box="lg:rounded-b-default -mx-1 px-1 overflow-x-auto lg:border lg:border-base-200 lg:mx-0 lg:px-0 lg:shadow-xs lg:dark:border-base-800 lg:bg-white lg:dark:bg-base-900" %}
+{% with tbl="result-list block border-base-200 border-spacing-none border-separate w-full lg:table" %}
+{% with th="align-middle font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap lg:px-3" %}
+{% with td="align-middle px-3 py-2 text-left lg:border-t lg:border-base-200 lg:table-cell dark:lg:border-base-800" %}
+{% with inp="border border-base-200 bg-white font-medium rounded-default shadow-xs text-sm px-3 py-2 w-full max-w-[280px] dark:bg-base-900 dark:border-base-700 dark:text-font-default-dark" %}
+
+  {# ★★★ 2026-11-04：**保护模式开关**（保命按钮）⚠
+     所有者：「我不是写了一个后台网页吗？在上面加个按钮就行了呗。」
+     ⚠ 单独一个 form：⛔ 不要塞进下面的参数表单（避免保存参数时误触开关） #}
+  <div style="margin-bottom:26px;max-width:1100px">
+    <h2 style="font-size:14px;font-weight:600;margin:0 0 4px">站点保护模式（应急）</h2>
+    <p style="font-size:12px;opacity:.6;margin:0 0 8px">
+      打开后：<b>已登录的管理员一切正常</b>；未登录访客只能只读浏览，
+      搜索 / 登录 / 写操作一律返回 503；解析队列暂停领取新作业。
+      这是被刷流量时的保命开关，正常时保持关闭。
+    </p>
+
+    <div class="{{ box }}">
+      <table class="{{ tbl }}">
+        <tbody>
+          <tr>
+            <td class="{{ td }}" data-label="当前状态" style="width:230px">当前状态</td>
+            <td class="{{ td }}" data-label="值" style="width:300px">
+              {% if protect_on %}
+                <span style="color:#b91c1c;font-weight:600">● 保护中</span>
+              {% else %}
+                <span style="color:#15803d;font-weight:600">● 正常</span>
+              {% endif %}
+            </td>
+            <td class="{{ td }}" data-label="操作">
+              <form method="post" style="display:inline">
+                {% csrf_token %}
+                {% if protect_on %}
+                  <input type="hidden" name="protect_action" value="off">
+                  <button type="submit" class="{{ inp }}" style="cursor:pointer;max-width:120px">关闭保护</button>
+                {% else %}
+                  <input type="hidden" name="protect_action" value="on">
+                  <button type="submit" class="{{ inp }}" style="cursor:pointer;max-width:120px;color:#b91c1c">打开保护</button>
+                {% endif %}
+              </form>
+              <span style="font-size:12px;opacity:.6;margin-left:10px">
+                也可以 SSH 执行 <code>app/deploy/maintenance.sh on|off|status</code>
+              </span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+<form method="post">
+  {% csrf_token %}
+
+  {% for s in sections %}
+  <div style="margin-bottom:26px;max-width:1100px">
+    <h2 style="font-size:14px;font-weight:600;margin:0 0 4px">{{ s.title }}</h2>
+    {% if s.hint %}<p style="font-size:12px;opacity:.6;margin:0 0 8px">{{ s.hint }}</p>{% endif %}
+
+    <div class="{{ box }}">
+      <table class="{{ tbl }}">
+        <thead>
+          <tr>
+            <th class="{{ th }}" style="width:230px">参数</th>
+            <th class="{{ th }}" style="width:300px">当前值</th>
+            <th class="{{ th }}">说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for it in s.items %}
+          <tr>
+            <td class="{{ td }}" data-label="参数">
+              <div style="font-weight:500">{{ it.label }}
+                {% if it.gated %}
+                  <span style="font-size:11px;padding:1px 6px;border-radius:4px;margin-left:6px;
+                               background:rgba(234,179,8,.18);color:#a16207">门禁</span>
+                {% endif %}
+              </div>
+              <div style="font-size:11.5px;opacity:.5;font-family:ui-monospace,Menlo,monospace;margin-top:2px">{{ it.key }}</div>
+            </td>
+
+            <td class="{{ td }}" data-label="当前值">
+              {% if it.type == "bool" %}
+                {% if it.editable %}<input type="hidden" name="_has_{{ it.key }}" value="1">{% endif %}
+                <label style="display:flex;align-items:center;gap:8px;font-size:13px">
+                  <input type="hidden" name="{{ it.key }}" value="0">
+                  <input type="checkbox" name="{{ it.key }}" value="1"
+                         {% if it.value %}checked{% endif %}
+                         {% if not it.editable %}disabled{% endif %}>
+                  <span>{% if it.value %}已开启{% else %}已关闭{% endif %}</span>
+                </label>
+                {% if it.gated and not is_superuser %}
+                  <div style="font-size:11.5px;opacity:.55;margin-top:4px">⚠ 只有超级管理员能改</div>
+                {% endif %}
+
+              {% elif it.type == "int" %}
+                {% if it.editable %}<input type="hidden" name="_has_{{ it.key }}" value="1">{% endif %}
+                <input type="number" name="{{ it.key }}" value="{{ it.value }}"
+                       class="{{ inp }}" {% if not it.editable %}disabled{% endif %}>
+                {# ★ 秒级参数的人话换算 —— ⛔ 不拦范围，只让人一眼看穿「多打一个 0」⚠ #}
+                {% if it.readable %}
+                  <div style="font-size:11.5px;opacity:.6;margin-top:3px">≈ {{ it.readable }}</div>
+                {% endif %}
+
+              {% elif it.type == "dict" %}
+                {% if it.editable %}<input type="hidden" name="_has_{{ it.key }}" value="1">{% endif %}
+                <textarea name="{{ it.key }}" rows="{{ it.fields|length|default:4 }}"
+                          class="{{ inp }}"
+                          style="max-width:100%;min-height:90px;font-family:ui-monospace,Menlo,monospace;font-size:12px"
+                          {% if not it.editable %}disabled{% endif %}>{{ it.value_json }}</textarea>
+
+              {% else %}
+                {% if it.editable %}<input type="hidden" name="_has_{{ it.key }}" value="1">{% endif %}
+                <input type="text" name="{{ it.key }}" value="{{ it.value }}"
+                       class="{{ inp }}" {% if not it.editable %}disabled{% endif %}>
+              {% endif %}
+            </td>
+
+            <td class="{{ td }}" data-label="说明">
+              <div style="font-size:12.5px;line-height:1.7">{{ it.note }}</div>
+
+              {% if it.fields %}
+              {# ★★ 每个字段是什么意思 —— 直接列出来，⛔ 不要让人去翻代码 ⚠ #}
+              <table style="width:100%;margin-top:8px;font-size:11.5px;border-collapse:collapse">
+                <tbody>
+                  {% for f in it.fields %}
+                  <tr style="border-top:1px solid rgba(128,128,128,.15)">
+                    <td style="padding:4px 8px 4px 0;width:150px;font-family:ui-monospace,Menlo,monospace;opacity:.8">{{ f.name }}</td>
+                    <td style="padding:4px 8px 4px 0;line-height:1.6">{{ f.desc }}</td>
+                    <td style="padding:4px 0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">
+                      {{ f.value }}{% if f.readable %} <span style="opacity:.55">（{{ f.readable }}）</span>{% endif %}
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+              {% else %}
+              <div style="font-size:11.5px;opacity:.5;margin-top:3px">
+                默认值：{% if it.type == "bool" %}{% if it.default %}开启{% else %}关闭{% endif %}{% else %}{{ it.default }}{% endif %}
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endfor %}
+
+  <div style="max-width:1100px;display:flex;gap:10px;align-items:center">
+    <button type="submit"
+            class="bg-primary-600 text-white rounded-default px-4 py-2 text-sm font-medium cursor-pointer dark:bg-primary-500">保存</button>
+    <span style="font-size:12px;opacity:.6">
+      ⚠ 保存后立即生效（不用重启）。每次改动都会写进审计日志。
+      {% if not is_superuser %}　　门禁项已锁定：只有超级管理员能改。{% endif %}
+    </span>
+  </div>
+</form>
+
+{% endwith %}{% endwith %}{% endwith %}{% endwith %}{% endwith %}
+{% endblock %}

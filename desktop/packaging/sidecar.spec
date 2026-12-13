@@ -153,6 +153,11 @@ a = Analysis(
         "skimage", "matplotlib", "IPython",
         "torch", "torch_geometric",
         "pandas", "scipy", "numba", "dask",
+        # ★ PyInstaller 的 setuptools runtime hook 会把 setuptools._vendor
+        #   和一堆 dist-info 拖进来；sidecar 不依赖它们，直接排除。
+        "setuptools",
+        "setuptools._vendor",
+        "pkg_resources",
     ],
     noarchive=False,
 )

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Network } from 'lucide-react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { invoke } from '../api'
 import NodeListView from '../components/NodeListView'
-import NoteListView from '../components/NoteListView'
+import NodePanel from '../components/NodePanel'
+import WritingProgress from '../components/WritingProgress'
 import NoteView from '../components/NoteView'
 import BoardListView from '../components/BoardListView'
 import BoardView from '../components/BoardView'
@@ -46,10 +47,23 @@ export default function ProjectPage() {
   const [ribbon, setRibbon] = useState<'nodes' | 'think'>('nodes')
   const [project, setProject] = useState<Project | null>(null)
   const [selected, setSelected] = useState<Selection>(() => readSelection(ref))
+  /** 代码页定位请求：节点列表「查看源码」时设置 */
+  const [focus, setFocus] = useState<{ file: string; line: number; nonce: number } | null>(null)
+  /** 写作进度的刷新计数（解析完成 / 写笔记后 +1） */
+  const [progressKey, setProgressKey] = useState(0)
 
   useEffect(() => {
     setSelected(readSelection(ref))
   }, [ref])
+
+  // 深链 ?node=<vid>：命令面板跳过来时直接选中该节点并看笔记
+  const [params] = useSearchParams()
+  useEffect(() => {
+    const vid = Number(params.get('node') || 0)
+    if (!vid) return
+    setSelected({ vid, label: '' })
+    setTab('notes')
+  }, [params])
 
   useEffect(() => {
     invoke('projects.list')
@@ -97,31 +111,39 @@ export default function ProjectPage() {
       </div>
 
       <div className="project-body">
-        <div className="ribbon">
-          <button
-            type="button"
-            className={ribbon === 'nodes' ? 'active' : ''}
-            onClick={() => setRibbon('nodes')}
-            title="节点"
-          >
-            节点
-          </button>
-          <button
-            type="button"
-            className={ribbon === 'think' ? 'active' : ''}
-            onClick={() => setRibbon('think')}
-            title="思考模式"
-          >
-            白板
-          </button>
-        </div>
-
         <div className="ribbon-pane">
+          <div className="pane-tabs">
+            <button
+              type="button"
+              className={ribbon === 'nodes' ? 'active' : ''}
+              onClick={() => setRibbon('nodes')}
+            >
+              节点
+            </button>
+            <button
+              type="button"
+              className={ribbon === 'think' ? 'active' : ''}
+              onClick={() => setRibbon('think')}
+            >
+              白板
+            </button>
+          </div>
           {ribbon === 'nodes' ? (
-            <NodeListView projectRef={ref} selectedVid={selected.vid} onSelect={select} />
+            <NodeListView
+              projectRef={ref}
+              selectedVid={selected.vid}
+              onSelect={select}
+              onOpenSource={(n) => {
+                if (!n.file) return
+                setFocus({ file: n.file, line: n.line, nonce: Date.now() })
+                setTab('code')
+              }}
+              onParsed={() => setProgressKey((k) => k + 1)}
+            />
           ) : (
             <BoardListView projectRef={ref} nodeVid={selected.vid} onOpen={openBoard} />
           )}
+          <WritingProgress projectRef={ref} version={progressKey} />
         </div>
 
         <div className="workspace">
@@ -140,9 +162,9 @@ export default function ProjectPage() {
 
           <div className="workspace-body">
             {tab === 'code' ? (
-              <CodePane projectRef={ref} />
+              <CodePane projectRef={ref} focus={focus} />
             ) : tab === 'notes' ? (
-              <NoteListView projectRef={ref} nodeVid={selected.vid} onOpen={openNote} />
+              <NodePanel projectRef={ref} nodeVid={selected.vid} onOpen={openNote} />
             ) : tab === 'imitation' ? (
               <ImitationPanel projectRef={ref} nodeVid={selected.vid} />
             ) : noteRef ? (

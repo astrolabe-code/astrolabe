@@ -157,25 +157,57 @@ def run_parse_job(job: Job) -> None:
             last_percent = percent
             _progress(job, percent, f"解析 {rel}")
 
-    # ★★★ 解析预算来自**用户配额**（档位默认 → 后台参数 → 用户覆盖，三级）⚠
-    #   超了就停并记原因 —— 图不完整 ≠ 解析失败（⛔ 不能因此禁止写笔记）
-    quota = appsettings.quota_for(
-        getattr(owner, "profile", None).tier if getattr(owner, "profile", None) else "free",
-        getattr(owner, "profile", None),
-    )
+    # ★★★ 解析预算 = **管理员定的安全底线**（`core/appsettings.parse_limits()`）⚠
+    #   所有者原话：「这些关系系统安全的设置，是**管理员的设置**优先级最高，
+    #   **不是默认设置，而是底线**」
+    #   ⇒ ★ 只读站点参数（门禁类，仅 superuser 可改、必留审计）；
+    #     ⛔ 不从档位配额 / 用户覆盖里取值 —— 那是特权，不是安全边界 ⚠
+    #   ⇒ ★ 超限只让图不完整并记原因，⛔ 不是解析失败（更不能因此禁止写笔记）
+    limits = appsettings.parse_limits()
+
+    # ★★★ 2026-11-05：**按 `.gitignore` 过滤**（个人版与网页版共用）⚠
+    #   为什么：扫描器已硬编码排除 node_modules/build/dist 等常见目录，
+    #   但**项目自定义**的生成物不在那张表里（generated/、parser.tab.c、*_pb2.py …），
+    #   它们会把 max_files 名额吃光 ⇒ 真正要看的代码反而被截断
+    #   ⚠ 钩子由 `codeparser/scanner.py` 早就留好（accept_dir / accept_file），
+    #     这里只是把"读 .gitignore"的实现接进去
+    #   ⚠ 没有 .gitignore、或读失败 ⇒ 两个钩子都是 None ⇒ 行为与以前完全一致（fail-open）
+    from codeparser.ignore import make_acceptors
+
+    _skip = {"dirs": 0, "files": 0}
+    _base_accept_dir, _base_accept_file = make_acceptors(root)
+
+    accept_dir = None
+    if _base_accept_dir is not None:
+
+        def accept_dir(rel: str, _fn=_base_accept_dir) -> bool:
+            keep = _fn(rel)
+            if not keep:
+                _skip["dirs"] += 1
+            return keep
+
+    accept_file = None
+    if _base_accept_file is not None:
+
+        def accept_file(rel: str, _fn=_base_accept_file) -> bool:
+            keep = _fn(rel)
+            if not keep:
+                _skip["files"] += 1
+            return keep
+
     result, scan = scan_and_parse(
         root,
         on_file=_on_file,
-        max_files=int(quota.get("parse_files_max") or 5000),
-        max_seconds=float(quota.get("parse_seconds_max") or 120),
-        max_nodes=int(quota.get("parse_nodes_max") or 300_000),
-        file_timeout_s=float(quota.get("parse_file_seconds") or 5),
+        accept_dir=accept_dir,
+        accept_file=accept_file,
+        **limits,
     )
 
     log.info(
-        "解析完成 root=%s 文件=%d/%d 节点=%d 边=%d 语言=%s",
+        "解析完成 root=%s 文件=%d/%d 节点=%d 边=%d 语言=%s gitignore跳过=目录%d/文件%d",
         root, scan.files_parsed, scan.files_seen,
         len(result.nodes), len(result.edges), scan.by_lang,
+        _skip["dirs"], _skip["files"],
     )
 
     if scan.files_parsed == 0:

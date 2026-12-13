@@ -10,10 +10,16 @@ const connections = new Map()
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS node (
   vid INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
-  qname TEXT NOT NULL DEFAULT '', file TEXT NOT NULL DEFAULT '', line INTEGER NOT NULL DEFAULT 0
+  qname TEXT NOT NULL DEFAULT '', file TEXT NOT NULL DEFAULT '', line INTEGER NOT NULL DEFAULT 0,
+  origin TEXT NOT NULL DEFAULT 'parsed'
 );
 CREATE TABLE IF NOT EXISTS edge (
-  id INTEGER PRIMARY KEY, src INTEGER NOT NULL, dst INTEGER NOT NULL, type TEXT NOT NULL
+  id INTEGER PRIMARY KEY, src INTEGER NOT NULL, dst INTEGER NOT NULL, type TEXT NOT NULL,
+  origin TEXT NOT NULL DEFAULT 'parsed'
+);
+CREATE TABLE IF NOT EXISTS curate_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, target TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS note (
   ref TEXT PRIMARY KEY, node_vid INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'flash',
@@ -81,6 +87,14 @@ function addProject(root) {
   return project
 }
 
+/** 不用源码、从零建一个结构：数据落在 <数据目录>/structures/<名字>/.astrolabe/ */
+function createBlank(name) {
+  const safe = String(name || '新结构').replace(/[\\/:*?"<>|]/g, ' ').trim() || '新结构'
+  const root = path.join(dataDir, 'structures', safe)
+  fs.mkdirSync(root, { recursive: true })
+  return addProject(root)
+}
+
 function removeProject(ref) {
   const conn = connections.get(ref)
   if (conn) {
@@ -99,32 +113,49 @@ function db(ref) {
   conn.pragma('journal_mode = WAL')
   conn.exec(SCHEMA)
   try {
-    conn.exec('CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(ref UNINDEXED, title, body)')
+    // trigram：中文也能按子串命中（≥3 字），默认分词器对中文等于不可用
+    conn.exec(
+      "CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(ref UNINDEXED, title, body, tokenize='trigram')",
+    )
   } catch {
     /* 没编进 FTS5 时退化成文件扫描，不影响主流程 */
+  }
+  // 老库补列（新库已包含），失败说明列已存在
+  for (const [table, col, ddl] of [
+    ['node', 'origin', "TEXT NOT NULL DEFAULT 'parsed'"],
+    ['edge', 'origin', "TEXT NOT NULL DEFAULT 'parsed'"],
+  ]) {
+    try {
+      conn.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`)
+    } catch {
+      /* 已有该列 */
+    }
   }
   connections.set(ref, conn)
   return conn
 }
 
 function graphNodes(ref) {
-  return db(ref).prepare('SELECT vid, kind, name, qname, file, line FROM node ORDER BY file, line').all()
+  return db(ref)
+    .prepare('SELECT vid, kind, name, qname, file, line, origin FROM node ORDER BY file, line')
+    .all()
 }
 
+/** 整图替换：只动解析产物，人工补的节点/边保留 */
 function writeGraph(ref, graph) {
   const conn = db(ref)
   conn.transaction(() => {
-    conn.exec('DELETE FROM edge')
-    conn.exec('DELETE FROM node')
+    conn.exec("DELETE FROM edge WHERE origin = 'parsed'")
+    conn.exec("DELETE FROM node WHERE origin = 'parsed'")
     const insNode = conn.prepare(
-      'INSERT OR REPLACE INTO node (vid, kind, name, qname, file, line) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT OR REPLACE INTO node (vid, kind, name, qname, file, line, origin) VALUES (?, ?, ?, ?, ?, ?, ?)',
     )
     for (const n of graph.nodes) {
-      insNode.run(n.vid, n.kind, n.name, n.qname, n.file, n.line)
+      insNode.run(n.vid, n.kind, n.name, n.qname, n.file, n.line, 'parsed')
     }
-    const insEdge = conn.prepare('INSERT INTO edge (src, dst, type) VALUES (?, ?, ?)')
+    const insEdge = conn.prepare('INSERT INTO edge (src, dst, type, origin) VALUES (?, ?, ?, ?)')
     for (const e of graph.edges) {
-      insEdge.run(e.src, e.dst, e.type)
+      insEdge.run(e.src, e.dst, e.type, 'parsed')
     }
   })()
 }
@@ -142,6 +173,7 @@ module.exports = {
   readProjects,
   getProject,
   addProject,
+  createBlank,
   removeProject,
   db,
   graphNodes,

@@ -131,3 +131,13 @@ docs/AI-CONVENTIONS.md
 #   ⇒ ★ 结论已誊进 `docs/frontend-decisions.md`(D108) / `docs/backend-decisions.md`(B235) ✅
 #   ⇒ ★ 过程材料对读代码的人没有价值 ⚠
 docs/markdown-renderer-discussion.md
+
+# ★★★ 2026-11-04：**隧道/穿透的部署细节不进仓库** ⚠
+#   所有者原话：「这些隧道信息不要上传到 github，别人看到了，很容易总结规律，破解。」
+#   ⇒ 该文档已移到 **/home/ma/astrolabe-ops/TUNNEL.md**（仓库之外，600 权限）
+#   下面这条仍保留：万一有人又在 deploy 下新建同名文件，也不会被误提交 ⚠
+#   ⚠ 换机器时手工拷贝；⛔ 不要为省事把它加回来
+app/deploy/TUNNEL.md
+#   ⚠ 同理：安全待办清单也只在本机（/home/ma/astrolabe-ops/SECURITY-TODO.md）
+#     万一被复制进仓库，这条能挡住误提交
+SECURITY-TODO.md

@@ -96,6 +96,9 @@ class Job(models.Model):
     worker_id = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
+        # ★ 后台显示用中文（⛔ 否则会显示成 "job" / "Jobs"）⚠
+        verbose_name = "作业"
+        verbose_name_plural = "作业"
         indexes = [
             # ★ 队列取作业：按 (priority DESC, queued_at ASC)（J3）
             models.Index(fields=["state", "-priority", "queued_at"]),

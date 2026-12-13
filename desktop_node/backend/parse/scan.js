@@ -1,23 +1,35 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
-const Parser = require('tree-sitter')
+const { LANGS, iterFiles } = require('./files')
 
-const LANGS = {
-  '.c': 'tree-sitter-c',
-  '.h': 'tree-sitter-c',
-  '.cc': 'tree-sitter-cpp',
-  '.cpp': 'tree-sitter-cpp',
-  '.cxx': 'tree-sitter-cpp',
-  '.hpp': 'tree-sitter-cpp',
-  '.hh': 'tree-sitter-cpp',
-  '.hxx': 'tree-sitter-cpp',
-  '.java': 'tree-sitter-java',
-  '.py': 'tree-sitter-python',
-  '.pyi': 'tree-sitter-python',
+/** WASM 运行时：平台无关，⛔ 没有原生模块 / ABI / 编译工具链的概念 */
+let runtimePromise = null
+
+function runtime() {
+  if (!runtimePromise) {
+    runtimePromise = (async () => {
+      try {
+        const WTS = require('web-tree-sitter')
+        const wasm = require.resolve('web-tree-sitter/web-tree-sitter.wasm')
+        await WTS.Parser.init({ wasmBinary: new Uint8Array(fs.readFileSync(wasm)) })
+        return WTS
+      } catch (e) {
+        throw new Error(`WASM 解析器初始化失败：${(e && e.message) || e}`)
+      }
+    })()
+  }
+  return runtimePromise
 }
 
-const SKIP = new Set(['.git', 'node_modules', '.astrolabe', 'dist', '__pycache__', '.venv', 'build'])
+async function languageFor(WTS, file) {
+  try {
+    const p = require.resolve(`@vscode/tree-sitter-wasm/wasm/${file}`)
+    return await WTS.Language.load(new Uint8Array(fs.readFileSync(p)))
+  } catch (e) {
+    throw new Error(`语法包 ${file} 加载失败：${(e && e.message) || e}`)
+  }
+}
 
 const DEFS = {
   function_definition: 'function',
@@ -73,36 +85,16 @@ function includePath(node) {
   return p.text.replace(/^["<]/, '').replace(/[">]$/, '')
 }
 
-function collectFiles(root) {
-  const out = []
-  const walk = (rel, depth) => {
-    if (depth > 8 || out.length > 3000) return
-    let entries
-    try {
-      entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const e of entries) {
-      if (SKIP.has(e.name)) continue
-      const r = rel ? `${rel}/${e.name}` : e.name
-      if (e.isDirectory()) walk(r, depth + 1)
-      else if (LANGS[path.extname(e.name).toLowerCase()]) out.push(r)
-    }
-  }
-  walk('', 0)
-  return out
-}
-
-/** 扫描一个源码目录，产出 nodes/edges；不碰数据库，便于放进独立进程 */
-function scan(root) {
+/** 扫描一个源码目录，产出 nodes/edges；不碰数据库；WASM 初始化只需一次 */
+async function scan(root) {
+  const WTS = await runtime()
   const parsers = new Map()
   const nodes = []
   const calls = []
   const includes = []
   let files = 0
 
-  for (const rel of collectFiles(root)) {
+  for (const rel of iterFiles(root)) {
     const abs = path.join(root, rel)
     let text
     try {
@@ -113,8 +105,9 @@ function scan(root) {
     }
     const pkg = LANGS[path.extname(rel).toLowerCase()]
     if (!parsers.has(pkg)) {
-      const p = new Parser()
-      p.setLanguage(require(pkg))
+      const lang = await languageFor(WTS, pkg)
+      const p = new WTS.Parser()
+      p.setLanguage(lang)
       parsers.set(pkg, p)
     }
     let tree

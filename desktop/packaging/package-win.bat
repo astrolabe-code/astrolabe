@@ -6,6 +6,7 @@ REM ============================================================
 REM  Astrolabe personal edition - Windows portable build
 REM  Usage: run from desktop\  (or double-click this file)
 REM  Output: desktop\dist_electron\win-unpacked\
+REM  Report: desktop\packaging\packaged-libs-report.txt
 REM  Requires: Node.js 20+ , Python 3.12 64-bit (Add to PATH)
 REM  Docs: desktop\BUILD.md
 REM ============================================================
@@ -15,11 +16,24 @@ set ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
 set npm_config_registry=https://registry.npmmirror.com
 set PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 
+set REPORT=packaging\packaged-libs-report.txt
+set PYILOG=packaging\pyinstaller-build.log
+
+> "%REPORT%" (
+  echo Astrolabe Windows build - packaged dependency report
+  echo Generated: %DATE% %TIME%
+  echo Workdir: %CD%
+  echo.
+  echo This report records declared dependencies and, where possible,
+  echo the actual files/modules found in the final PyInstaller / Electron output.
+)
+
 echo.
 echo ============================================================
 echo  Astrolabe - build (portable)
 echo ============================================================
 echo   workdir: %CD%
+echo   report:  %CD%\%REPORT%
 echo.
 
 echo [0/6] Checking toolchain...
@@ -27,6 +41,13 @@ where node >nul 2>&1
 if errorlevel 1 goto :no_node
 where python >nul 2>&1
 if errorlevel 1 goto :no_python
+
+>> "%REPORT%" echo.
+>> "%REPORT%" echo ===== Toolchain =====
+node -v >> "%REPORT%" 2>&1
+python --version >> "%REPORT%" 2>&1
+where python >> "%REPORT%" 2>&1
+where node >> "%REPORT%" 2>&1
 node -v
 python --version
 
@@ -66,6 +87,12 @@ call npm install --no-audit --no-fund --foreground-scripts
 if errorlevel 1 goto :fail
 popd
 
+>> "%REPORT%" echo.
+>> "%REPORT%" echo ===== UI npm runtime dependency tree (npm ls --omit=dev --all) =====
+pushd ui
+call npm ls --omit=dev --all >> "%REPORT%" 2>&1
+popd
+
 echo.
 echo [2/6] Building UI (personal edition)...
 pushd ui
@@ -86,12 +113,21 @@ popd
 if not exist "ui\dist\index.html" goto :no_dist
 echo   OK  ui\dist
 
+>> "%REPORT%" echo.
+>> "%REPORT%" echo ===== UI dist files (sorted by size) =====
+powershell -NoProfile -Command "Get-ChildItem -Path 'ui\dist' -Recurse -File | Sort-Object Length -Descending | Select-Object @{Name='Bytes';Expression={$_.Length}},FullName | Format-Table -AutoSize" >> "%REPORT%" 2>&1
+if errorlevel 1 dir /s /b "ui\dist" >> "%REPORT%" 2>&1
+
 echo.
 echo [3/6] Installing desktop deps (electron ~110MB on first run)...
 call npm install --no-audit --no-fund
 if errorlevel 1 goto :fail
 if not exist "node_modules\electron-builder" goto :no_eb
 echo   OK  node_modules
+
+>> "%REPORT%" echo.
+>> "%REPORT%" echo ===== Desktop npm dependency tree (build shell; Electron runtime is not listed here) =====
+call npm ls --all >> "%REPORT%" 2>&1
 
 REM ---- npm 11+ blocks install scripts until approved (allowScripts).
 REM      electron's postinstall downloads the binary; if blocked,
@@ -118,23 +154,62 @@ call .venv-build\Scripts\python.exe -m pip install --upgrade pip --quiet
 call .venv-build\Scripts\python.exe -m pip install -r packaging\requirements.txt
 if errorlevel 1 goto :fail
 
+>> "%REPORT%" echo.
+>> "%REPORT%" echo ===== Python packages installed in isolated build venv (pip freeze) =====
+call .venv-build\Scripts\python.exe -m pip freeze >> "%REPORT%" 2>&1
+
+>> "%REPORT%" echo.
+>> "%REPORT%" echo ===== sidecar.spec (hiddenimports / excludes / data collection) =====
+type packaging\sidecar.spec >> "%REPORT%" 2>&1
+
 echo.
 echo [5/6] Packaging Python sidecar...
-call .venv-build\Scripts\python.exe -m PyInstaller --clean --noconfirm --distpath packaging\out --workpath packaging\work packaging\sidecar.spec
-if errorlevel 1 goto :fail
+call .venv-build\Scripts\python.exe -m PyInstaller --clean --noconfirm --log-level DEBUG --distpath packaging\out --workpath packaging\work packaging\sidecar.spec > "%PYILOG%" 2>&1
+if errorlevel 1 (
+  echo   [X] PyInstaller failed; last log lines:
+  if exist "%PYILOG%" powershell -NoProfile -Command "Get-Content '%PYILOG%' -Tail 40"
+  goto :fail
+)
 if not exist "packaging\out\astrolabe-sidecar.exe" goto :no_sidecar
 for %%f in (packaging\out\astrolabe-sidecar.exe) do echo   OK  %%~ff  %%~zf bytes
+
+>> "%REPORT%" echo.
+>> "%REPORT%" echo ===== PyInstaller DEBUG build log =====
+type "%PYILOG%" >> "%REPORT%" 2>&1
+
+>> "%REPORT%" echo.
+>> "%REPORT%" echo ===== PyInstaller archive audit (actual CArchive / PYZ contents) =====
+if exist "packaging\inspect_pyinstaller_archive.py" (
+  call .venv-build\Scripts\python.exe packaging\inspect_pyinstaller_archive.py packaging\out\astrolabe-sidecar.exe >> "%REPORT%" 2>&1
+) else (
+  echo   [warn] packaging\inspect_pyinstaller_archive.py missing >> "%REPORT%" 2>&1
+)
 
 echo.
 echo [6/6] Packaging desktop shell...
 call npx electron-builder --win dir
 if errorlevel 1 goto :fail
 
+if exist "dist_electron\win-unpacked\resources\app.asar" (
+  >> "%REPORT%" echo.
+  >> "%REPORT%" echo ===== Electron app.asar entries =====
+  call npx --no-install asar list "dist_electron\win-unpacked\resources\app.asar" >> "%REPORT%" 2>&1
+  if errorlevel 1 echo   [warn] asar CLI unavailable; app.asar not listed >> "%REPORT%" 2>&1
+)
+
+if exist "dist_electron\win-unpacked\resources" (
+  >> "%REPORT%" echo.
+  >> "%REPORT%" echo ===== Final resources tree =====
+  powershell -NoProfile -Command "Get-ChildItem -Path 'dist_electron\win-unpacked\resources' -Recurse -File | Sort-Object Length -Descending | Select-Object @{Name='Bytes';Expression={$_.Length}},FullName | Format-Table -AutoSize" >> "%REPORT%" 2>&1
+  if errorlevel 1 dir /s /b "dist_electron\win-unpacked\resources" >> "%REPORT%" 2>&1
+)
+
 echo.
 echo ============================================================
 echo  DONE
 echo ============================================================
 echo   output: %CD%\dist_electron\win-unpacked\
+echo   report: %CD%\%REPORT%
 echo.
 echo   self-check:
 echo     1. open dist_electron\win-unpacked, run Astrolabe.exe
@@ -193,6 +268,7 @@ echo.
 echo ============================================================
 echo  BUILD FAILED - read the last lines above
 echo ============================================================
+echo   report: %CD%\%REPORT%
 echo   common causes:
 echo     - tree-sitter packages missing  -^> rerun step [4/6]
 echo     - npm install interrupted       -^> delete node_modules and retry

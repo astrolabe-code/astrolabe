@@ -8,9 +8,14 @@ interface Props {
   canvas: { w: number; h: number }
   zoom: number
   notes: NoteItem[]
+  /** 新连线的类型：深入 / 参见 */
+  linkType: BoardEdge['type']
   onChange: (cards: BoardCard[], edges: BoardEdge[]) => void
   onOpenNote: (ref: string, title: string) => void
 }
+
+const MIN_W = 140
+const MIN_H = 120
 
 export default function BoardCanvas({
   cards,
@@ -18,10 +23,12 @@ export default function BoardCanvas({
   canvas,
   zoom,
   notes,
+  linkType,
   onChange,
   onOpenNote,
 }: Props) {
   const drag = useRef<{ id: string; sx: number; sy: number; x: number; y: number } | null>(null)
+  const resize = useRef<{ id: string; sx: number; sy: number; w: number; h: number } | null>(null)
   const [linkFrom, setLinkFrom] = useState<string | null>(null)
 
   const patch = (id: string, fields: Partial<BoardCard>) => {
@@ -55,12 +62,37 @@ export default function BoardCanvas({
     }
   }
 
+  const onResizeDown = (e: ReactPointerEvent, card: BoardCard) => {
+    e.stopPropagation()
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    resize.current = { id: card.id, sx: e.clientX, sy: e.clientY, w: card.w, h: card.h }
+  }
+
+  const onResizeMove = (e: ReactPointerEvent) => {
+    const r = resize.current
+    if (!r) return
+    patch(r.id, {
+      w: Math.max(MIN_W, r.w + (e.clientX - r.sx) / zoom),
+      h: Math.max(MIN_H, r.h + (e.clientY - r.sy) / zoom),
+    })
+  }
+
+  const onResizeUp = (e: ReactPointerEvent) => {
+    resize.current = null
+    try {
+      ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
+    } catch {
+      /* 指针已释放 */
+    }
+  }
+
   const onStageUp = (e: ReactPointerEvent) => {
     if (!linkFrom) return
     const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-card-id]') as HTMLElement | null
     const to = el?.dataset.cardId
-    if (to && to !== linkFrom && !edges.some((x) => x.from === linkFrom && x.to === to)) {
-      onChange(cards, [...edges, { from: linkFrom, to }])
+    const exists = to ? edges.some((x) => x.from === linkFrom && x.to === to) : false
+    if (to && to !== linkFrom && !exists) {
+      onChange(cards, [...edges, { from: linkFrom, to, type: linkType }])
     }
     setLinkFrom(null)
   }
@@ -77,6 +109,10 @@ export default function BoardCanvas({
     )
   }
 
+  const removeEdge = (edge: BoardEdge) => {
+    onChange(cards, edges.filter((x) => !(x.from === edge.from && x.to === edge.to)))
+  }
+
   return (
     <div className="board-stage" onPointerUp={onStageUp}>
       <div className="board-canvas" style={{ width: canvas.w * zoom, height: canvas.h * zoom }}>
@@ -85,17 +121,42 @@ export default function BoardCanvas({
           style={{ width: canvas.w, height: canvas.h, transform: `scale(${zoom})` }}
         >
           <svg className="board-links" width={canvas.w} height={canvas.h}>
+            <defs>
+              <marker
+                id="board-arrow"
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M0,0 L10,5 L0,10 z" fill="context-stroke" />
+              </marker>
+            </defs>
             {edges.map((edge) => {
               const a = center(edge.from)
               const b = center(edge.to)
               if (!a || !b) return null
               const my = (a.y + b.y) / 2
+              const d = `M${a.x},${a.y} C${a.x},${my} ${b.x},${my} ${b.x},${b.y}`
               return (
-                <path
-                  key={`${edge.from}-${edge.to}`}
-                  className="board-link"
-                  d={`M${a.x},${a.y} C${a.x},${my} ${b.x},${my} ${b.x},${b.y}`}
-                />
+                <g key={`${edge.from}-${edge.to}`}>
+                  <path
+                    className={`board-link ${edge.type}`}
+                    d={d}
+                    markerEnd={edge.type === 'parent' ? 'url(#board-arrow)' : undefined}
+                  />
+                  {/* 加宽的透明命中区：点一下断边 */}
+                  <path
+                    className="board-link-hit"
+                    d={d}
+                    onPointerDown={(e) => {
+                      e.stopPropagation()
+                      removeEdge(edge)
+                    }}
+                  />
+                </g>
               )
             })}
           </svg>
@@ -129,7 +190,7 @@ export default function BoardCanvas({
                 <button
                   type="button"
                   className={`board-link-handle${linkFrom === card.id ? ' active' : ''}`}
-                  title="从这里拖到另一张卡片连线"
+                  title={`从这里拖到另一张卡片连线（${linkType === 'parent' ? '深入' : '参见'}）`}
                   onPointerDown={(e) => {
                     e.stopPropagation()
                     setLinkFrom(card.id)
@@ -161,11 +222,22 @@ export default function BoardCanvas({
                   <Trash2 size={11} /> 删除
                 </button>
               </div>
+              <div
+                className="board-resize"
+                title="拖动改大小"
+                onPointerDown={(e) => onResizeDown(e, card)}
+                onPointerMove={onResizeMove}
+                onPointerUp={onResizeUp}
+              />
             </div>
           ))}
         </div>
       </div>
-      {linkFrom && <div className="board-hint">拖到另一张卡片上，松开完成连线</div>}
+      {linkFrom && (
+        <div className="board-hint">
+          拖到另一张卡片上松开 —— 连的是「{linkType === 'parent' ? '深入' : '参见'}」
+        </div>
+      )}
     </div>
   )
 }

@@ -37,6 +37,7 @@ from django.views.decorators.http import require_http_methods
 
 from core.models import ProjectReview
 from web import permissions
+from core import review_actions
 from web.http import fail, ok, read_json
 from web.permissions import staff_only
 
@@ -123,9 +124,7 @@ def approve(request: HttpRequest, review_id: int) -> JsonResponse:
       ★★ 而 `source_path` 这条调试口子**已整条取消** ⚠
       ⇒ ★ 所以本函数**不再有任何路径条件** —— ★ 一律按远端仓库处理 ✅
     """
-    from core import publish
-    # ★★ `B179`：用 `scope` 问"有没有图" —— ★ 它才知道该去读哪一份（★ 见 `graph/scope.py`）
-    from graph import scope
+    # ★★ `B179`：判断"有没有图"的逻辑现在在 `core/review_actions.py` 里（* 见该文件）⚠
 
     review = _get_review(review_id)
     if review is None:
@@ -138,31 +137,14 @@ def approve(request: HttpRequest, review_id: int) -> JsonResponse:
     note = str(body.get("note") or "").strip()[:2000]
 
 
-    # ⚠★★ `B179`：这里要问的是「**这个项目绑定的那份基图里有没有节点**」⚠
-    #   ★ 而**不是**"`project_ref` 有没有行" —— ★ 那些行现在只表示
-    #     「★ 用户自己新增的节点」（★ 它是**另一份数据**）⚠
-    #   ★★ 问错了的后果是**静默**的：★ 会把"图已经在了"判成"图是空的"，
-    #     ★ 于是**多投一次作业**（★ 甚至以为要重新解析）⚠
-    has_graph = bool(
-        review.project_ref and scope.nodes_of(review.project_ref).exists()
-    )
-
-    # ★★ `B153` 之后**不再要求 `source_path`** —— ★ 作业会**自己从远端拉**。
-    # ⚠★★ 2026-10-14（`B184`）：**`source_path` 整条取消** ⚠
-    #   ★★ 它让「基图的身份」变得**不可验证** ⇒ ★ 那是**攻击缺口** ⚠
-    #   ⇒ ★ 所以这里**不再有"已经有图就不要求路径"那种条件** —— ★ 一律按远端处理 ✅
-    if has_graph:
-        review.approve(by=request.user, note=note)
-        return ok({"review": _review_json(review), "dispatched": False})
-
-    _, job = publish.approve_and_resume(
-        review, by=request.user, note=note
-    )
-    review.refresh_from_db()
+    # ★★ 2026-10-25：**实现收敛到 `core/review_actions.py`** ⚠
+    #   · · 后台页面也要放行 ⇒ 两端各写一遍必然分叉（尤其"要不要重投作业"）
+    #   · · ⚠ `B184`：`source_path` 整条取消，一律按远端仓库处理 ✅
+    job = review_actions.approve(review, by=request.user, note=note)
     return ok(
         {
             "review": _review_json(review),
-            "dispatched": True,
+            "dispatched": job is not None,
             "job_id": job.pk if job is not None else None,
             "job_state": job.state if job is not None else "",
         }
@@ -194,14 +176,14 @@ def reject(request: HttpRequest, review_id: int) -> JsonResponse:
     refund = bool(body.get("refund_quota", True))
 
     try:
-        review.reject(
+        review_actions.reject(
+            review,
             by=request.user,
-            note=note[:2000],
-            user_message=str(body.get("user_message") or "")[:400],
+            note=note,
+            user_message=str(body.get("user_message") or ""),
             refund_quota=refund,
         )
     except ValueError as exc:
         return fail(str(exc), 400, code="missing_reason")
 
-    review.refresh_from_db()
     return ok({"review": _review_json(review), "refunded": bool(review.quota_refunded)})

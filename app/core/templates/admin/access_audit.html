@@ -1,0 +1,207 @@
+{% extends "admin/base_site.html" %}
+{% comment %}
+  ★★ 访问审计（2026-10-25）⚠
+
+  所有者：
+    「我说把访问日志的二级表也加到左栏，通过折叠展开收起。」
+    「访问审计的表格，你怎么自己写了，其他页面不是有写好的表格样式吗？」
+    「你这还是不一样呀，用户的表格有多选，这个没有呀？」
+    「**你写了两份表格结构？……你直接复用原来的，不就完了，
+      用户怎么填的，这个就怎么填呗，写两套结构干什么？直接填数据，不就完了？**」
+
+  ⇒★ **本模板只有一个 `<table>`**：五个分类共用它，差异全在 view 里造好的
+     `tables`（列定义 + 行数据 + 动作），模板只负责「把数据填进去」✅
+  ⇒ 结构与 changelist 一致：勾选列（action-toggle / action-select）+ 顶部动作栏 ⚠
+
+  ⚠★ 字号/颜色用行内 style：unfold 的 CSS 是**预编译**的，
+    `font-mono` / `tabular-nums` / `text-[12px]` 在它里面**不存在**，写了不生效 ⚠
+{% endcomment %}
+
+{% block content %}
+{% with box="lg:rounded-b-default -mx-1 px-1 overflow-x-auto lg:border lg:border-base-200 lg:mx-0 lg:px-0 lg:shadow-xs lg:dark:border-base-800 lg:bg-white lg:dark:bg-base-900" %}
+{% with tbl="result-list block border-base-200 border-spacing-none border-separate w-full lg:table" %}
+{% with th="align-middle font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap lg:px-3" %}
+{% with td="align-middle flex border-t border-base-200 font-normal gap-4 min-w-0 overflow-hidden px-3 py-2 text-left before:flex before:capitalize before:content-[attr(data-label)] before:items-center before:font-semibold before:text-font-important-light before:mr-auto first:border-t-0 lg:before:hidden lg:first:border-t lg:py-3 lg:table-cell dark:border-base-800 dark:before:text-font-important-dark" %}
+{% with cbtd="action-checkbox align-middle flex items-center px-3 text-left before:block before:capitalize before:content-[attr(data-label)] before:font-semibold before:mr-auto before:text-font-important-light lg:before:hidden lg:border-t lg:border-base-200 lg:table-cell dark:lg:border-base-800 dark:before:text-font-important-dark" %}
+{% with mono="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px" %}
+{% with cb="appearance-none bg-white block border border-base-300 cursor-pointer h-4 min-w-4 relative rounded-[4px] shadow-xs w-4 hover:border-base-400 dark:bg-base-700 dark:border-base-500 dark:checked:after:text-white focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-primary-500 after:absolute after:content-['check_small'] after:flex! after:h-4 after:items-center after:justify-center after:leading-none after:material-symbols-outlined after:-ml-px after:-mt-px after:text-white after:transition-all after:w-4 dark:after:text-base-700 checked:bg-primary-600 dark:checked:bg-primary-600 checked:border-primary-600 dark:checked:border-primary-600 checked:transition-all checked:hover:border-primary-600" %}
+{% with sel="border border-base-200 bg-white font-medium rounded-default shadow-xs text-sm px-3 py-1 dark:bg-base-900 dark:border-base-700 dark:text-font-default-dark" %}
+
+<div style="max-width:1120px">
+  {% if show_window %}
+  <p style="font-size:12px;opacity:.6;margin:0 0 10px">统计窗口 {{ days|join:" / " }}（Redis 保留 8 天，到期自动消失）· 次数为累计</p>
+  {% endif %}
+  <p style="font-size:13px;opacity:.7;margin:0 0 12px">{{ lead }}</p>
+
+  {# ★ 顶部筛选栏：形状对齐 changelist 的搜索框 ⚠ #}
+  <form method="get" style="display:flex;gap:8px;margin:0 0 14px;max-width:420px">
+    <input type="search" name="q" value="{{ q }}" placeholder="Type to search（按 IP 筛选）"
+           class="border border-base-200 bg-white font-medium rounded-default shadow-xs text-sm px-3 py-2 w-full dark:bg-base-900 dark:border-base-700 dark:text-font-default-dark">
+    <button type="submit"
+            class="bg-primary-600 text-white rounded-default px-3 py-2 text-sm whitespace-nowrap dark:bg-primary-500">筛选</button>
+    {% if q %}<a href="?" class="rounded-default px-3 py-2 text-sm whitespace-nowrap"
+       style="border:1px solid rgba(128,128,128,.35);text-decoration:none;color:inherit">清除</a>{% endif %}
+  </form>
+
+  <div style="display:flex;gap:24px;flex-wrap:wrap">
+    {% for t in tables %}
+    <div style="flex:1;min-width:320px">
+      {% if t.caption %}<p style="font-size:12px;opacity:.6;margin:0 0 8px">{{ t.caption }}</p>{% endif %}
+
+      <form method="post" class="audit-form">
+        {% csrf_token %}
+
+        {% if t.action %}
+        {% if t.all_blocked %}
+        <div style="margin:0 0 10px;padding:9px 12px;border-radius:6px;font-size:12.5px;line-height:1.7;
+                    background:rgba(234,179,8,.14);border:1px solid rgba(234,179,8,.45)">
+          ⚠ 这里所有地址都是<b>本机或容器内网</b>，无法封禁（封了 nginx 和管理员自己都进不来）。<br>
+          站点在隧道（花生壳 / SSH）后面，nginx 看到的来源永远是 <code>127.0.0.1</code> 或 <code>172.19.x</code>，
+          <b>看不到真实访客 IP</b> —— 除非隧道把原始 IP 放进 <code>X-Forwarded-For</code>。
+        </div>
+        {% endif %}
+
+        {# ★ 未勾选时**不显示**（列表页也是这样：未选时高度 0）⚠ #}
+        <div class="audit-actions" style="display:none;margin-bottom:10px">
+          <div style="background:#0891b2;border-radius:6px;padding:6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <select name="action" aria-label="选择动作"
+                    style="padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.5);background:#fff;color:#111;font-size:13px">
+              <option value="">---------</option>
+              {% for a in t.actions %}<option value="{{ a.value }}">{{ a.label }}</option>{% endfor %}
+            </select>
+            {% if t.action == "ban" %}
+            {# ★ 封多久（* 所有者要「1」这条：别只能永久封）⚠ #}
+            <select name="ban_seconds" aria-label="封禁时长"
+                    style="padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.5);background:#fff;color:#111;font-size:13px">
+              <option value="0">永久封禁</option>
+              <option value="3600">封 1 小时</option>
+              <option value="86400">封 1 天</option>
+              <option value="604800">封 7 天</option>
+              <option value="2592000">封 30 天</option>
+            </select>
+            {% endif %}
+            <button type="submit"
+                    style="background:rgba(0,0,0,.35);color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:13px;cursor:pointer">执行</button>
+            <span style="font-size:13px;color:#fff">已选 <b class="audit-count" style="margin:0 4px">0</b> 项</span>
+          </div>
+        </div>
+        {% endif %}
+
+        <div class="{{ box }}">
+          <table class="{{ tbl }}">
+            <thead>
+              <tr>
+                {% if t.action %}
+                <th class="{{ th }} action-checkbox-column" style="width:1%;white-space:nowrap">
+                  <input type="checkbox" class="{{ cb }} action-toggle" aria-label="全选">
+                </th>
+                {% endif %}
+                {% for c in t.columns %}
+                <th class="{{ th }}"{% if c.w %} style="width:{{ c.w }}px"{% endif %}>{{ c.label }}</th>
+                {% endfor %}
+                <th class="{{ th }}"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in t.rows %}
+              <tr>
+                {% if t.action %}
+                <td class="{{ cbtd }}" data-label="选择">
+                  {% if row.bannable %}
+                    <input type="checkbox" name="ips" value="{{ row.key }}" class="{{ cb }} action-select">
+                  {% else %}
+                    {# ★ 本机 / 内网：封了会把管理员和 nginx 一起锁在门外 ⇒ 直接禁掉 ⚠ #}
+                    <input type="checkbox" disabled title="本机 / 内网地址，不可封禁"
+                           style="opacity:.35;cursor:not-allowed" class="{{ cb }}">
+                  {% endif %}
+                </td>
+                {% endif %}
+                {% for cell in row.cells %}
+                <td class="{{ td }}" data-label="{{ cell.label }}"{% if cell.num %} style="font-variant-numeric:tabular-nums"{% endif %}>
+                  {% if cell.mono %}<span style="{{ mono }}">{{ cell.text }}</span>
+                  {% elif cell.hot %}<span style="color:#dc2626;font-weight:600">{{ cell.text }}</span>
+                  {% else %}{{ cell.text }}{% endif %}
+                </td>
+                {% endfor %}
+                <td class="{{ td }}" style="width:auto">
+                  {% if t.action and not row.bannable %}
+                    <span style="font-size:11.5px;opacity:.55">本机 / 内网 · 不可封</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% empty %}
+              <tr><td class="{{ td }}" colspan="{{ t.colspan|add:1 }}" style="opacity:.55;font-size:12.5px">{{ t.empty }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <div style="padding:8px 12px;border-top:1px solid rgba(128,128,128,.2);font-size:12.5px;
+                      display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <span style="opacity:.65">共 {{ t.total }} 条</span>
+            {% if t.pages > 1 %}
+            <span style="display:flex;gap:8px;align-items:center">
+              {% if t.page > 1 %}
+                <a href="?page={{ t.page|add:"-1" }}{% if q %}&q={{ q }}{% endif %}"
+                   style="text-decoration:none;color:#0891b2">‹ 上一页</a>
+              {% endif %}
+              <span style="opacity:.7">第 {{ t.page }} / {{ t.pages }} 页</span>
+              {% if t.page < t.pages %}
+                <a href="?page={{ t.page|add:"1" }}{% if q %}&q={{ q }}{% endif %}"
+                   style="text-decoration:none;color:#0891b2">下一页 ›</a>
+              {% endif %}
+            </span>
+            {% endif %}
+          </div>
+        </div>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+
+  <p style="font-size:12px;opacity:.5;margin-top:24px;line-height:1.8">
+    ⚠ 封禁只拒绝该 IP 的请求；对方换 IP 就能继续，真被打要靠上游（Cloudflare / 运营商）。<br>
+    ⚠ 回环地址（127.0.0.1 / ::1）与容器网段（172.19.x / 10.x）不可封禁。
+  </p>
+</div>
+
+<script>
+/* ★ 与 changelist 的 actions.js 同一套交互：全选 / 计数（⚠ 自写十几行，不依赖 admin JS）⚠ */
+(function () {
+  document.querySelectorAll('form.audit-form').forEach(function (form) {
+    // ★ 选「清空本类记录」时二次确认（* 不可恢复）⚠
+    form.addEventListener('submit', function (e) {
+      var sel = form.querySelector('select[name="action"]');
+      if (sel && sel.value === 'clear' &&
+          !window.confirm('确定清空本类记录？清空后无法恢复。')) {
+        e.preventDefault();
+      }
+    });
+    var all = form.querySelector('.action-toggle');
+    var counter = form.querySelector('.audit-count');
+    var boxes = function () { return Array.prototype.slice.call(form.querySelectorAll('.action-select')); };
+    var bar = form.querySelector('.audit-actions');
+    var refresh = function () {
+      var on = boxes().filter(function (b) { return b.checked; }).length;
+      if (counter) counter.textContent = on;
+      // ★ 与列表页一致：没勾选就不显示动作栏 ⚠
+      if (bar) bar.style.display = on > 0 ? 'block' : 'none';
+      if (all) {
+        all.checked = on > 0 && on === boxes().length;
+        all.indeterminate = on > 0 && on < boxes().length;
+      }
+    };
+    if (all) {
+      all.addEventListener('change', function () {
+        boxes().forEach(function (b) { b.checked = all.checked; });
+        refresh();
+      });
+    }
+    form.addEventListener('change', function (e) {
+      if (e.target.classList.contains('action-select')) refresh();
+    });
+    refresh();
+  });
+})();
+</script>
+
+{% endwith %}{% endwith %}{% endwith %}{% endwith %}{% endwith %}{% endwith %}{% endwith %}{% endwith %}
+{% endblock %}

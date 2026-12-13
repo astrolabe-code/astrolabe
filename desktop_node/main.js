@@ -1,4 +1,4 @@
-const { app, BrowserWindow, protocol, ipcMain, utilityProcess } = require('electron')
+const { app, BrowserWindow, protocol, ipcMain, dialog, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const backend = require('./backend')
@@ -55,38 +55,30 @@ function createWindow() {
   if (process.env.ASTROLABE_DEVTOOLS === '1') win.webContents.openDevTools()
 }
 
-// 解析是唯一的长任务：一个进程、一个任务、一条结果消息，主进程只负责写库
-let parseWorker = null
-
-function runParse(root) {
-  if (parseWorker) return Promise.reject(new Error('已有解析任务在进行'))
-  return new Promise((resolve, reject) => {
-    const w = utilityProcess.fork(path.join(__dirname, 'backend', 'worker.js'), [], { stdio: 'inherit' })
-    parseWorker = w
-    let done = false
-    const finish = (err, value) => {
-      if (done) return
-      done = true
-      parseWorker = null
-      w.kill()
-      if (err) reject(err)
-      else resolve(value)
-    }
-    w.on('message', (msg) => {
-      if (msg && msg.error) finish(new Error(msg.error))
-      else finish(null, msg && msg.result)
-    })
-    w.on('exit', (code) => finish(new Error(`解析进程退出 (${code})`)))
-    w.postMessage({ root })
-  })
+/** 解析直接在主进程跑：个人版项目规模小，去掉独立进程这层不确定性，
+ *  任何加载/语法错误都会作为普通异常直接显示，而不是只剩一个退出码 */
+async function parseProject(ref) {
+  let scan
+  try {
+    scan = require('./backend/parse/scan').scan
+  } catch (e) {
+    throw new Error(`解析器不可用：${(e && e.message) || e}`)
+  }
+  const graph = await scan(store.getProject(ref).root)
+  store.writeGraph(ref, graph)
+  return { nodes: graph.nodes.length, edges: graph.edges.length, files: graph.files }
 }
 
 const shellHandlers = {
-  'project.parse': async (ref) => {
-    const graph = await runParse(store.getProject(ref).root)
-    store.writeGraph(ref, graph)
-    return { nodes: graph.nodes.length, edges: graph.edges.length, files: graph.files }
+  'dialog.pickDirectory': async () => {
+    const r = await dialog.showOpenDialog({ title: '选择源码目录', properties: ['openDirectory'] })
+    return r.canceled ? null : r.filePaths[0] ?? null
   },
+  'shell.openDataDir': async () => {
+    fs.mkdirSync(DATA_DIR, { recursive: true })
+    await shell.openPath(DATA_DIR)
+  },
+  'project.parse': (ref) => parseProject(ref),
   'window.minimize': () => BrowserWindow.getFocusedWindow()?.minimize(),
   'window.toggleMaximize': () => {
     const w = BrowserWindow.getFocusedWindow()

@@ -229,4 +229,17 @@ class ProtectModeMiddleware:
                 {"ok": False, "error": {"code": "protect_mode", "message": message}},
                 status=503,
             )
-        return HttpResponse(message, status=503, content_type="text/plain; charset=utf-8")
+
+        # ★★★ 2026-11-04：页面请求给一张**像样的提示页**（不再是纯文本）⚠
+        #   ⚠ 模板全内联、零外部依赖 —— 保护模式往往意味着后端已吃紧，
+        #     这一页必须纯静态，压力下也要能打开
+        from django.template.loader import render_to_string
+
+        try:
+            html = render_to_string("protect.html", {"refresh_seconds": 30})
+        except Exception:  # pragma: no cover —— 模板坏了也不能 500
+            html = f"<!doctype html><meta charset=utf-8><title>保护中</title>{message}"
+        resp = HttpResponse(html, status=503, content_type="text/html; charset=utf-8")
+        resp["Retry-After"] = "30"
+        resp["Cache-Control"] = "no-store"
+        return resp

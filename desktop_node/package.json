@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Astrolabe 个人版 · Node 全栈（Electron + SQLite + React）",
+  "author": "mahvm",
   "main": "main.js",
   "scripts": {
     "dev": "vite",
@@ -17,6 +18,7 @@
     "@tiptap/starter-kit": "^2.27.3",
     "@types/d3-force": "^3.0.10",
     "@types/turndown": "^5.0.6",
+    "@vscode/tree-sitter-wasm": "^0.3.1",
     "better-sqlite3": "^11.8.1",
     "d3-force": "^3.0.1",
     "lucide-react": "^1.43.0",
@@ -25,12 +27,8 @@
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.30.6",
     "react-simple-code-editor": "^0.14.1",
-    "tree-sitter": "^0.25.1",
-    "tree-sitter-c": "^0.24.1",
-    "tree-sitter-cpp": "^0.23.4",
-    "tree-sitter-java": "^0.23.5",
-    "tree-sitter-python": "^0.25.0",
-    "turndown": "^7.2.5"
+    "turndown": "^7.2.5",
+    "web-tree-sitter": "^0.27.2"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
@@ -46,7 +44,8 @@
     "appId": "app.astrolabe.node",
     "productName": "Astrolabe",
     "directories": {
-      "output": "dist_electron"
+      "output": "dist_electron",
+      "buildResources": "packaging"
     },
     "files": [
       "main.js",
@@ -55,6 +54,40 @@
       "backend/**/*",
       "shared/**/*",
       "ui/dist/**/*"
-    ]
+    ],
+    "extraResources": [
+      {
+        "from": "packaging/THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
+      }
+    ],
+    "win": {
+      "target": [
+        "dir"
+      ],
+      "artifactName": "${productName}-${version}-win-x64.${ext}",
+      "signAndEditExecutable": false
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "category": "Development"
+    },
+    "asar": true,
+    "npmRebuild": false,
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**/*",
+      "node_modules/web-tree-sitter/*.wasm",
+      "node_modules/@vscode/tree-sitter-wasm/wasm/*.wasm"
+    ],
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "compression": "maximum"
+  },
+  "allowScripts": {
+    "better-sqlite3@11.10.0": true
   }
 }

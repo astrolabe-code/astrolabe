@@ -402,9 +402,9 @@ export default function CuratePanel({
 
       <div style={{ padding: '0 16px 10px' }}>
         <div style={{ display: 'flex', gap: 4, padding: 3, borderRadius: 10, background: 'rgba(127,127,127,.08)' }}>
-          <button {...modeButton('node', '修节点')} />
-          <button {...modeButton('edge', '补关系')} />
-          <button {...modeButton('add', '加节点')} />
+          <button {...modeButton('node', '修节点')}>修节点</button>
+          <button {...modeButton('edge', '补关系')}>补关系</button>
+          <button {...modeButton('add', '加节点')}>加节点</button>
         </div>
       </div>
 

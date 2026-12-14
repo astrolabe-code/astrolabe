@@ -56,7 +56,9 @@ interface Props {
   /** ★ 当前激活的白板 tab（null = 不是白板） */
   activeBoard: { id: string; boardId: string; nodeId: number; title: string; focus?: string } | null
   /** ★ 当前激活的源码 tab（null = 不是源码） */
-  activeSource: { id: string; path: string; title: string; line?: number | null; sourceMode: 'node' | 'file' } | null
+  activeSource: { id: string; path: string; title: string; line?: number | null; nodeId?: number; sourceMode: 'node' | 'file' } | null
+  /** ★ 节点源码右键“聚焦这个节点” */
+  onFocusNode?: (vid: number) => void
   /** ★ 笔记页把「关闭前落盘」函数交给容器 */
   registerNoteFlush?: (fn: (() => Promise<void>) | null) => void
   /** ★ 笔记页上报未保存状态 / 标题（tab 小黑点） */
@@ -105,6 +107,7 @@ export default function RightSidebar({
   activeNote,
   activeBoard,
   activeSource,
+    onFocusNode,
   registerNoteFlush,
   onNoteState,
 }: Props) {
@@ -729,7 +732,11 @@ export default function RightSidebar({
                     这个文件太大，没有收进源码快照（{source.skip_reason || 'too_large'}）。
                   </div>
                 ) : source ? (
-                  <CodeViewer text={source.text} lang={source.lang} focus={focusLine} onCaretChange={reportSourceCaret} />
+                  <CodeViewer text={source.text} lang={source.lang} focus={focusLine} onCaretChange={reportSourceCaret}
+                    onFocusNode={activeSource?.sourceMode === 'node' && activeSource.nodeId && onFocusNode
+                      ? () => onFocusNode(activeSource.nodeId!)
+                      : undefined
+                    } />
                 ) : (
                   <div
                     style={{

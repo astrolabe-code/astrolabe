@@ -62,6 +62,8 @@ interface GraphCanvasProps {
   fullGraph?: EffectiveGraph
   selectedVid?: number | null
   focusVid?: number | null
+  /** ★ 每次请求聚焦递增；同一个 vid 也能重新居中 */
+  focusToken?: number
   onSelect: (vid: number) => void
   onPhase?: (phase: string) => void
   onGraphChanged?: () => void
@@ -94,6 +96,7 @@ export default function GraphCanvas({
   fullGraph,
   selectedVid,
   focusVid,
+  focusToken = 0,
   onSelect,
   onPhase,
     onOpenCode,
@@ -463,21 +466,47 @@ export default function GraphCanvas({
     }, [selectedVid, dataVersion])
 
   // ============================================================ 聚焦
-  useEffect(() => {
-    const svgEl = svgRef.current
-    const zoomBehavior = zoomRef.current
-    if (!svgEl || !zoomBehavior || focusVid == null) return
-    const n = nodesRef.current.find((x) => x.id === String(focusVid))
-    if (!n) return
-    const box = boxRef.current
-    const W = box?.clientWidth ?? 900
-    const H = box?.clientHeight ?? 600
-    const k = tfRef.current.k
-    const tx = W / 2 - (n.x ?? 0) * k
-    const ty = H / 2 - (n.y ?? 0) * k
-    select(svgEl).transition().duration(300)
-      .call(zoomBehavior.transform, zoomIdentity.translate(tx, ty).scale(k))
-  }, [focusVid])
+    const lastFocusTokenRef = useRef(focusToken)
+    const pendingFocusRef = useRef(false)
+
+    const centerOnVid = (vid: number) => {
+      const svgEl = svgRef.current
+      const zoomBehavior = zoomRef.current
+      if (!svgEl || !zoomBehavior) return
+      const n = nodesRef.current.find((x) => x.id === String(vid))
+      if (!n) return
+      const box = boxRef.current
+      const W = box?.clientWidth ?? 900
+      const H = box?.clientHeight ?? 600
+      const k = tfRef.current.k
+      const tx = W / 2 - (n.x ?? 0) * k
+      const ty = H / 2 - (n.y ?? 0) * k
+      select(svgEl).transition().duration(300)
+        .call(zoomBehavior.transform, zoomIdentity.translate(tx, ty).scale(k))
+    }
+
+    useEffect(() => {
+      const requested = focusToken !== lastFocusTokenRef.current
+      lastFocusTokenRef.current = focusToken
+      if (focusVid == null) return
+
+      const id = String(focusVid)
+      // ★ 节点曾被“隐藏节点”去掉 ⇒ 聚焦时恢复它；等重建后再居中。
+      if (requested && hiddenRef.current.has(id)) {
+        hiddenRef.current.delete(id)
+        pendingFocusRef.current = true
+        setDataVersion((v) => v + 1)
+        return
+      }
+      centerOnVid(focusVid)
+    }, [focusVid, focusToken])
+
+    useEffect(() => {
+      if (!pendingFocusRef.current || focusVid == null) return
+      if (!nodesRef.current.some((x) => x.id === String(focusVid))) return
+      pendingFocusRef.current = false
+      centerOnVid(focusVid)
+    }, [dataVersion, focusVid])
 
   // ============================================================ 尺寸变化
   useEffect(() => {

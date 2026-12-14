@@ -139,6 +139,7 @@ export default function ProjectGraphPage() {
   // ★ 流星开关来自「设置 → 外观」（`lib/uiPrefs`）；图谱页不再提供开关 ⚠
   const [meteors] = useState(() => getMeteors())
   const [focusVid, setFocusVid] = useState<number | null>(null)
+  const [focusToken, setFocusToken] = useState(0)
   const [q, setQ] = useState('')
   // ★★ `D105`：* 已展示多少个（* null = 还没初始化 ⇒* 用 initialBatch()）
   const [shownCount, setShownCount] = useState<number | null>(null)
@@ -234,6 +235,19 @@ export default function ProjectGraphPage() {
     () => new Set(orderVids.slice(0, shownCount ?? initialBatch())),
     [orderVids, shownCount],
   )
+
+
+  /** ★ 从节点源码右键聚焦节点：确保在视图中，再请求画布重新居中。 */
+  const focusNodeFromSource = useCallback((vid: number) => {
+    if (!g?.nodes.some((n) => n.vid === vid)) return
+    if (!shownVids.has(vid)) {
+      const rank = orderVids.indexOf(vid)
+      setShownCount(rank >= 0 ? Math.max(shownCount ?? 0, rank + 1) : g.nodes.length)
+    }
+    setSelectedVid(vid)
+    setFocusVid(vid)
+    setFocusToken((v) => v + 1)
+  }, [g, shownVids, orderVids, shownCount])
 
   /** ★★ 焦点视图：`?node=` 给的节点 + **直接邻居**（⛔ 不多拉无关节点）⚠
    *  · · 否则补满 16 个时，一屏全是它 import 的头文件，反而看不清主干 */
@@ -1184,6 +1198,7 @@ export default function ProjectGraphPage() {
                 if (node) void addToPath(node)
               }}
               focusVid={focusVid}
+              focusToken={focusToken}
             />
             </>
           )}
@@ -1297,6 +1312,7 @@ export default function ProjectGraphPage() {
                 activeNote={activeNote}
                 activeBoard={activeBoard}
                 activeSource={activeSource}
+                onFocusNode={focusNodeFromSource}
                 registerNoteFlush={(fn) => {
                   noteFlushRef.current = fn
                 }}

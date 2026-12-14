@@ -659,7 +659,7 @@ export default function CuratePanel({
               type="button"
               onClick={addNode}
               disabled={busy}
-              style={{ ...softButton, background: 'var(--accent, #2563eb)', color: '#fff', border: 'none', width: '100%', marginTop: 10 }}
+              style={{ ...softButton, background: 'var(--accent, #2563eb)', color: '#fff', border: 'none', width: '100%', marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, lineHeight: 1 }}
             >
               <Plus size={11} /> 添加节点
             </button>

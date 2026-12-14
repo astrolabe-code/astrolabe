@@ -540,30 +540,6 @@ export default function CuratePanel({
                     </div>
                 </div>
 
-                <div style={{ marginTop: 14 }}>
-                  <div className="faint" style={{ fontSize: 11, marginBottom: 6 }}>关系</div>
-                  {edges.out.map((e) => (
-                    <EdgeItem
-                      key={`o-${e.id}`}
-                      text={`→ ${e.to_name || e.dst_vid}`}
-                      file={e.to_file}
-                      manual={e.origin === 'manual'}
-                      onDelete={() => void run('remove_edge', { id: e.id }, '已删除这条关系')}
-                    />
-                  ))}
-                  {edges.in.map((e) => (
-                    <EdgeItem
-                      key={`i-${e.id}`}
-                      text={`← ${e.from_name || e.src_vid}`}
-                      file={e.from_file}
-                      manual={e.origin === 'manual'}
-                      onDelete={() => void run('remove_edge', { id: e.id }, '已删除这条关系')}
-                    />
-                  ))}
-                  {edges.out.length === 0 && edges.in.length === 0 && (
-                    <div className="faint" style={{ fontSize: 11.5 }}>没有关系</div>
-                  )}
-                </div>
               </>
             )}
           </>
@@ -588,6 +564,34 @@ export default function CuratePanel({
                     <button type="button" onClick={() => setSel(null)} style={{ ...softButton, marginLeft: 'auto', padding: '2px 7px', fontSize: 10.5 }}>更换</button>
                   </div>
                 </div>
+                  <div style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)', marginBottom: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 4 }}>
+                      <b style={{ fontSize: 12 }}>现有关系</b>
+                      <span className="faint" style={{ fontSize: 10.5, marginLeft: 6 }}>{edges.out.length + edges.in.length} 条</span>
+                    </div>
+                    {edges.out.map((e) => (
+                      <EdgeItem
+                        key={`o-${e.id}`}
+                        text={`→ ${e.to_name || e.dst_vid}`}
+                        file={e.to_file}
+                        manual={e.origin === 'manual'}
+                        onDelete={() => void run('remove_edge', { id: e.id }, '已删除这条关系')}
+                      />
+                    ))}
+                    {edges.in.map((e) => (
+                      <EdgeItem
+                        key={`i-${e.id}`}
+                        text={`← ${e.from_name || e.src_vid}`}
+                        file={e.from_file}
+                        manual={e.origin === 'manual'}
+                        onDelete={() => void run('remove_edge', { id: e.id }, '已删除这条关系')}
+                      />
+                    ))}
+                    {edges.out.length === 0 && edges.in.length === 0 && (
+                      <div className="faint" style={{ fontSize: 11.5, paddingTop: 4 }}>没有关系，可以在下面添加。</div>
+                    )}
+                  </div>
+
 
                 <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 8 }}>
                   {EDGE_KINDS.map((k) => (

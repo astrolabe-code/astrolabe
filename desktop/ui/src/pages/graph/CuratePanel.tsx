@@ -1,35 +1,36 @@
 /**
- * ★★★ **改图面板**（个人版最关键的"兜底"能力）
+ * ★★★ 改图面板：解析不准时的“轻量修补工具”
  *
- * ## 为什么它比解析精度更重要
+ * 保留后端六种动作，但 UI 不再暴露数据库字段：
+ *   · 修节点：改名 / 类型 / 文件与行号 / 删除
+ *   · 补关系：选起点 → 搜目标 → 选中文关系 → 一条动作
+ *   · 加节点：只问名字、类型；代码项目才展开文件和行号
  *
- * ```\n * 解析器不可能 100% 准确：\n *   · 同名函数歧义        ⇒ 边不连（实测 2,319 条）\n *   · 动态调用 / 别名     ⇒ 连不上\n *   · 解析器不认识的写法   ⇒ 节点都没有\n * ```\n *
- * 没有手改，这些问题就是**永久错误**；有手改，它们只是**待修补**。
- *
- * ## 六种动作（与社区版 `curate.py` 对齐）
- *
- * ```\n * add_node / update_node / remove_node\n * add_edge / update_edge / remove_edge\n * ```\n *
- * ⚠★ **每次都要写一句理由**（`reason` 必填）——
- *   不是形式主义：半年后你自己也想知道"这条边当初为什么加上"。
- *   为了不打断，提供几个常用理由一键点（也可自己写）。
- *
- * ⚠ 视觉上人手补的节点/边要和解析出来的区分开（`origin=manual`）。
+ * 修改理由常驻一行，不再用弹窗打断操作。
  */
-
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { X, Search, Plus, Trash2, Pencil, GitBranch } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronUp,
+  GitBranch,
+  Link2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react'
 import type { GraphNode } from '../../lib/mergeGraph'
+import { kindLabel } from '../../lib/kindLabel'
 
 interface Props {
   open: boolean
   projectRef: string
   nodes: GraphNode[]
   onClose: () => void
-  /** 改完之后让图谱重取 */
   onChanged: () => void
-  /** ★ 空白结构（无源码）⇒ 不显示「重新解析」（没有东西可解析）*/
   canReparse?: boolean
-  /** ★ 空白结构：节点只填名字和类型（⛔ 不问文件、不问行号）*/
   blank?: boolean
 }
 
@@ -39,7 +40,6 @@ interface EdgeRow {
   dst_vid: number
   kind: string
   origin: string
-  /** ★ 这条边发生在第几行（调用点）*/
   line?: number
   to_name?: string
   from_name?: string
@@ -47,9 +47,44 @@ interface EdgeRow {
   from_file?: string
 }
 
-const REASONS = ['解析漏了', '解析连错', '名字/类型不对', '补一条关系', '去掉噪声']
+type Mode = 'node' | 'edge' | 'add'
 
-const PRESET_KINDS = ['function', 'type', 'file', 'variable']
+const REASON_CHIPS = ['解析漏了', '解析连错', '名字不对', '补关系', '去掉噪声']
+
+const KIND_OPTIONS = [
+  { value: 'function', label: '函数' },
+  { value: 'type', label: '类型 / 类' },
+  { value: 'file', label: '文件' },
+  { value: 'variable', label: '变量' },
+]
+
+const BLANK_KIND_OPTIONS = ['概念', '人物', '地点', '事件', '主题', '其它']
+
+const EDGE_KINDS = [
+  { value: 'call', label: '调用' },
+  { value: 'imports', label: '导入' },
+  { value: 'contains', label: '包含' },
+  { value: 'extends', label: '继承' },
+  { value: 'implements', label: '实现' },
+]
+
+const EDGE_LABEL: Record<string, string> = {
+  call: '调用',
+  calls: '调用',
+  invoke: '调用',
+  invokes: '调用',
+  imports: '导入',
+  import: '导入',
+  contains: '包含',
+  extends: '继承',
+  implements: '实现',
+  reference: '引用',
+  references: '引用',
+}
+
+function edgeLabel(kind: string): string {
+  return EDGE_LABEL[kind] || kind
+}
 
 async function curate(projectRef: string, payload: Record<string, unknown>) {
   const r = await fetch(`/api/projects/${encodeURIComponent(projectRef)}/curate/`, {
@@ -62,6 +97,104 @@ async function curate(projectRef: string, payload: Record<string, unknown>) {
   return j.data
 }
 
+function SelectorRow({
+  node,
+  active,
+  action,
+  actionLabel,
+  onSelect,
+  onAction,
+}: {
+  node: GraphNode
+  active: boolean
+  action?: boolean
+  actionLabel?: string
+  onSelect: () => void
+  onAction?: () => void
+}) {
+  return (
+    <div
+      onClick={onSelect}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        padding: '7px 8px',
+        border: active ? '1px solid rgba(37,99,235,.35)' : '1px solid transparent',
+        borderRadius: 8,
+        background: active ? 'var(--accent-soft, #eff6ff)' : 'transparent',
+        cursor: 'pointer',
+      }}
+    >
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ fontSize: 12, fontWeight: active ? 600 : 400, color: 'var(--text-main)' }}>
+          {node.name}
+        </div>
+        <div className="faint" style={{ fontSize: 10.5, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {node.rel_path ? `${node.rel_path}:${node.line}` : kindLabel(node.kind)}
+        </div>
+      </div>
+      <span className="faint" style={{ fontSize: 10.5, flex: 'none' }}>
+        {kindLabel(node.kind)}
+      </span>
+      {action && onAction && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onAction() }}
+          style={{
+            border: '1px solid var(--card-border)',
+            background: '#fff',
+            borderRadius: 6,
+            padding: '2px 7px',
+            fontSize: 10.5,
+            cursor: 'pointer',
+            color: 'var(--accent, #2563eb)',
+            flex: 'none',
+          }}
+        >
+          {actionLabel || '连到'}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function EdgeItem({
+  text,
+  file,
+  manual,
+  onDelete,
+}: {
+  text: string
+  file?: string
+  manual: boolean
+  onDelete: () => void
+}) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 0', borderBottom: '1px dashed var(--card-border)' }}>
+      <span style={{ fontSize: 11.5, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {text}
+      </span>
+      {manual && (
+        <span style={{ fontSize: 9.5, color: '#8a6d00', border: '1px solid #e5d9a8', borderRadius: 3, padding: '0 3px', flex: 'none' }}>
+          人补
+        </span>
+      )}
+      <span className="faint" style={{ fontSize: 10, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {file}
+      </span>
+      <button
+        type="button"
+        title="删除这条关系"
+        onClick={onDelete}
+        style={{ marginLeft: 'auto', border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text-faint)', padding: 2 }}
+      >
+        <Trash2 size={11} />
+      </button>
+    </div>
+  )
+}
+
 export default function CuratePanel({
   open,
   projectRef,
@@ -71,98 +204,90 @@ export default function CuratePanel({
   canReparse = true,
   blank = false,
 }: Props) {
+  const [mode, setMode] = useState<Mode>('node')
   const [q, setQ] = useState('')
   const [sel, setSel] = useState<GraphNode | null>(null)
   const [edges, setEdges] = useState<{ out: EdgeRow[]; in: EdgeRow[] }>({ out: [], in: [] })
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  /** ★ 修复结果的一次性提示（如实报告锚点有没有丢） */
   const [notice, setNotice] = useState('')
+  const [reason, setReason] = useState(REASON_CHIPS[0])
+  const [edgeKind, setEdgeKind] = useState('call')
+  const [advanced, setAdvanced] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmReparse, setConfirmReparse] = useState(false)
 
-  /** 待确认的动作（点了先问理由，确认后才提交） */
-  const [pending, setPending] = useState<{ action: string; payload: Record<string, unknown>; hint: string } | null>(null)
-  const [reason, setReason] = useState('')
-  /** ★ 内联编辑（⚠ `window.prompt` 在 Electron 里不可靠 ⇒ 一律用输入框）*/
   const [editName, setEditName] = useState('')
   const [editKind, setEditKind] = useState('')
-  const [newName, setNewName] = useState('')
-  const [newFile, setNewFile] = useState('')
-  /** ★ 起止行号 —— vid 的组成部分，填真实行号才能和解析结果对齐 ⚠ */
-  const [newLine, setNewLine] = useState('')
-  const [newLineEnd, setNewLineEnd] = useState('')
-  const [newKind, setNewKind] = useState('')
   const [editLine, setEditLine] = useState('')
   const [editLineEnd, setEditLineEnd] = useState('')
+
+  const [newName, setNewName] = useState('')
+  const [newKind, setNewKind] = useState(blank ? BLANK_KIND_OPTIONS[0] : 'function')
+  const [newFile, setNewFile] = useState('')
+  const [newLine, setNewLine] = useState('')
+  const [newLineEnd, setNewLineEnd] = useState('')
 
   const hits = useMemo(() => {
     const kw = q.trim().toLowerCase()
     const list = kw
       ? nodes.filter((n) => n.name.toLowerCase().includes(kw) || (n.rel_path || '').toLowerCase().includes(kw))
       : nodes
-    return list.slice(0, 60)
+    return list.slice(0, 80)
   }, [q, nodes])
 
-  const loadEdges = useCallback(
-    async (vid: number) => {
-      try {
-        const r = await fetch(`/api/projects/${encodeURIComponent(projectRef)}/edges/?vid=${vid}`)
-        const j = await r.json()
-        if (j.ok) setEdges({ out: j.data.out || [], in: j.data.in || [] })
-      } catch {
-        /* 边加载失败不影响主流程 */
-      }
-    },
-    [projectRef],
-  )
-
-  useEffect(() => {
-    if (sel) {
-      setEditName(sel.name)
-      setEditKind(sel.kind)
-      setEditLine(String((sel as { line?: number }).line ?? ''))
-      setEditLineEnd(String((sel as { line_end?: number | null }).line_end ?? ''))
-      void loadEdges(sel.vid)
-    } else {
+  const loadEdges = useCallback(async (vid: number) => {
+    try {
+      const r = await fetch(`/api/projects/${encodeURIComponent(projectRef)}/edges/?vid=${vid}`)
+      const j = await r.json()
+      if (j.ok) setEdges({ out: j.data.out || [], in: j.data.in || [] })
+    } catch {
       setEdges({ out: [], in: [] })
     }
+  }, [projectRef])
+
+  useEffect(() => {
+    if (!sel) {
+      setEdges({ out: [], in: [] })
+      return
+    }
+    setEditName(sel.name)
+    setEditKind(sel.kind)
+    setEditLine(String((sel as { line?: number }).line ?? ''))
+    setEditLineEnd(String((sel as { line_end?: number | null }).line_end ?? ''))
+    setAdvanced(false)
+    setConfirmDelete(false)
+    void loadEdges(sel.vid)
   }, [sel, loadEdges])
 
   if (!open) return null
 
-  const ask = (action: string, payload: Record<string, unknown>, hint: string) => {
-    setErr('')
-    setPending({ action, payload, hint })
-    setReason('')
-  }
-
-  const submit = async () => {
-    if (!pending) return
-    if (!reason.trim()) {
-      setErr('写一句理由吧（就一句，免得以后犯迷糊）')
+  const run = async (action: string, payload: Record<string, unknown>, okText: string) => {
+    const why = reason.trim()
+    if (!why) {
+      setErr('选一句修改原因，或自己写一句')
       return
     }
     setBusy(true)
     setErr('')
+    setNotice('')
     try {
-      if (pending.action === 'reparse') {
-        // ★ 重新解析 = 修复动作（`force` 才会重建），⛔ 不做日常入口
+      if (action === 'reparse') {
         const r = await fetch(`/api/projects/${encodeURIComponent(projectRef)}/parse`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ force: true, reason: reason.trim() }),
+          body: JSON.stringify({ force: true, reason: why }),
         })
         const j = await r.json()
         if (!j.ok) throw new Error(j.error || '重新解析失败')
         const tr = j.data?.stats?.truncated
-        setNotice(
-          tr
-            ? `已重建，但没读完全部文件：${tr}`
-            : `已重建：${j.data?.stats?.nodes ?? '?'} 个节点，${j.data?.stats?.edges ?? '?'} 条关系`,
-        )
+        setNotice(tr ? `已重建，但没读完全部文件：${tr}` : `已重建：${j.data?.stats?.nodes ?? '?'} 个节点，${j.data?.stats?.edges ?? '?'} 条关系`)
       } else {
-        await curate(projectRef, { action: pending.action, reason: reason.trim(), ...pending.payload })
+        await curate(projectRef, { action, reason: why, ...payload })
+        setNotice(okText)
       }
-      setPending(null)
+      setConfirmDelete(false)
+      setConfirmReparse(false)
       onChanged()
       if (sel) await loadEdges(sel.vid)
     } catch (e) {
@@ -172,480 +297,395 @@ export default function CuratePanel({
     }
   }
 
-  const box = {
-    position: 'fixed' as const,
-    top: 0,
-    right: 0,
-    bottom: 0,
-    width: 420,
-    maxWidth: '92vw',
-    background: '#fff',
-    borderLeft: '1px solid var(--card-border)',
-    zIndex: 60,
-    display: 'flex',
-    flexDirection: 'column' as const,
-    boxShadow: '-12px 0 32px rgba(0,0,0,.08)',
+  const saveNode = () => {
+    if (!sel) return
+    if (!editName.trim()) {
+      setErr('名字不能为空')
+      return
+    }
+    void run('update_node', {
+      vid: sel.vid,
+      name: editName.trim(),
+      kind: editKind.trim() || sel.kind,
+      line: editLine.trim() === '' ? undefined : Number(editLine),
+      line_end: editLineEnd.trim() === '' ? undefined : Number(editLineEnd),
+    }, `已更新「${editName.trim()}」`)
   }
 
-  const label = { fontSize: 11, color: 'var(--text-faint)', marginBottom: 4 } as const
-  const btn = {
-    fontSize: 12,
-    fontFamily: 'inherit',
-    padding: '4px 10px',
-    borderRadius: 6,
+  const addNode = () => {
+    if (!newName.trim()) {
+      setErr('先写个名字')
+      return
+    }
+    const kind = newKind.trim() || (blank ? '概念' : 'function')
+    if (blank) {
+      void run('add_node', { kind, name: newName.trim() }, `已添加「${newName.trim()}」`)
+      setNewName('')
+      return
+    }
+    const ln = Number(newLine) || 0
+    const le = Number(newLineEnd) || -1
+    if (ln < 0) {
+      setErr('起始行不能是负数')
+      return
+    }
+    void run('add_node', {
+      kind,
+      name: newName.trim(),
+      rel_path: newFile.trim(),
+      line: ln,
+      line_end: le >= ln ? le : -1,
+    }, `已添加「${newName.trim()}」`)
+    setNewName('')
+    setNewFile('')
+    setNewLine('')
+    setNewLineEnd('')
+  }
+
+  const modeButton = (value: Mode, label: string) => ({
+    type: 'button' as const,
+    onClick: () => { setMode(value); setErr('') },
+    style: {
+      flex: 1,
+      border: 'none',
+      background: mode === value ? 'var(--accent, #2563eb)' : 'transparent',
+      color: mode === value ? '#fff' : 'var(--text-muted, #64748b)',
+      borderRadius: 8,
+      padding: '6px 10px',
+      fontSize: 12,
+      cursor: 'pointer',
+      fontWeight: mode === value ? 600 : 400,
+    },
+  })
+
+  const inputStyle = { width: '100%', fontSize: 12, boxSizing: 'border-box' as const }
+  const softButton = {
+    type: 'button' as const,
     border: '1px solid var(--card-border)',
     background: '#fff',
+    borderRadius: 8,
+    padding: '6px 10px',
+    fontSize: 11.5,
     cursor: 'pointer',
     color: 'var(--text-main)',
-  } as const
+  }
 
   return (
-    <aside style={box}>
-      {/* 头 */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '10px 14px',
-          borderBottom: '1px solid var(--card-border)',
-        }}
-      >
-        <GitBranch size={14} />
-        <b style={{ fontSize: 13 }}>改图</b>
-        <span className="faint" style={{ fontSize: 11 }}>
-          解析不准的地方，这里补
-        </span>
-        <button type="button" onClick={onClose} style={{ ...btn, marginLeft: 'auto', border: 'none' }}>
+    <aside
+      style={{
+        position: 'fixed',
+        top: 0,
+        right: 0,
+        bottom: 0,
+        width: 468,
+        maxWidth: '94vw',
+        zIndex: 60,
+        background: 'var(--surface, #fff)',
+        borderLeft: '1px solid var(--card-border)',
+        boxShadow: '-16px 0 48px rgba(0,0,0,.10)',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 10px' }}>
+        <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--accent-soft, #eff6ff)', display: 'grid', placeItems: 'center', color: 'var(--accent, #2563eb)' }}>
+          <GitBranch size={15} />
+        </div>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 14, fontWeight: 650 }}>修补图谱</div>
+          <div className="faint" style={{ fontSize: 10.5, marginTop: 1 }}>解析不准的地方，在这里补</div>
+        </div>
+        <button type="button" onClick={onClose} style={{ ...softButton, border: 'none', padding: 6 }}>
           <X size={14} />
         </button>
       </div>
 
-      {/* 搜索 */}
-      <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--card-border)' }}>
-        <div style={{ position: 'relative' }}>
-          <Search size={13} style={{ position: 'absolute', left: 8, top: 8, opacity: 0.5 }} />
-          <input
-            className="input"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="搜节点名 / 文件"
-            style={{ width: '100%', paddingLeft: 26, fontSize: 12.5 }}
-          />
+      <div style={{ padding: '0 16px 10px' }}>
+        <div style={{ display: 'flex', gap: 4, padding: 3, borderRadius: 10, background: 'rgba(127,127,127,.08)' }}>
+          <button {...modeButton('node', '修节点')} />
+          <button {...modeButton('edge', '补关系')} />
+          <button {...modeButton('add', '加节点')} />
         </div>
-        <div style={{ maxHeight: 150, overflow: 'auto', marginTop: 8 }}>
-          {hits.map((n) => (
+      </div>
+
+      <div style={{ margin: '0 16px 10px', padding: '8px 10px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)' }}>
+        <div className="faint" style={{ fontSize: 10.5, marginBottom: 6 }}>这次修改的原因</div>
+        <div style={{ display: 'flex', gap: 5, overflowX: 'auto', paddingBottom: 4 }}>
+          {REASON_CHIPS.map((r) => (
             <button
-              key={n.vid}
+              key={r}
               type="button"
-              onClick={() => setSel(n)}
+              onClick={() => setReason(r)}
               style={{
-                display: 'block',
-                width: '100%',
-                textAlign: 'left',
-                padding: '3px 6px',
-                fontSize: 12,
-                fontFamily: 'inherit',
-                background: sel?.vid === n.vid ? 'rgba(0,0,0,.05)' : 'transparent',
-                border: 'none',
-                borderRadius: 4,
+                flex: 'none',
+                border: reason === r ? '1px solid var(--accent, #2563eb)' : '1px solid var(--card-border)',
+                background: reason === r ? 'var(--accent-soft, #eff6ff)' : 'transparent',
+                color: reason === r ? 'var(--accent, #2563eb)' : 'var(--text-muted)',
+                borderRadius: 999,
+                padding: '2px 8px',
+                fontSize: 10.5,
                 cursor: 'pointer',
               }}
             >
-              {n.name}
-              <span className="faint" style={{ marginLeft: 6, fontSize: 10.5 }}>
-                {n.rel_path ? `${n.rel_path}:${n.line}` : n.kind}
-              </span>
-              {sel && sel.vid !== n.vid && (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    ask('add_edge', { from: sel.vid, to: n.vid, type: 'call' }, `${sel.name} → ${n.name}`)
-                  }}
-                  style={{
-                    marginLeft: 6,
-                    fontSize: 10,
-                    color: '#fff',
-                    background: '#111',
-                    borderRadius: 3,
-                    padding: '0 4px',
-                  }}
-                >
-                  连
-                </span>
-              )}
+              {r}
             </button>
           ))}
-          {hits.length === 0 && (
-            <div className="faint" style={{ fontSize: 11.5, padding: 6 }}>
-              没找到 —— 可以用下面的「加一个节点」。
-            </div>
-          )}
         </div>
+        <input
+          className="input"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="或写一句具体原因"
+          style={{ ...inputStyle, marginTop: 4 }}
+        />
       </div>
 
-      {/* 主体 */}
-      <div style={{ flex: 1, overflow: 'auto', padding: '10px 14px' }}>
-        {!sel && (
-          <div className="faint" style={{ fontSize: 12, lineHeight: 1.7 }}>
-            先在上面选一个节点，再补/改/删它和别的关系。
+      {mode !== 'add' && (
+        <div style={{ padding: '0 16px 10px' }}>
+          <div style={{ position: 'relative' }}>
+            <Search size={13} style={{ position: 'absolute', left: 9, top: 9, opacity: .5 }} />
+            <input
+              className="input"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={mode === 'edge' ? (sel ? '搜索要连到的节点' : '搜索起点节点') : '搜索节点名 / 文件'}
+              style={{ ...inputStyle, paddingLeft: 28 }}
+            />
+          </div>
+        </div>
+      )}
+
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '0 16px 16px' }}>
+        {err && <div style={{ color: '#c00', fontSize: 11.5, marginBottom: 8 }}>{err}</div>}
+        {notice && (
+          <div style={{ padding: '7px 9px', marginBottom: 10, borderRadius: 8, background: 'var(--accent-soft, #eff6ff)', color: 'var(--accent, #2563eb)', fontSize: 11.5, lineHeight: 1.6 }}>
+            {notice}
           </div>
         )}
 
-        {sel && (
+        {mode === 'node' && (
           <>
-            <div style={{ fontSize: 13, fontWeight: 600 }}>{sel.name}</div>
-            <div className="faint" style={{ fontSize: 11, marginBottom: 10 }}>
-              {sel.rel_path ? `${sel.rel_path}:${sel.line} · ${sel.kind}` : sel.kind}
+            <div style={{ margin: '0 -8px 8px', maxHeight: 190, overflowY: 'auto' }}>
+              {hits.map((n) => (
+                <SelectorRow key={n.vid} node={n} active={sel?.vid === n.vid} onSelect={() => setSel(n)} />
+              ))}
+              {hits.length === 0 && <div className="faint" style={{ fontSize: 11.5, padding: 10 }}>没找到节点，可以切到「加节点」。</div>}
             </div>
 
-            {/* 改名 / 改类型（内联，不用 prompt） */}
-            <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
-              <input
-                className="input"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                placeholder="名字"
-                style={{ flex: 1, fontSize: 12 }}
-              />
-              <input
-                className="input"
-                value={editKind}
-                onChange={(e) => setEditKind(e.target.value)}
-                placeholder="类型"
-                style={{ width: 92, fontSize: 12 }}
-              />
-            </div>
-            <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
-              <input
-                className="input"
-                value={editLine}
-                onChange={(e) => setEditLine(e.target.value)}
-                placeholder="起始行"
-                style={{ width: 88, fontSize: 12 }}
-              />
-              <input
-                className="input"
-                value={editLineEnd}
-                onChange={(e) => setEditLineEnd(e.target.value)}
-                placeholder="结束行"
-                style={{ width: 88, fontSize: 12 }}
-              />
-              <span className="faint" style={{ fontSize: 10.5, alignSelf: 'center' }}>
-                ⚠ 改行号会换掉 vid（手补项和笔记的锚点会跟着变）
-              </span>
-            </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-              <button
-                type="button"
-                style={btn}
-                onClick={() =>
-                  ask(
-                    'update_node',
-                    {
-                      vid: sel.vid,
-                      name: editName.trim() || undefined,
-                      kind: editKind.trim() || undefined,
-                      line: editLine.trim() === '' ? undefined : Number(editLine),
-                      line_end: editLineEnd.trim() === '' ? undefined : Number(editLineEnd),
-                    },
-                    `改「${sel.name}」`,
-                  )
-                }
-              >
-                <Pencil size={11} /> 保存修改
-              </button>
-              <button
-                type="button"
-                style={{ ...btn, color: '#c00' }}
-                onClick={() => ask('remove_node', { vid: sel.vid }, `删掉节点「${sel.name}」`)}
-              >
-                <Trash2 size={11} /> 删节点
-              </button>
-            </div>
+            {!sel ? (
+              <div className="faint" style={{ fontSize: 12, lineHeight: 1.8, padding: '6px 2px' }}>
+                选一个节点后，可以直接改名字、类型；文件和行号放在“更多”里。
+              </div>
+            ) : (
+              <>
+                <div style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                    <Pencil size={13} style={{ color: 'var(--accent, #2563eb)' }} />
+                    <b style={{ fontSize: 12.5 }}>当前节点</b>
+                    <span className="faint" style={{ fontSize: 10.5, marginLeft: 'auto' }}>{kindLabel(sel.kind)}</span>
+                  </div>
+                  <div className="faint" style={{ fontSize: 10.5, marginBottom: 8 }}>
+                    {sel.rel_path ? `${sel.rel_path}:${sel.line}` : '没有文件位置'}
+                  </div>
+                  <input className="input" value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="名字" style={inputStyle} />
+                  <input
+                    className="input"
+                    list="curate-kind-list"
+                    value={editKind}
+                    onChange={(e) => setEditKind(e.target.value)}
+                    placeholder="类型"
+                    style={{ ...inputStyle, marginTop: 6 }}
+                  />
+                  <datalist id="curate-kind-list">
+                    {KIND_OPTIONS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+                    <option value="file">文件</option>
+                  </datalist>
+                  <button type="button" onClick={() => setAdvanced((v) => !v)} style={{ ...softButton, border: 'none', background: 'transparent', padding: '6px 0 0', color: 'var(--text-muted)' }}>
+                    {advanced ? <ChevronUp size={11} /> : <ChevronDown size={11} />} 更多：文件与行号
+                  </button>
+                  {advanced && (
+                    <div style={{ marginTop: 6 }}>
+                      <input className="input" value={editLine} onChange={(e) => setEditLine(e.target.value)} placeholder="起始行" style={{ ...inputStyle, marginBottom: 6 }} />
+                      <input className="input" value={editLineEnd} onChange={(e) => setEditLineEnd(e.target.value)} placeholder="结束行" style={inputStyle} />
+                      <div className="faint" style={{ fontSize: 10.5, marginTop: 6, lineHeight: 1.6 }}>改行号会重新计算节点身份，笔记锚点可能跟着变。</div>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                    <button
+                      type="button"
+                      onClick={saveNode}
+                      disabled={busy}
+                      style={{ ...softButton, background: 'var(--accent, #2563eb)', color: '#fff', border: 'none', flex: 1 }}
+                    >
+                      保存修改
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!confirmDelete) { setConfirmDelete(true); return }
+                        void run('remove_node', { vid: sel.vid }, `已删除「${sel.name}」`)
+                      }}
+                      disabled={busy}
+                      style={{ ...softButton, color: '#c00', borderColor: '#fecaca' }}
+                    >
+                      <Trash2 size={11} /> {confirmDelete ? '确认删除' : '删除节点'}
+                    </button>
+                  </div>
+                </div>
 
-            <div style={label}>加一条关系</div>
-            <div className="faint" style={{ fontSize: 11, marginBottom: 10 }}>
-              在上面搜索结果里，点任意一行右侧的「连」⇒ 从当前节点连到它。
-            </div>
-
-            <div style={label}>出边（{edges.out.length}）</div>
-            {edges.out.map((e) => (
-              <Row
-                key={e.id}
-                text={`—${e.kind === 'calls' ? '调用' : e.kind === 'extends' ? '继承' : e.kind === 'implements' ? '实现' : e.kind === 'contains' ? '包含' : e.kind}→ ${e.to_name || e.dst_vid}${e.line ? ` · 第 ${e.line} 行` : ''}`}
-                file={e.to_file}
-                origin={e.origin}
-                onDel={() => ask('remove_edge', { id: e.id }, '去掉这条关系')} />
-            ))}
-            {edges.out.length === 0 && <div className="faint" style={{ fontSize: 11, marginBottom: 10 }}>没有</div>}
-
-            <div style={{ ...label, marginTop: 12 }}>入边（{edges.in.length}）</div>
-            {edges.in.map((e) => (
-              <Row
-                key={e.id}
-                text={`←${e.kind === 'calls' ? '调用' : e.kind === 'extends' ? '继承' : e.kind === 'implements' ? '实现' : e.kind === 'contains' ? '包含' : e.kind}— ${e.from_name || e.src_vid}${e.line ? ` · 第 ${e.line} 行` : ''}`}
-                file={e.from_file}
-                origin={e.origin}
-                onDel={() => ask('remove_edge', { id: e.id }, '去掉这条关系')} />
-            ))}
-            {edges.in.length === 0 && <div className="faint" style={{ fontSize: 11 }}>没有</div>}
+                <div style={{ marginTop: 14 }}>
+                  <div className="faint" style={{ fontSize: 11, marginBottom: 6 }}>关系</div>
+                  {edges.out.map((e) => (
+                    <EdgeItem
+                      key={`o-${e.id}`}
+                      text={`→ ${e.to_name || e.dst_vid}`}
+                      file={e.to_file}
+                      manual={e.origin === 'manual'}
+                      onDelete={() => void run('remove_edge', { id: e.id }, '已删除这条关系')}
+                    />
+                  ))}
+                  {edges.in.map((e) => (
+                    <EdgeItem
+                      key={`i-${e.id}`}
+                      text={`← ${e.from_name || e.src_vid}`}
+                      file={e.from_file}
+                      manual={e.origin === 'manual'}
+                      onDelete={() => void run('remove_edge', { id: e.id }, '已删除这条关系')}
+                    />
+                  ))}
+                  {edges.out.length === 0 && edges.in.length === 0 && (
+                    <div className="faint" style={{ fontSize: 11.5 }}>没有关系</div>
+                  )}
+                </div>
+              </>
+            )}
           </>
         )}
 
-        {err && <div style={{ color: '#c00', fontSize: 11.5, marginTop: 10 }}>{err}</div>}
-        {notice && (
-          <div
-            style={{
-              marginTop: 10,
-              padding: '6px 8px',
-              fontSize: 11.5,
-              lineHeight: 1.6,
-              background: 'rgba(0,0,0,.03)',
-              border: '1px solid var(--card-border)',
-              borderRadius: 6,
-            }}
-          >
-            {notice}
-            <button
-              type="button"
-              onClick={() => setNotice('')}
-              style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text-faint)', float: 'right' }}
-            >
-              ✕
-            </button>
-          </div>
-        )}
-      </div>
+        {mode === 'edge' && (
+          <>
+            {!sel ? (
+              <>
+                <div className="faint" style={{ fontSize: 11.5, marginBottom: 6 }}>第一步：选起点</div>
+                <div style={{ margin: '0 -8px', maxHeight: 300, overflowY: 'auto' }}>
+                  {hits.map((n) => <SelectorRow key={n.vid} node={n} active={false} onSelect={() => setSel(n)} />)}
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)', marginBottom: 10 }}>
+                  <div className="faint" style={{ fontSize: 10.5, marginBottom: 4 }}>起点</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <b style={{ fontSize: 12.5 }}>{sel.name}</b>
+                    <span className="faint" style={{ fontSize: 10.5, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sel.rel_path}</span>
+                    <button type="button" onClick={() => setSel(null)} style={{ ...softButton, marginLeft: 'auto', padding: '2px 7px', fontSize: 10.5 }}>更换</button>
+                  </div>
+                </div>
 
-      {/* 底部：加节点 */}
-      <div style={{ borderTop: '1px solid var(--card-border)', padding: '10px 14px' }}>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <input
-            className="input"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="新节点名"
-            style={{ flex: 1, fontSize: 12 }}
-          />
-          {/* ★ 空白结构：只有名字和类型，⛔ 不问文件、不问行号 ⚠ */}
-          {blank ? (
+                <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 8 }}>
+                  {EDGE_KINDS.map((k) => (
+                    <button
+                      key={k.value}
+                      type="button"
+                      onClick={() => setEdgeKind(k.value)}
+                      style={{
+                        flex: 'none',
+                        border: edgeKind === k.value ? '1px solid var(--accent, #2563eb)' : '1px solid var(--card-border)',
+                        background: edgeKind === k.value ? 'var(--accent-soft, #eff6ff)' : 'transparent',
+                        color: edgeKind === k.value ? 'var(--accent, #2563eb)' : 'var(--text-muted)',
+                        borderRadius: 999,
+                        padding: '3px 9px',
+                        fontSize: 10.5,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {k.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="faint" style={{ fontSize: 11.5, marginBottom: 6 }}>第二步：选目标</div>
+                <div style={{ margin: '0 -8px', maxHeight: 300, overflowY: 'auto' }}>
+                  {hits.filter((n) => n.vid !== sel.vid).map((n) => (
+                    <SelectorRow
+                      key={n.vid}
+                      node={n}
+                      active={false}
+                      action
+                      actionLabel="连到"
+                      onSelect={() => setSel(n)}
+                      onAction={() => void run('add_edge', { from: sel.vid, to: n.vid, type: edgeKind }, `已添加：${sel.name} → ${n.name}`)}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {mode === 'add' && (
+          <div style={{ padding: '12px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)' }}>
+            <div className="faint" style={{ fontSize: 10.5, marginBottom: 6 }}>新节点</div>
+            <input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="名字" style={inputStyle} />
             <input
               className="input"
+              list="curate-new-kind-list"
               value={newKind}
               onChange={(e) => setNewKind(e.target.value)}
-              placeholder="类型（人物/概念…）"
-              style={{ width: 118, fontSize: 12 }}
+              placeholder="类型"
+              style={{ ...inputStyle, marginTop: 6 }}
             />
-          ) : (
-            <>
-              <input
-                className="input"
-                value={newFile}
-                onChange={(e) => setNewFile(e.target.value)}
-                placeholder="文件路径"
-                style={{ flex: 1, fontSize: 12 }}
-              />
-              <input
-                className="input"
-                value={newLine}
-                onChange={(e) => setNewLine(e.target.value)}
-                placeholder="起始行"
-                style={{ width: 74, fontSize: 12 }}
-              />
-              <input
-                className="input"
-                value={newLineEnd}
-                onChange={(e) => setNewLineEnd(e.target.value)}
-                placeholder="结束行"
-                style={{ width: 74, fontSize: 12 }}
-              />
-            </>
-          )}
-          <button
-            type="button"
-            style={btn}
-            onClick={() => {
-              if (!newName.trim()) {
-                setErr('先写个名字')
-                return
-              }
-              // ★ 空白结构：只传名字和类型（身份是自增号，不看文件行号）
-              if (blank) {
-                ask(
-                  'add_node',
-                  { kind: newKind.trim() || '概念', name: newName.trim() },
-                  `加节点「${newName.trim()}」`,
-                )
-                return
-              }
-              // ⚠ 代码项目：行号是 vid 的一部分：空着填 0，起止颠倒就当没填
-              const ln = Number(newLine) || 0
-              const le = Number(newLineEnd) || -1
-              if (ln < 0) {
-                setErr('起始行填正整数')
-                return
-              }
-              ask(
-                'add_node',
-                {
-                  kind: 'function',
-                  name: newName.trim(),
-                  rel_path: newFile.trim(),
-                  line: ln,
-                  line_end: le >= ln ? le : -1,
-                },
-                `加节点「${newName.trim()}」`,
-              )
-            }}
-          >
-            <Plus size={11} /> 加
-          </button>
-        </div>
-
-        {/* ★★ 重新解析是**修复**，不是日常操作（所有者 2026-10-29）——
-            只给一行小字入口，而且必须先说理由 ⚠
-            空白结构没有源码可解析 ⇒ 整块不显示 */}
-        {canReparse && (
-        <div style={{ marginTop: 8 }}>
-          <button
-            type="button"
-            onClick={() => ask('reparse', {}, '重新解析整个项目')}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              padding: 0,
-              fontSize: 10.5,
-              color: 'var(--text-faint)',
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-              textDecoration: 'underline dotted',
-            }}
-          >
-            图不完整 / 解析出错？重新解析
-          </button>
-          <span className="faint" style={{ fontSize: 10.5, marginLeft: 6 }}>
-            （人手补的节点和边会保留）
-          </span>
-        </div>
+            <datalist id="curate-new-kind-list">
+              {(blank ? BLANK_KIND_OPTIONS : KIND_OPTIONS.map((k) => k.value)).map((k) => <option key={k} value={k} />)}
+            </datalist>
+            {!blank && (
+              <>
+                <button type="button" onClick={() => setAdvanced((v) => !v)} style={{ ...softButton, border: 'none', background: 'transparent', padding: '6px 0 0', color: 'var(--text-muted)' }}>
+                  {advanced ? <ChevronUp size={11} /> : <ChevronDown size={11} />} 更多：文件与行号
+                </button>
+                {advanced && (
+                  <div style={{ marginTop: 6 }}>
+                    <input className="input" value={newFile} onChange={(e) => setNewFile(e.target.value)} placeholder="文件路径" style={{ ...inputStyle, marginBottom: 6 }} />
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input className="input" value={newLine} onChange={(e) => setNewLine(e.target.value)} placeholder="起始行" style={inputStyle} />
+                      <input className="input" value={newLineEnd} onChange={(e) => setNewLineEnd(e.target.value)} placeholder="结束行" style={inputStyle} />
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+            <button
+              type="button"
+              onClick={addNode}
+              disabled={busy}
+              style={{ ...softButton, background: 'var(--accent, #2563eb)', color: '#fff', border: 'none', width: '100%', marginTop: 10 }}
+            >
+              <Plus size={11} /> 添加节点
+            </button>
+          </div>
         )}
       </div>
 
-      {/* 理由弹窗（⚠ reason 必填 —— 半年后你会感谢现在的自己） */}
-      {pending && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: 'rgba(255,255,255,.94)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'center',
-            padding: 24,
-            gap: 10,
-          }}
-        >
-          <div style={{ fontSize: 13, fontWeight: 600 }}>{pending.hint}</div>
-          <div className="faint" style={{ fontSize: 11.5 }}>
-            留一句理由 —— 半年后你会感谢现在的自己。
-          </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {REASONS.map((r) => (
-              <button key={r} type="button" style={{ ...btn, fontSize: 11 }} onClick={() => setReason(r)}>
-                {r}
-              </button>
-            ))}
-          </div>
-          {err && <div style={{ color: '#c00', fontSize: 11.5 }}>{err}</div>}
-          <input
-            className="input"
-            autoFocus
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="为什么改"
-            style={{ fontSize: 12.5 }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void submit()
-            }}
-          />
-          <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-            <button type="button" style={btn} onClick={() => setPending(null)}>
-              取消
-            </button>
+      {canReparse && (
+        <div style={{ borderTop: '1px solid var(--card-border)', padding: '10px 16px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Link2 size={12} className="faint" />
+            <span className="faint" style={{ fontSize: 10.5 }}>图不完整 / 解析出错？</span>
             <button
               type="button"
+              onClick={() => {
+                if (!confirmReparse) { setConfirmReparse(true); return }
+                void run('reparse', {}, '已重新解析')
+              }}
               disabled={busy}
-              style={{ ...btn, background: '#111', color: '#fff', border: 'none' }}
-              onClick={() => void submit()}
+              style={{ ...softButton, border: 'none', padding: '3px 6px', color: confirmReparse ? '#c00' : 'var(--accent, #2563eb)' }}
             >
-              {busy ? '提交中…' : '确认'}
+              <RefreshCw size={11} /> {confirmReparse ? '确认重新解析' : '重新解析'}
             </button>
           </div>
+          <div className="faint" style={{ fontSize: 10, marginTop: 4 }}>人手补的节点和边会保留。</div>
         </div>
       )}
     </aside>
-  )
-}
-
-function Row({
-  text,
-  file,
-  origin,
-  onDel,
-}: {
-  text: string
-  file?: string
-  origin: string
-  onDel: () => void
-}) {
-  const manual = origin === 'manual'
-  return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 6,
-        padding: '3px 0',
-        borderBottom: '1px dashed var(--card-border)',
-      }}
-    >
-      <span style={{ fontSize: 12, fontStyle: manual ? 'italic' : 'normal' }}>{text}</span>
-      {manual && (
-        <span
-          style={{
-            fontSize: 9.5,
-            color: '#8a6d00',
-            border: '1px solid #e5d9a8',
-            borderRadius: 3,
-            padding: '0 3px',
-          }}
-        >
-          人补
-        </span>
-      )}
-      <span
-        className="faint"
-        style={{ fontSize: 10, marginLeft: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-      >
-        {file}
-      </span>
-      <button
-        type="button"
-        onClick={onDel}
-        title="删掉这条关系"
-        style={{
-          marginLeft: 'auto',
-          border: 'none',
-          background: 'transparent',
-          cursor: 'pointer',
-          color: 'var(--text-faint)',
-          padding: 2,
-        }}
-      >
-        <Trash2 size={11} />
-      </button>
-    </div>
   )
 }

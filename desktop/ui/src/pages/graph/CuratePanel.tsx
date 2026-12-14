@@ -342,6 +342,14 @@ export default function CuratePanel({
     setNewLineEnd('')
   }
 
+    const kindChoices = blank
+      ? BLANK_KIND_OPTIONS.map((v) => ({ value: v, label: v }))
+      : KIND_OPTIONS
+    const editKindChoices = kindChoices.some((k) => k.value === editKind)
+      ? kindChoices
+      : [{ value: editKind, label: kindLabel(editKind) || '当前类型' }, ...kindChoices]
+
+
   const modeButton = (value: Mode, label: string) => ({
     type: 'button' as const,
     onClick: () => { setMode(value); setErr('') },
@@ -488,18 +496,14 @@ export default function CuratePanel({
                     {sel.rel_path ? `${sel.rel_path}:${sel.line}` : '没有文件位置'}
                   </div>
                   <input className="input" value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="名字" style={inputStyle} />
-                  <input
+                  <select
                     className="input"
-                    list="curate-kind-list"
                     value={editKind}
                     onChange={(e) => setEditKind(e.target.value)}
-                    placeholder="类型"
                     style={{ ...inputStyle, marginTop: 6 }}
-                  />
-                  <datalist id="curate-kind-list">
-                    {KIND_OPTIONS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-                    <option value="file">文件</option>
-                  </datalist>
+                  >
+                    {editKindChoices.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+                  </select>
                   <button type="button" onClick={() => setAdvanced((v) => !v)} style={{ ...softButton, border: 'none', background: 'transparent', padding: '6px 0 0', color: 'var(--text-muted)' }}>
                     {advanced ? <ChevronUp size={11} /> : <ChevronDown size={11} />} 更多：文件与行号
                   </button>
@@ -627,17 +631,14 @@ export default function CuratePanel({
           <div style={{ padding: '12px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)' }}>
             <div className="faint" style={{ fontSize: 10.5, marginBottom: 6 }}>新节点</div>
             <input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="名字" style={inputStyle} />
-            <input
+            <select
               className="input"
-              list="curate-new-kind-list"
               value={newKind}
               onChange={(e) => setNewKind(e.target.value)}
-              placeholder="类型"
               style={{ ...inputStyle, marginTop: 6 }}
-            />
-            <datalist id="curate-new-kind-list">
-              {(blank ? BLANK_KIND_OPTIONS : KIND_OPTIONS.map((k) => k.value)).map((k) => <option key={k} value={k} />)}
-            </datalist>
+            >
+              {kindChoices.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+            </select>
             {!blank && (
               <>
                 <button type="button" onClick={() => setAdvanced((v) => !v)} style={{ ...softButton, border: 'none', background: 'transparent', padding: '6px 0 0', color: 'var(--text-muted)' }}>

@@ -39,8 +39,10 @@ export interface RibbonActions {
         path: string
         title?: string
         line?: number | null
-        /** node = 跟随当前节点的源码 tab；file = 固定文件 tab */
+        /** node = 按节点 vid 独立的源码 tab；file = 固定文件 tab */
         sourceMode?: 'node' | 'file'
+        /** sourceMode=node 时必填：节点 vid */
+        nodeId?: number
       }) => void
     /** ★ 侧栏点一块白板 / 新建白板 ⇒ 右栏 tab 里打开 */
     openBoard?: (spec: { boardId: string; nodeId: number; title?: string; focus?: string }) => void

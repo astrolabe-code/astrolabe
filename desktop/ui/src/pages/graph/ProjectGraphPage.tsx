@@ -353,11 +353,12 @@ export default function ProjectGraphPage() {
   type PaneTab =
       | {
           kind: 'source',
-            /** node = 跟随当前节点；file = 固定文件 */
+            /** node = 按 vid 独立；file = 固定文件 */
           id: string
           path: string
           title: string
           line?: number | null
+            nodeId?: number
             sourceMode: 'node' | 'file'
         }
     | {
@@ -400,9 +401,6 @@ export default function ProjectGraphPage() {
 
   type ImitTab = Extract<PaneTab, { kind: 'imitation' }>
   type NoteTab = Extract<PaneTab, { kind: 'note' }>
-    type SourceTab = Extract<PaneTab, { kind: 'source' }>
-    const isNodeSource = (x: PaneTab): x is SourceTab =>
-      x.kind === 'source' && x.sourceMode === 'node'
 
     const restoreTabs = (): PaneTab[] => {
       const saved: SavedPaneTab[] = savedWorkspace?.paneTabs ?? []
@@ -411,10 +409,13 @@ export default function ProjectGraphPage() {
         if (t.kind === 'source') {
           if (t.path) out.push({
             kind: 'source',
-            id: t.sourceMode === 'file' ? `source:${t.path}` : 'source:node',
+              id: t.sourceMode === 'file'
+                ? `source:${t.path}`
+                : `source:node:${t.nodeId ?? savedWorkspace?.selectedVid ?? 0}`,
             path: t.path,
-            title: t.path.split(/[\\/]/).pop() || '源码',
+              title: t.title || t.path.split(/[\\/]/).pop() || '源码',
             line: t.line ?? null,
+              nodeId: t.nodeId ?? savedWorkspace?.selectedVid ?? undefined,
               sourceMode: t.sourceMode === 'file' ? 'file' : 'node',
           })
         } else if (t.kind === 'imitation') {
@@ -491,7 +492,8 @@ export default function ProjectGraphPage() {
     const savedTabs: SavedPaneTab[] = paneTabs.map((t) => {
       if (t.kind === 'source') {
         return {
-          kind: 'source', id: t.id, path: t.path, title: t.title, line: t.line ?? null,
+            kind: 'source', id: t.id, path: t.path, title: t.title,
+            line: t.line ?? null, nodeId: t.nodeId, sourceMode: t.sourceMode,
         }
       }
       if (t.kind === 'imitation') {
@@ -630,22 +632,20 @@ export default function ProjectGraphPage() {
         const path = spec.path
         if (!path) return
         const mode = spec.sourceMode === 'file' ? 'file' : 'node'
-        const id = mode === 'node' ? 'source:node' : `source:${path}`
-        const title = path.split(/[\\/]/).pop() || '源码'
+        const nodeId = spec.nodeId
+        if (mode === 'node' && nodeId == null) return
+        const id = mode === 'node'
+          ? `source:node:${nodeId}`
+          : `source:${path}`
+        const title = mode === 'node'
+          ? (spec.title || String(nodeId))
+          : (path.split(/[\\/]/).pop() || '源码')
         setPaneTabs((prev) => {
-          // ★ 节点源码只有一个 tab；文件源码按 path 去重。
-          const exists = prev.some((t) => t.kind === 'source'
-            && (mode === 'node'
-              ? t.sourceMode === 'node'
-              : t.sourceMode === 'file' && t.path === path))
-          if (exists) {
-            return prev.map((t) => t.kind === 'source' && t.id === id
-              ? { ...t, path, title, line: spec.line ?? t.line ?? null, sourceMode: mode }
-              : t)
-          }
+          // ★ 节点源码按 vid 去重；文件源码按 path 去重。
+          if (prev.some((t) => t.kind === 'source' && t.id === id)) return prev
           return [...prev, {
             kind: 'source', id, path, title,
-            line: spec.line ?? null, sourceMode: mode,
+            line: spec.line ?? null, nodeId, sourceMode: mode,
           }]
         })
         setActiveTab(id)
@@ -802,20 +802,6 @@ export default function ProjectGraphPage() {
     codeData.openFile(activeSource.path, activeSource.line ?? null)
   }, [activeSource?.id, activeSource?.path, activeSource?.line, codeData])
 
-  /** ★ 节点源码 tab 跟随当前节点；文件源码 tab 固定 path，不受节点选择影响。 */
-  useEffect(() => {
-    if (!selected?.rel_path) return
-    const nodeTitle = selected.rel_path.split(/[\\/]/).pop() || '源码'
-    const nodeLine = selected.line > 0 ? selected.line : null
-    setPaneTabs((prev) => {
-      const t = prev.find(isNodeSource)
-      if (!t) return prev
-      if (t.path === selected.rel_path && t.title === nodeTitle && (t.line ?? null) === nodeLine) return prev
-        return prev.map((x) => isNodeSource(x)
-        ? { ...x, path: selected.rel_path, title: nodeTitle, line: nodeLine }
-        : x)
-    })
-  }, [selected?.vid, selected?.rel_path, selected?.line])
 
   /** 源码 tab 的名字：当前节点所在文件名 */
   /**
@@ -1191,7 +1177,7 @@ export default function ProjectGraphPage() {
                 onOpenCode={(vid) => {
                   setSelectedVid(vid)
                   const n = g?.nodes?.find((x) => x.vid === vid)
-                  if (n?.rel_path) ribbonActions().openSource?.({ path: n.rel_path, title: n.name, line: n.line, sourceMode: 'node' })
+                  if (n?.rel_path) ribbonActions().openSource?.({ path: n.rel_path, title: n.name, line: n.line, sourceMode: 'node', nodeId: vid })
                 }}
               onAddToPath={(vid) => {
                 const node = view?.nodes.find((n) => n.vid === vid)

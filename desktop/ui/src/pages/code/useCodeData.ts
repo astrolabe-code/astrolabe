@@ -49,12 +49,10 @@ export function useCodeData(projectRef: string, node: GraphNode | null): CodeDat
     }
   }, [projectRef, treeVersion])
 
-  // ② 点节点 ⇒ 自动打开对应文件并跳到那一行
-  useEffect(() => {
-    if (!node?.rel_path) return
-    setActivePath(node.rel_path)
-    setFocusLine(node.line > 0 ? node.line : null)
-  }, [node?.rel_path, node?.line, node?.vid])
+  // ★ 当前文件由右栏源码 tab 显式驱动（节点 tab 跟随节点 / 文件 tab 固定文件）。
+  //   ⛔ 不再在这里无条件跟随 node，否则文件 tab 会被节点选择改掉。
+  void node
+
 
   // ③ 读文件内容
   useEffect(() => {

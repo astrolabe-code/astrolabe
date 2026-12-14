@@ -235,7 +235,7 @@ export default function RightSidebar({
       ? `note:${activeNote.id}`
       : imitation
         ? `imitation:${imitation.id}`
-        : activeTab === 'source'
+        : activeTab.startsWith('source:')
           ? 'source'
           : ''
     useEffect(() => {
@@ -265,7 +265,7 @@ export default function RightSidebar({
       ]
     }
     // 只有源码 tab 正在展示时才显示路径；其它空状态/未知 tab 一律不显示。
-    if (activeTab !== 'source' || !node?.rel_path) return []
+    if (!activeTab.startsWith('source:') || !node?.rel_path) return []
     const path = node.rel_path.split('/').filter(Boolean)
     const items: Crumb[] = [{ label: nodeLabel || path[0] || '源码', title: node.rel_path }]
     for (const seg of path) items.push({ label: seg, mono: true })

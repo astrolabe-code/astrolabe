@@ -117,7 +117,7 @@ export default function RibbonPanel({ kind, onClose }: RibbonPanelProps) {
               activePath={codeData.activePath}
               onPickFile={(path) => {
                 const openSource = ribbonActions().openSource
-                if (openSource) openSource({ path })
+                if (openSource) openSource({ path, sourceMode: 'file' })
                 else codeData.pickFile(path)
               }}
               onOpenNote={(n) => {

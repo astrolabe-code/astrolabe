@@ -353,11 +353,12 @@ export default function ProjectGraphPage() {
   type PaneTab =
       | {
           kind: 'source',
-          /** `source:<path>`，一个文件一个 tab */
+            /** node = 跟随当前节点；file = 固定文件 */
           id: string
           path: string
           title: string
           line?: number | null
+            sourceMode: 'node' | 'file'
         }
     | {
         kind: 'imitation'
@@ -399,6 +400,9 @@ export default function ProjectGraphPage() {
 
   type ImitTab = Extract<PaneTab, { kind: 'imitation' }>
   type NoteTab = Extract<PaneTab, { kind: 'note' }>
+    type SourceTab = Extract<PaneTab, { kind: 'source' }>
+    const isNodeSource = (x: PaneTab): x is SourceTab =>
+      x.kind === 'source' && x.sourceMode === 'node'
 
     const restoreTabs = (): PaneTab[] => {
       const saved: SavedPaneTab[] = savedWorkspace?.paneTabs ?? []
@@ -407,10 +411,11 @@ export default function ProjectGraphPage() {
         if (t.kind === 'source') {
           if (t.path) out.push({
             kind: 'source',
-            id: t.id || `source:${t.path}`,
+            id: t.sourceMode === 'file' ? `source:${t.path}` : 'source:node',
             path: t.path,
             title: t.path.split(/[\\/]/).pop() || '源码',
             line: t.line ?? null,
+              sourceMode: t.sourceMode === 'file' ? 'file' : 'node',
           })
         } else if (t.kind === 'imitation') {
           out.push({ ...t, text: '', savedText: '', dirty: false, docVersion: 0 })
@@ -624,16 +629,27 @@ export default function ProjectGraphPage() {
       openSource: (spec) => {
         const path = spec.path
         if (!path) return
-        const id = `source:${path}`
+        const mode = spec.sourceMode === 'file' ? 'file' : 'node'
+        const id = mode === 'node' ? 'source:node' : `source:${path}`
         const title = path.split(/[\\/]/).pop() || '源码'
-        const existed = paneTabsRef.current.some((t) => t.kind === 'source' && t.path === path)
         setPaneTabs((prev) => {
-          if (prev.some((t) => t.kind === 'source' && t.path === path)) return prev
-          return [...prev, { kind: 'source', id, path, title, line: spec.line ?? null }]
+          // ★ 节点源码只有一个 tab；文件源码按 path 去重。
+          const exists = prev.some((t) => t.kind === 'source'
+            && (mode === 'node'
+              ? t.sourceMode === 'node'
+              : t.sourceMode === 'file' && t.path === path))
+          if (exists) {
+            return prev.map((t) => t.kind === 'source' && t.id === id
+              ? { ...t, path, title, line: spec.line ?? t.line ?? null, sourceMode: mode }
+              : t)
+          }
+          return [...prev, {
+            kind: 'source', id, path, title,
+            line: spec.line ?? null, sourceMode: mode,
+          }]
         })
         setActiveTab(id)
         codeData.openFile(path, spec.line ?? null)
-        void existed
       },
     })
     return () => clearRibbon(['openSource'])
@@ -742,7 +758,7 @@ export default function ProjectGraphPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return
-      if (activeTab === 'source') return
+      if (activeTab.startsWith('source:')) return
       e.preventDefault()
       void flushImitSave().catch(() => undefined)
     }
@@ -754,7 +770,7 @@ export default function ProjectGraphPage() {
   const lastTabRef = useRef<string>(activeTab)
   useEffect(() => {
     const prev = lastTabRef.current
-    if (prev !== activeTab && prev !== 'source') {
+    if (prev !== activeTab && !prev.startsWith('source:')) {
       void saveImitById(prev).catch(() => undefined)
     }
     lastTabRef.current = activeTab
@@ -773,6 +789,33 @@ export default function ProjectGraphPage() {
     const t = paneTabs.find((x) => x.id === activeTab)
     return t?.kind === 'board' ? t : null
   }, [paneTabs, activeTab])
+
+
+  const activeSource = useMemo(() => {
+    const t = paneTabs.find((x) => x.id === activeTab)
+    return t?.kind === 'source' ? t : null
+  }, [paneTabs, activeTab])
+
+  /** ★ 激活任一源码 tab 时，把该 tab 的文件/行号灌进 codeData（含页面恢复）。 */
+  useEffect(() => {
+    if (!activeSource?.path) return
+    codeData.openFile(activeSource.path, activeSource.line ?? null)
+  }, [activeSource?.id, activeSource?.path, activeSource?.line, codeData])
+
+  /** ★ 节点源码 tab 跟随当前节点；文件源码 tab 固定 path，不受节点选择影响。 */
+  useEffect(() => {
+    if (!selected?.rel_path) return
+    const nodeTitle = selected.rel_path.split(/[\\/]/).pop() || '源码'
+    const nodeLine = selected.line > 0 ? selected.line : null
+    setPaneTabs((prev) => {
+      const t = prev.find(isNodeSource)
+      if (!t) return prev
+      if (t.path === selected.rel_path && t.title === nodeTitle && (t.line ?? null) === nodeLine) return prev
+        return prev.map((x) => isNodeSource(x)
+        ? { ...x, path: selected.rel_path, title: nodeTitle, line: nodeLine }
+        : x)
+    })
+  }, [selected?.vid, selected?.rel_path, selected?.line])
 
   /** 源码 tab 的名字：当前节点所在文件名 */
   /**
@@ -1148,7 +1191,7 @@ export default function ProjectGraphPage() {
                 onOpenCode={(vid) => {
                   setSelectedVid(vid)
                   const n = g?.nodes?.find((x) => x.vid === vid)
-                  if (n?.rel_path) ribbonActions().openSource?.({ path: n.rel_path, title: n.name, line: n.line })
+                  if (n?.rel_path) ribbonActions().openSource?.({ path: n.rel_path, title: n.name, line: n.line, sourceMode: 'node' })
                 }}
               onAddToPath={(vid) => {
                 const node = view?.nodes.find((n) => n.vid === vid)

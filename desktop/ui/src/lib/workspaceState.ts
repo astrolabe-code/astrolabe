@@ -26,7 +26,9 @@ export type SavedPaneTab =
       path?: string
       title: string
       line?: number | null
-    }
+      /** 节点源码 / 文件源码；旧存档缺省按 node 处理 */
+      sourceMode?: 'node' | 'file'
+      }
   | {
       kind: 'imitation'
       id: string

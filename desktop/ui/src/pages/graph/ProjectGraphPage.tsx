@@ -1309,7 +1309,8 @@ export default function ProjectGraphPage() {
                 }}
                 saveError={saveErr}
                 activeNote={activeNote}
-                  activeBoard={activeBoard}
+                activeBoard={activeBoard}
+                activeSource={activeSource}
                 registerNoteFlush={(fn) => {
                   noteFlushRef.current = fn
                 }}

@@ -55,6 +55,8 @@ interface Props {
   activeNote: { id: string; ref: string; nodeId: number; title: string } | null
   /** ★ 当前激活的白板 tab（null = 不是白板） */
   activeBoard: { id: string; boardId: string; nodeId: number; title: string; focus?: string } | null
+  /** ★ 当前激活的源码 tab（null = 不是源码） */
+  activeSource: { id: string; path: string; title: string; line?: number | null; sourceMode: 'node' | 'file' } | null
   /** ★ 笔记页把「关闭前落盘」函数交给容器 */
   registerNoteFlush?: (fn: (() => Promise<void>) | null) => void
   /** ★ 笔记页上报未保存状态 / 标题（tab 小黑点） */
@@ -102,6 +104,7 @@ export default function RightSidebar({
   saveError,
   activeNote,
   activeBoard,
+  activeSource,
   registerNoteFlush,
   onNoteState,
 }: Props) {
@@ -264,12 +267,17 @@ export default function RightSidebar({
         { label: imitation.name, mono: true, muted: false },
       ]
     }
-    // 只有源码 tab 正在展示时才显示路径；其它空状态/未知 tab 一律不显示。
-    if (!activeTab.startsWith('source:') || !node?.rel_path) return []
-    const path = node.rel_path.split('/').filter(Boolean)
-    const items: Crumb[] = [{ label: nodeLabel || path[0] || '源码', title: node.rel_path }]
-    for (const seg of path) items.push({ label: seg, mono: true })
-    if (node.line) items.push({ label: `:${node.line}`, mono: true, muted: true })
+    // ★ 源码面包屑只跟当前源码 tab 配对，不跟 node 走。
+    if (!activeSource?.path) return []
+    const path = activeSource.path.replace(/\\/g, '/').split('/').filter(Boolean)
+    const items: Crumb[] = path.map((seg, i) => ({
+      label: seg,
+      title: path.slice(0, i + 1).join('/'),
+      mono: true,
+      muted: i < path.length - 1,
+    }))
+    const line = activeSource.line ?? focusLine
+    if (line && line > 0) items.push({ label: `:${line}`, mono: true, muted: true })
     return items
   })()
 

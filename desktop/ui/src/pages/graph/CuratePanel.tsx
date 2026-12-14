@@ -254,7 +254,8 @@ export default function CuratePanel({
     setEditName(sel.name)
     setEditKind(sel.kind)
     setEditLine(String((sel as { line?: number }).line ?? ''))
-    setEditLineEnd(String((sel as { line_end?: number | null }).line_end ?? ''))
+    const endLine = (sel as { line_end?: number | null }).line_end ?? -1
+    setEditLineEnd(endLine > 0 ? String(endLine) : '')
     setAdvanced(false)
     setConfirmDelete(false)
     void loadEdges(sel.vid)
@@ -509,32 +510,34 @@ export default function CuratePanel({
                   </button>
                   {advanced && (
                     <div style={{ marginTop: 6 }}>
-                      <input className="input" value={editLine} onChange={(e) => setEditLine(e.target.value)} placeholder="起始行" style={{ ...inputStyle, marginBottom: 6 }} />
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <input className="input" value={editLine} onChange={(e) => setEditLine(e.target.value)} placeholder="起始行" style={inputStyle} />
+                        </div>
                       <input className="input" value={editLineEnd} onChange={(e) => setEditLineEnd(e.target.value)} placeholder="结束行" style={inputStyle} />
                       <div className="faint" style={{ fontSize: 10.5, marginTop: 6, lineHeight: 1.6 }}>改行号会重新计算节点身份，笔记锚点可能跟着变。</div>
                     </div>
                   )}
-                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                    <button
-                      type="button"
-                      onClick={saveNode}
-                      disabled={busy}
-                      style={{ ...softButton, background: 'var(--accent, #2563eb)', color: '#fff', border: 'none', flex: 1 }}
-                    >
-                      保存修改
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!confirmDelete) { setConfirmDelete(true); return }
-                        void run('remove_node', { vid: sel.vid }, `已删除「${sel.name}」`)
-                      }}
-                      disabled={busy}
-                      style={{ ...softButton, color: '#c00', borderColor: '#fecaca' }}
-                    >
-                      <Trash2 size={11} /> {confirmDelete ? '确认删除' : '删除节点'}
-                    </button>
-                  </div>
+                    <div style={{ marginTop: 10 }}>
+                      <button
+                        type="button"
+                        onClick={saveNode}
+                        disabled={busy}
+                        style={{ ...softButton, width: '100%', background: 'var(--accent, #2563eb)', color: '#fff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
+                      >
+                        保存修改
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!confirmDelete) { setConfirmDelete(true); return }
+                          void run('remove_node', { vid: sel.vid }, `已删除「${sel.name}」`)
+                        }}
+                        disabled={busy}
+                        style={{ ...softButton, width: '100%', marginTop: 8, color: '#c00', borderColor: '#fecaca', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
+                      >
+                        <Trash2 size={11} /> {confirmDelete ? '确认删除节点' : '删除节点'}
+                      </button>
+                    </div>
                 </div>
 
                 <div style={{ marginTop: 14 }}>

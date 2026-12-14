@@ -409,7 +409,7 @@ export default function ProjectGraphPage() {
             kind: 'source',
             id: t.id || `source:${t.path}`,
             path: t.path,
-            title: t.title || t.path.split('/').pop() || '源码',
+            title: t.path.split(/[\\/]/).pop() || '源码',
             line: t.line ?? null,
           })
         } else if (t.kind === 'imitation') {
@@ -449,22 +449,6 @@ export default function ProjectGraphPage() {
     [paneTabs],
   )
   const sourceOpen = paneTabs.some((t) => t.kind === 'source')
-
-
-  /** ★ 当前源码 tab 激活时，点节点让它跟随节点（只改当前 tab，不新建/不切换）。 */
-  useEffect(() => {
-    const t = paneTabsRef.current.find((x) => x.id === activeTab)
-    if (t?.kind !== 'source' || !selected?.rel_path) return
-    const title = selected.rel_path.split('/').pop() || '源码'
-    const line = selected.line > 0 ? selected.line : null
-    if (t.path !== selected.rel_path || t.title !== title || (t.line ?? null) !== line) {
-      setPaneTabs((prev) => prev.map((x) =>
-        x.id === activeTab && x.kind === 'source'
-          ? { ...x, path: selected.rel_path, title, line }
-          : x,
-      ))
-    }
-  }, [activeTab, selected?.rel_path, selected?.line])
 
 
   /** 只改仿写那一条 */
@@ -641,7 +625,7 @@ export default function ProjectGraphPage() {
         const path = spec.path
         if (!path) return
         const id = `source:${path}`
-        const title = spec.title || path.split('/').pop() || '源码'
+        const title = path.split(/[\\/]/).pop() || '源码'
         const existed = paneTabsRef.current.some((t) => t.kind === 'source' && t.path === path)
         setPaneTabs((prev) => {
           if (prev.some((t) => t.kind === 'source' && t.path === path)) return prev

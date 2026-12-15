@@ -205,6 +205,7 @@ export default function CuratePanel({
   blank = false,
 }: Props) {
   const [mode, setMode] = useState<Mode>('node')
+    const [nodeStep, setNodeStep] = useState<'search' | 'edit'>('search')
   const [q, setQ] = useState('')
   const [sel, setSel] = useState<GraphNode | null>(null)
   const [edges, setEdges] = useState<{ out: EdgeRow[]; in: EdgeRow[] }>({ out: [], in: [] })
@@ -353,7 +354,7 @@ export default function CuratePanel({
 
   const modeButton = (value: Mode, label: string) => ({
     type: 'button' as const,
-    onClick: () => { setMode(value); setErr('') },
+    onClick: () => { setMode(value); setNodeStep('search'); setSel(null); setErr('') },
     style: {
       flex: 1,
       border: 'none',
@@ -417,6 +418,7 @@ export default function CuratePanel({
         </div>
       </div>
 
+        {!(mode === 'node' && nodeStep === 'search') && (
       <div style={{ margin: '0 16px 10px', padding: '8px 10px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)' }}>
         <div className="faint" style={{ fontSize: 10.5, marginBottom: 6 }}>这次修改的原因</div>
         <div style={{ display: 'flex', gap: 5, overflowX: 'auto', paddingBottom: 4 }}>
@@ -448,8 +450,9 @@ export default function CuratePanel({
           style={{ ...inputStyle, marginTop: 4 }}
         />
       </div>
+        )}
 
-      {mode !== 'add' && (
+        {mode !== 'add' && !(mode === 'node' && nodeStep === 'edit') && (
         <div style={{ padding: '0 16px 10px' }}>
           <div style={{ position: 'relative' }}>
             <Search size={13} style={{ position: 'absolute', left: 9, top: 9, opacity: .5 }} />
@@ -473,81 +476,90 @@ export default function CuratePanel({
         )}
 
         {mode === 'node' && (
-          <>
-            <div style={{ margin: '0 -8px 8px', maxHeight: 190, overflowY: 'auto' }}>
-              {hits.map((n) => (
-                <SelectorRow key={n.vid} node={n} active={sel?.vid === n.vid} onSelect={() => setSel(n)} />
-              ))}
-              {!q.trim() ? (
-                <div className="faint" style={{ fontSize: 11.5, padding: 10 }}>输入节点名或文件路径后，才会显示匹配结果。</div>
-              ) : hits.length === 0 ? (
-                <div className="faint" style={{ fontSize: 11.5, padding: 10 }}>没找到节点，可以换个关键词或切到「加节点」。</div>
-              ) : null}
-            </div>
-
-            {!sel ? (
-              <div className="faint" style={{ fontSize: 12, lineHeight: 1.8, padding: '6px 2px' }}>
-                选一个节点后，可以直接改名字、类型；文件和行号放在“更多”里。
+          nodeStep === 'search' ? (
+            <>
+              <div className="faint" style={{ fontSize: 11.5, marginBottom: 6 }}>搜索要修补的节点</div>
+              <div style={{ margin: '0 -8px 8px', maxHeight: 300, overflowY: 'auto' }}>
+                {hits.map((n) => (
+                  <SelectorRow
+                    key={n.vid}
+                    node={n}
+                    active={false}
+                    onSelect={() => { setSel(n); setNodeStep('edit') }}
+                  />
+                ))}
+                {!q.trim() ? (
+                  <div className="faint" style={{ fontSize: 11.5, padding: 10 }}>输入节点名或文件路径后，才会显示匹配结果。</div>
+                ) : hits.length === 0 ? (
+                  <div className="faint" style={{ fontSize: 11.5, padding: 10 }}>没找到节点，可以换个关键词或切到「加节点」。</div>
+                ) : null}
               </div>
-            ) : (
-              <>
-                <div style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-                    <Pencil size={13} style={{ color: 'var(--accent, #2563eb)' }} />
-                    <b style={{ fontSize: 12.5 }}>当前节点</b>
-                    <span className="faint" style={{ fontSize: 10.5, marginLeft: 'auto' }}>{kindLabel(sel.kind)}</span>
-                  </div>
-                  <div className="faint" style={{ fontSize: 10.5, marginBottom: 8 }}>
-                    {sel.rel_path ? `${sel.rel_path}:${sel.line}` : '没有文件位置'}
-                  </div>
-                  <input className="input" value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="名字" style={inputStyle} />
-                  <select
-                    className="input"
-                    value={editKind}
-                    onChange={(e) => setEditKind(e.target.value)}
-                    style={{ ...inputStyle, marginTop: 6 }}
-                  >
-                    {editKindChoices.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-                  </select>
-                  <button type="button" onClick={() => setAdvanced((v) => !v)} style={{ ...softButton, border: 'none', background: 'transparent', padding: '6px 0 0', color: 'var(--text-muted)' }}>
-                    {advanced ? <ChevronUp size={11} /> : <ChevronDown size={11} />} 更多：文件与行号
-                  </button>
-                  {advanced && (
-                    <div style={{ marginTop: 6 }}>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <input className="input" value={editLine} onChange={(e) => setEditLine(e.target.value)} placeholder="起始行" style={inputStyle} />
-                        </div>
-                      <input className="input" value={editLineEnd} onChange={(e) => setEditLineEnd(e.target.value)} placeholder="结束行" style={inputStyle} />
-                      <div className="faint" style={{ fontSize: 10.5, marginTop: 6, lineHeight: 1.6 }}>改行号会重新计算节点身份，笔记锚点可能跟着变。</div>
-                    </div>
-                  )}
-                    <div style={{ marginTop: 10 }}>
-                      <button
-                        type="button"
-                        onClick={saveNode}
-                        disabled={busy}
-                        style={{ ...softButton, width: '100%', background: 'var(--accent, #2563eb)', color: '#fff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
-                      >
-                        保存修改
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!confirmDelete) { setConfirmDelete(true); return }
-                          void run('remove_node', { vid: sel.vid }, `已删除「${sel.name}」`)
-                        }}
-                        disabled={busy}
-                        style={{ ...softButton, width: '100%', marginTop: 8, color: '#c00', borderColor: '#fecaca', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
-                      >
-                        <Trash2 size={11} /> {confirmDelete ? '确认删除节点' : '删除节点'}
-                      </button>
-                    </div>
+            </>
+          ) : sel ? (
+            <>
+              <button
+                type="button"
+                onClick={() => { setNodeStep('search'); setSel(null); setErr('') }}
+                style={{ ...softButton, border: 'none', background: 'transparent', padding: '2px 0 10px', color: 'var(--text-muted)' }}
+              >
+                ← 返回搜索
+              </button>
+              <div style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                  <Pencil size={13} style={{ color: 'var(--accent, #2563eb)' }} />
+                  <b style={{ fontSize: 12.5 }}>{sel.name}</b>
+                  <span className="faint" style={{ fontSize: 10.5, marginLeft: 'auto' }}>{kindLabel(sel.kind)}</span>
                 </div>
-
-              </>
-            )}
-          </>
+                <div className="faint" style={{ fontSize: 10.5, marginBottom: 8 }}>
+                  {sel.rel_path ? `${sel.rel_path}:${sel.line}` : '没有文件位置'}
+                </div>
+                <input className="input" value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="名字" style={inputStyle} />
+                <select
+                  className="input"
+                  value={editKind}
+                  onChange={(e) => setEditKind(e.target.value)}
+                  style={{ ...inputStyle, marginTop: 6 }}
+                >
+                  {editKindChoices.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+                </select>
+                <button type="button" onClick={() => setAdvanced((v) => !v)} style={{ ...softButton, border: 'none', background: 'transparent', padding: '6px 0 0', color: 'var(--text-muted)' }}>
+                  {advanced ? <ChevronUp size={11} /> : <ChevronDown size={11} />} 更多：文件与行号
+                </button>
+                {advanced && (
+                  <div style={{ marginTop: 6 }}>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input className="input" value={editLine} onChange={(e) => setEditLine(e.target.value)} placeholder="起始行" style={inputStyle} />
+                      <input className="input" value={editLineEnd} onChange={(e) => setEditLineEnd(e.target.value)} placeholder="结束行（可空）" style={inputStyle} />
+                    </div>
+                    <div className="faint" style={{ fontSize: 10.5, marginTop: 6, lineHeight: 1.6 }}>改行号会重新计算节点身份，笔记锚点可能跟着变。</div>
+                  </div>
+                )}
+                <div style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    onClick={saveNode}
+                    disabled={busy}
+                    style={{ ...softButton, width: '100%', background: 'var(--accent, #2563eb)', color: '#fff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
+                  >
+                    保存修改
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!confirmDelete) { setConfirmDelete(true); return }
+                      void run('remove_node', { vid: sel.vid }, `已删除「${sel.name}」`)
+                    }}
+                    disabled={busy}
+                    style={{ ...softButton, width: '100%', marginTop: 8, color: '#c00', borderColor: '#fecaca', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
+                  >
+                    <Trash2 size={11} /> {confirmDelete ? '确认删除节点' : '删除节点'}
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : null
         )}
+
 
         {mode === 'edge' && (
           <>

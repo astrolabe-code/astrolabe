@@ -399,7 +399,20 @@ export default function CuratePanel({
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 10px' }}>
         <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--accent-soft, #eff6ff)', display: 'grid', placeItems: 'center', color: 'var(--accent, #2563eb)' }}>
-          <GitBranch size={15} />
+          {mode === 'node' && nodeStep === 'edit' ? (
+            <button
+              type="button"
+              onClick={() => { setNodeStep('search'); setSel(null); setErr('') }}
+              title="返回搜索"
+              style={{ ...softButton, border: 'none', background: 'transparent', padding: 4, color: 'var(--text-muted)' }}
+            >
+              ←
+            </button>
+          ) : (
+            <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--accent-soft, #eff6ff)', display: 'grid', placeItems: 'center', color: 'var(--accent, #2563eb)' }}>
+              <GitBranch size={15} />
+            </div>
+          )}
         </div>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: 14, fontWeight: 650 }}>修补图谱</div>
@@ -497,13 +510,6 @@ export default function CuratePanel({
             </>
           ) : sel ? (
             <>
-              <button
-                type="button"
-                onClick={() => { setNodeStep('search'); setSel(null); setErr('') }}
-                style={{ ...softButton, border: 'none', background: 'transparent', padding: '2px 0 10px', color: 'var(--text-muted)' }}
-              >
-                ← 返回搜索
-              </button>
               <div style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
                   <Pencil size={13} style={{ color: 'var(--accent, #2563eb)' }} />

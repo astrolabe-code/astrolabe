@@ -404,15 +404,34 @@ export default function CuratePanel({
       }}
     >
         <div style={{ display: 'grid', gridTemplateColumns: '88px minmax(0, 1fr) 28px', alignItems: 'center', gap: 8, padding: '14px 16px 10px' }}>
-          {mode === 'node' && sel ? (
-            <button
-              type="button"
-                onClick={backToSearch}
-              title="返回搜索"
-                style={{ position: 'relative', zIndex: 2, boxSizing: 'border-box', width: 88, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'flex-start', padding: 0, border: 'none', background: 'transparent', color: 'var(--text-muted)', fontSize: 11.5, lineHeight: 1, whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none' }}
-            >
-              ← 返回搜索
-            </button>
+            {mode === 'node' && sel ? (
+              <div style={{ boxSizing: 'border-box', width: 88, height: 28 }}>
+                <button
+                  type="button"
+                  onClick={backToSearch}
+                  title="返回搜索"
+                  style={{
+                    boxSizing: 'border-box',
+                    width: '100%',
+                    height: '100%',
+                    margin: 0,
+                    padding: 0,
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--text-muted)',
+                    font: 'inherit',
+                    fontSize: 11.5,
+                    lineHeight: 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'flex-start',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <span style={{ display: 'inline-block', lineHeight: 1 }}>← 返回搜索</span>
+                </button>
+              </div>
           ) : (
             <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--accent-soft, #eff6ff)', display: 'grid', placeItems: 'center', color: 'var(--accent, #2563eb)' }}>
               <GitBranch size={15} />

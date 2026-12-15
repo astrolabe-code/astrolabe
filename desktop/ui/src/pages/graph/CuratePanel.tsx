@@ -205,7 +205,6 @@ export default function CuratePanel({
   blank = false,
 }: Props) {
   const [mode, setMode] = useState<Mode>('node')
-    const [nodeStep, setNodeStep] = useState<'search' | 'edit'>('search')
   const [q, setQ] = useState('')
   const [sel, setSel] = useState<GraphNode | null>(null)
   const [edges, setEdges] = useState<{ out: EdgeRow[]; in: EdgeRow[] }>({ out: [], in: [] })
@@ -353,8 +352,6 @@ export default function CuratePanel({
 
 
   const backToSearch = () => {
-    setMode('node')
-    setNodeStep('search')
     setSel(null)
     setConfirmDelete(false)
     setErr('')
@@ -363,7 +360,7 @@ export default function CuratePanel({
 
   const modeButton = (value: Mode, label: string) => ({
     type: 'button' as const,
-    onClick: () => { setMode(value); setNodeStep('search'); setSel(null); setErr('') },
+    onClick: () => { setMode(value); setSel(null); setErr('') },
     style: {
       flex: 1,
       border: 'none',
@@ -407,11 +404,10 @@ export default function CuratePanel({
       }}
     >
         <div style={{ display: 'grid', gridTemplateColumns: '88px 1fr 28px', alignItems: 'center', gap: 8, padding: '14px 16px 10px' }}>
-          {mode === 'node' && nodeStep === 'edit' ? (
+          {mode === 'node' && sel ? (
             <button
               type="button"
                 onClick={backToSearch}
-                onClickCapture={backToSearch}
               title="返回搜索"
               style={{ ...softButton, border: 'none', background: 'transparent', padding: '4px 6px', color: 'var(--text-muted)', width: 88, textAlign: 'left' }}
             >
@@ -422,9 +418,9 @@ export default function CuratePanel({
               <GitBranch size={15} />
             </div>
           )}
-          <div style={{ minWidth: 0, textAlign: 'center', pointerEvents: 'none' }}>
+          <div style={{ minWidth: 0, textAlign: 'center' }}>
             <div style={{ fontSize: 14, fontWeight: 650 }}>
-              {mode === 'node' && nodeStep === 'edit' ? '修改节点' : '修补图谱'}
+              {mode === 'node' && sel ? '修改节点' : '修补图谱'}
             </div>
             <div className="faint" style={{ fontSize: 10.5, marginTop: 1 }}>解析不准的地方，在这里补</div>
           </div>
@@ -441,7 +437,7 @@ export default function CuratePanel({
         </div>
       </div>
 
-        {!(mode === 'node' && nodeStep === 'search') && (
+        {!(mode === 'node' && !sel) && (
       <div style={{ margin: '0 16px 10px', padding: '8px 10px', borderRadius: 10, border: '1px solid var(--card-border)', background: 'var(--card, #fff)' }}>
         <div className="faint" style={{ fontSize: 10.5, marginBottom: 6 }}>这次修改的原因</div>
         <div style={{ display: 'flex', gap: 5, overflowX: 'auto', paddingBottom: 4 }}>
@@ -475,7 +471,7 @@ export default function CuratePanel({
       </div>
         )}
 
-        {mode !== 'add' && !(mode === 'node' && nodeStep === 'edit') && (
+        {mode !== 'add' && !(mode === 'node' && sel) && (
         <div style={{ padding: '0 16px 10px' }}>
           <div style={{ position: 'relative' }}>
             <Search size={13} style={{ position: 'absolute', left: 9, top: 9, opacity: .5 }} />
@@ -499,7 +495,7 @@ export default function CuratePanel({
         )}
 
         {mode === 'node' && (
-          nodeStep === 'search' ? (
+          !sel ? (
             <>
               <div className="faint" style={{ fontSize: 11.5, marginBottom: 6 }}>搜索要修补的节点</div>
               <div style={{ margin: '0 -8px 8px', maxHeight: 300, overflowY: 'auto' }}>
@@ -508,7 +504,7 @@ export default function CuratePanel({
                     key={n.vid}
                     node={n}
                     active={false}
-                    onSelect={() => { setSel(n); setNodeStep('edit') }}
+                    onSelect={() => setSel(n)}
                   />
                 ))}
                 {!q.trim() ? (

@@ -410,7 +410,8 @@ export default function CuratePanel({
           {mode === 'node' && nodeStep === 'edit' ? (
             <button
               type="button"
-              onClick={backToSearch}
+                onClick={backToSearch}
+                onClickCapture={backToSearch}
               title="返回搜索"
               style={{ ...softButton, border: 'none', background: 'transparent', padding: '4px 6px', color: 'var(--text-muted)', width: 88, textAlign: 'left' }}
             >
@@ -421,7 +422,7 @@ export default function CuratePanel({
               <GitBranch size={15} />
             </div>
           )}
-          <div style={{ minWidth: 0, textAlign: 'center' }}>
+          <div style={{ minWidth: 0, textAlign: 'center', pointerEvents: 'none' }}>
             <div style={{ fontSize: 14, fontWeight: 650 }}>
               {mode === 'node' && nodeStep === 'edit' ? '修改节点' : '修补图谱'}
             </div>

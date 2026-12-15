@@ -352,6 +352,15 @@ export default function CuratePanel({
       : [{ value: editKind, label: kindLabel(editKind) || '当前类型' }, ...kindChoices]
 
 
+  const backToSearch = () => {
+    setMode('node')
+    setNodeStep('search')
+    setSel(null)
+    setConfirmDelete(false)
+    setErr('')
+  }
+
+
   const modeButton = (value: Mode, label: string) => ({
     type: 'button' as const,
     onClick: () => { setMode(value); setNodeStep('search'); setSel(null); setErr('') },
@@ -397,30 +406,30 @@ export default function CuratePanel({
         flexDirection: 'column',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 10px' }}>
-        <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--accent-soft, #eff6ff)', display: 'grid', placeItems: 'center', color: 'var(--accent, #2563eb)' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '88px 1fr 28px', alignItems: 'center', gap: 8, padding: '14px 16px 10px' }}>
           {mode === 'node' && nodeStep === 'edit' ? (
             <button
               type="button"
-              onClick={() => { setNodeStep('search'); setSel(null); setErr('') }}
+              onClick={backToSearch}
               title="返回搜索"
-              style={{ ...softButton, border: 'none', background: 'transparent', padding: 4, color: 'var(--text-muted)' }}
+              style={{ ...softButton, border: 'none', background: 'transparent', padding: '4px 6px', color: 'var(--text-muted)', width: 88, textAlign: 'left' }}
             >
-              ←
+              ← 返回搜索
             </button>
           ) : (
             <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--accent-soft, #eff6ff)', display: 'grid', placeItems: 'center', color: 'var(--accent, #2563eb)' }}>
               <GitBranch size={15} />
             </div>
           )}
-        </div>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 14, fontWeight: 650 }}>修补图谱</div>
-          <div className="faint" style={{ fontSize: 10.5, marginTop: 1 }}>解析不准的地方，在这里补</div>
-        </div>
-        <button type="button" onClick={onClose} style={{ ...softButton, border: 'none', padding: 6 }}>
-          <X size={14} />
-        </button>
+          <div style={{ minWidth: 0, textAlign: 'center' }}>
+            <div style={{ fontSize: 14, fontWeight: 650 }}>
+              {mode === 'node' && nodeStep === 'edit' ? '修改节点' : '修补图谱'}
+            </div>
+            <div className="faint" style={{ fontSize: 10.5, marginTop: 1 }}>解析不准的地方，在这里补</div>
+          </div>
+          <button type="button" onClick={onClose} style={{ ...softButton, border: 'none', padding: 6 }}>
+            <X size={14} />
+          </button>
       </div>
 
       <div style={{ padding: '0 16px 10px' }}>

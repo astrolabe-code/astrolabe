@@ -9,6 +9,7 @@
  * 修改理由常驻一行，不再用弹窗打断操作。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ChevronDown,
   ChevronUp,
@@ -386,7 +387,7 @@ export default function CuratePanel({
     color: 'var(--text-main)',
   }
 
-  return (
+    return createPortal(
     <aside
       style={{
         position: 'fixed',
@@ -735,6 +736,7 @@ export default function CuratePanel({
           <div className="faint" style={{ fontSize: 10, marginTop: 4 }}>人手补的节点和边会保留。</div>
         </div>
       )}
-    </aside>
-  )
+      </aside>,
+      document.body,
+    )
 }

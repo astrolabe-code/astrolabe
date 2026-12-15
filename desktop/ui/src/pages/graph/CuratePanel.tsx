@@ -232,7 +232,7 @@ export default function CuratePanel({
     const kw = q.trim().toLowerCase()
     const list = kw
       ? nodes.filter((n) => n.name.toLowerCase().includes(kw) || (n.rel_path || '').toLowerCase().includes(kw))
-      : nodes
+      : []
     return list.slice(0, 80)
   }, [q, nodes])
 
@@ -478,7 +478,11 @@ export default function CuratePanel({
               {hits.map((n) => (
                 <SelectorRow key={n.vid} node={n} active={sel?.vid === n.vid} onSelect={() => setSel(n)} />
               ))}
-              {hits.length === 0 && <div className="faint" style={{ fontSize: 11.5, padding: 10 }}>没找到节点，可以切到「加节点」。</div>}
+              {!q.trim() ? (
+                <div className="faint" style={{ fontSize: 11.5, padding: 10 }}>输入节点名或文件路径后，才会显示匹配结果。</div>
+              ) : hits.length === 0 ? (
+                <div className="faint" style={{ fontSize: 11.5, padding: 10 }}>没找到节点，可以换个关键词或切到「加节点」。</div>
+              ) : null}
             </div>
 
             {!sel ? (
@@ -552,6 +556,7 @@ export default function CuratePanel({
                 <div className="faint" style={{ fontSize: 11.5, marginBottom: 6 }}>第一步：选起点</div>
                 <div style={{ margin: '0 -8px', maxHeight: 300, overflowY: 'auto' }}>
                   {hits.map((n) => <SelectorRow key={n.vid} node={n} active={false} onSelect={() => setSel(n)} />)}
+                  {!q.trim() && <div className="faint" style={{ fontSize: 11.5, padding: 10 }}>输入节点名或文件路径，再选择起点。</div>}
                 </div>
               </>
             ) : (

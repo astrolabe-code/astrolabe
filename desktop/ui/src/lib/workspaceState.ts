@@ -54,6 +54,11 @@ export type SavedPaneTab =
       title: string
       focus?: string
     }
+    | {
+        kind: 'curate'
+        id: 'curate'
+        title: string
+      }
 
 export interface ProjectWorkspace {
   version: 1

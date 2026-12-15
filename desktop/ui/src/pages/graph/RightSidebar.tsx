@@ -18,6 +18,7 @@ import CodeViewer from '../code/CodeViewer'
   import { readProjectWorkspace, writeProjectWorkspace } from '../../lib/workspaceState'
 import NoteEditPage from '../notes/NoteEditPage'
   import ThinkingBoard from '../notes/ThinkingBoard'
+  import CuratePanel from './CuratePanel'
   import { useNotes } from '../../query/notes'
 import QaPanel from '../code/QaPanel'
 import MarkdownText from '../../components/ui/MarkdownText'
@@ -59,10 +60,21 @@ interface Props {
   activeSource: { id: string; path: string; title: string; line?: number | null; nodeId?: number; sourceMode: 'node' | 'file' } | null
   /** ★ 节点源码右键“聚焦这个节点” */
   onFocusNode?: (vid: number) => void
+    /** ★ 改图 tab */
+    onCurateTitle?: (title: string) => void
+    curateNodes?: GraphNode[]
+    onCurateChanged?: () => void
+    canReparse?: boolean
+    curateBlank?: boolean
   /** ★ 笔记页把「关闭前落盘」函数交给容器 */
   registerNoteFlush?: (fn: (() => Promise<void>) | null) => void
   /** ★ 笔记页上报未保存状态 / 标题（tab 小黑点） */
   onNoteState?: (id: string, s: { dirty: boolean; title: string }) => void
+}
+
+/** ★ 只读源码里的 Markdown 文件用 Markdown 渲染；仿写文件不在这里判断。 */
+function isMarkdownPath(path?: string): boolean {
+  return /\.(md|markdown)$/i.test(String(path || '').split('?')[0])
 }
 
 const LOWER_LABEL: Record<LowerTab, string> = {
@@ -108,6 +120,11 @@ export default function RightSidebar({
   activeBoard,
   activeSource,
     onFocusNode,
+      onCurateTitle,
+      curateNodes,
+      onCurateChanged,
+      canReparse = true,
+      curateBlank = false,
   registerNoteFlush,
   onNoteState,
 }: Props) {
@@ -661,16 +678,26 @@ export default function RightSidebar({
                   minHeight: 0,
                 }}
               >
-                  {activeBoard ? (
-                    <ThinkingBoard
-                      open
-                      projectRef={projectRef}
-                      nodeId={activeBoard.nodeId}
-                      boardId={activeBoard.boardId}
-                      notes={notesQ.data || []}
-                      focusCardId={activeBoard.focus}
-                      onClose={() => onCloseTab(activeBoard.id)}
-                    />
+                    {activeTab === 'curate' ? (
+                      <CuratePanel
+                        projectRef={projectRef}
+                        nodes={curateNodes ?? []}
+                        onClose={() => onCloseTab('curate')}
+                        onChanged={() => onCurateChanged?.()}
+                        canReparse={canReparse}
+                        blank={curateBlank}
+                        onTitleChange={onCurateTitle}
+                      />
+                    ) : activeBoard ? (
+                        <ThinkingBoard
+                          open
+                          projectRef={projectRef}
+                          nodeId={activeBoard.nodeId}
+                          boardId={activeBoard.boardId}
+                          notes={notesQ.data || []}
+                          focusCardId={activeBoard.focus}
+                          onClose={() => onCloseTab(activeBoard.id)}
+                        />
                   ) : activeNote ? (
                   // ★ 笔记编辑页嵌入（和仿写一样在右栏里写，⛔ 不跳独立页面）
                   <NoteEditPage
@@ -731,6 +758,13 @@ export default function RightSidebar({
                   <div style={{ padding: 20, fontSize: 12.5, color: 'var(--text-muted)' }}>
                     这个文件太大，没有收进源码快照（{source.skip_reason || 'too_large'}）。
                   </div>
+                  ) : source && isMarkdownPath(activeSource?.path || source.path) ? (
+                    <div
+                      className="app-scroll"
+                      style={{ height: '100%', overflowY: 'auto', padding: '14px 16px' }}
+                    >
+                      <MarkdownText text={source.text} loose />
+                    </div>
                 ) : source ? (
                   <CodeViewer text={source.text} lang={source.lang} focus={focusLine} onCaretChange={reportSourceCaret}
                     onFocusNode={activeSource?.sourceMode === 'node' && activeSource.nodeId && onFocusNode

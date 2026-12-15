@@ -17,7 +17,6 @@ import { errorMessage } from '../../api/errors'
 import { langFromPath } from '../../api/code'
 import { personalApi } from '../../api/personal'
 import { useAutoSave } from '../../lib/useAutoSave'
-import CuratePanel from './CuratePanel'
 import { useFullGraph } from '../../query/graph'
 import { useProject } from '../../query/projects'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
@@ -149,8 +148,6 @@ export default function ProjectGraphPage() {
   const beforeShowAllRef = useRef<number | null>(null)
   const [pathOpen, setPathOpen] = useState(false)
   const [learnPathOpen, setLearnPathOpen] = useState(false)
-  /** ★★ 改图抽屉（个人版核心兜底能力）⚠ */
-  const [curateOpen, setCurateOpen] = useState(false)
   // ★ 搜索胶囊是否展开
   const [searchOpen, setSearchOpen] = useState(false)
   // ★★ 画布全屏已改为工作台 SplitPane 拉满：由 App 注册 maximizeCanvasFullscreen。
@@ -375,6 +372,11 @@ export default function ProjectGraphPage() {
             nodeId?: number
             sourceMode: 'node' | 'file'
         }
+      | {
+          kind: 'curate'
+          id: 'curate'
+          title: string
+        }
     | {
         kind: 'imitation'
         id: string
@@ -436,10 +438,13 @@ export default function ProjectGraphPage() {
           out.push({ ...t, text: '', savedText: '', dirty: false, docVersion: 0 })
         } else if (t.kind === 'note') {
           out.push({ ...t, dirty: false })
-        } else if (t.kind === 'board') {
-          out.push(t)
+          } else if (t.kind === 'board') {
+            out.push(t)
+          } else if (t.kind === 'curate') {
+            out.push({ kind: 'curate', id: 'curate', title: t.title || '改图' })
+          }
         }
-      }
+
       return out
     }
     const [paneTabs, setPaneTabs] = useState<PaneTab[]>(restoreTabs)
@@ -519,6 +524,9 @@ export default function ProjectGraphPage() {
       if (t.kind === 'note') {
         return { kind: 'note', id: t.id, ref: t.ref, nodeId: t.nodeId, title: t.title }
       }
+        if (t.kind === 'curate') {
+          return { kind: 'curate', id: 'curate', title: t.title }
+        }
       return { kind: 'board', id: t.id, boardId: t.boardId, nodeId: t.nodeId, title: t.title, focus: t.focus }
     })
     writeProjectWorkspace(projectRef, {
@@ -803,6 +811,14 @@ export default function ProjectGraphPage() {
     const t = paneTabs.find((x) => x.id === activeTab)
     return t?.kind === 'board' ? t : null
   }, [paneTabs, activeTab])
+
+  const renameCurateTab = useCallback((title: string) => {
+    setPaneTabs((prev) => {
+      const t = prev.find((x) => x.id === 'curate')
+      if (!t || t.kind !== 'curate' || t.title === title) return prev
+      return prev.map((x) => x.id === 'curate' && x.kind === 'curate' ? { ...x, title } : x)
+    })
+  }, [])
 
 
   const activeSource = useMemo(() => {
@@ -1213,7 +1229,19 @@ export default function ProjectGraphPage() {
     // ★ 图谱面板标题区工具：这些是业务动作，不再占全局顶栏。
     const graphTools: ReactNode = (
       <>
-        <RailButton icon={<GitBranch size={13} />} label="" title="改图：解析不准的地方在这里补" onClick={() => setCurateOpen(true)} />
+        <RailButton
+          icon={<GitBranch size={13} />}
+          label=""
+          title="改图：解析不准的地方在这里补"
+          onClick={() => {
+            setPaneTabs((prev) =>
+              prev.some((t) => t.id === 'curate')
+                ? prev
+                : [...prev, { kind: 'curate', id: 'curate', title: '改图' }],
+            )
+            setActiveTab('curate')
+          }}
+        />
         <RailButton icon={<Route size={13} />} label="" title={`学习路径（${pathItems.length}）`} active={pathOpen} onClick={() => setPathOpen((v) => !v)} />
         <RailButton icon={<Workflow size={13} />} label="" title="AI 学习路径" active={learnPathOpen} onClick={() => setLearnPathOpen((v) => !v)} />
         {(showAllNodes || (shownCount != null && shownCount < orderVids.length)) && (
@@ -1313,6 +1341,11 @@ export default function ProjectGraphPage() {
                 activeBoard={activeBoard}
                 activeSource={activeSource}
                 onFocusNode={focusNodeFromSource}
+                curateNodes={g?.nodes ?? []}
+                onCurateChanged={() => void graph.refetch()}
+                canReparse={!(project.data as unknown as { is_blank?: boolean })?.is_blank}
+                curateBlank={!!(project.data as unknown as { is_blank?: boolean })?.is_blank}
+                onCurateTitle={renameCurateTab}
                 registerNoteFlush={(fn) => {
                   noteFlushRef.current = fn
                 }}
@@ -1367,16 +1400,6 @@ export default function ProjectGraphPage() {
         </div>
       </div>
 
-      {/* ★★ 改图抽屉（解析不准的地方在这里补）⚠ */}
-      <CuratePanel
-        open={curateOpen}
-        projectRef={projectRef}
-        nodes={graph.data?.nodes ?? []}
-        onClose={() => setCurateOpen(false)}
-        onChanged={() => void graph.refetch()}
-        canReparse={!(project.data as unknown as { is_blank?: boolean })?.is_blank}
-        blank={!!(project.data as unknown as { is_blank?: boolean })?.is_blank}
-      />
     </AppLayout>
   )
 }

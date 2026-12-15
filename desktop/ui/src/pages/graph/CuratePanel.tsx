@@ -9,7 +9,6 @@
  * 修改理由常驻一行，不再用弹窗打断操作。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
 import {
   ChevronDown,
   ChevronUp,
@@ -26,7 +25,7 @@ import type { GraphNode } from '../../lib/mergeGraph'
 import { kindLabel } from '../../lib/kindLabel'
 
 interface Props {
-  open: boolean
+    onTitleChange?: (title: string) => void
   projectRef: string
   nodes: GraphNode[]
   onClose: () => void
@@ -197,8 +196,8 @@ function EdgeItem({
 }
 
 export default function CuratePanel({
-  open,
-  projectRef,
+    onTitleChange,
+    projectRef,
   nodes,
   onClose,
   onChanged,
@@ -262,7 +261,10 @@ export default function CuratePanel({
     void loadEdges(sel.vid)
   }, [sel, loadEdges])
 
-  if (!open) return null
+  useEffect(() => {
+    onTitleChange?.(mode === 'node' && sel ? `改图 · ${sel.name}` : '改图')
+  }, [mode, sel, onTitleChange])
+
 
   const run = async (action: string, payload: Record<string, unknown>, okText: string) => {
     const why = reason.trim()
@@ -387,23 +389,14 @@ export default function CuratePanel({
     color: 'var(--text-main)',
   }
 
-    return createPortal(
-    <aside
-      style={{
-        position: 'fixed',
-        top: 0,
-        right: 0,
-        bottom: 0,
-        width: 468,
-        maxWidth: '94vw',
-        zIndex: 60,
-        background: 'var(--surface, #fff)',
-        borderLeft: '1px solid var(--card-border)',
-        boxShadow: '-16px 0 48px rgba(0,0,0,.10)',
-        display: 'flex',
-        flexDirection: 'column',
-      }}
-    >
+    return (
+      <div
+        style={{
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
         <div style={{ display: 'grid', gridTemplateColumns: '88px minmax(0, 1fr) 28px', alignItems: 'center', gap: 8, padding: '14px 16px 10px' }}>
             {mode === 'node' && sel ? (
                 <div style={{ width: 88, height: 28 }}>
@@ -736,7 +729,6 @@ export default function CuratePanel({
           <div className="faint" style={{ fontSize: 10, marginTop: 4 }}>人手补的节点和边会保留。</div>
         </div>
       )}
-      </aside>,
-      document.body,
+      </div>
     )
 }

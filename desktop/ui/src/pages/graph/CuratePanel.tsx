@@ -403,13 +403,13 @@ export default function CuratePanel({
         flexDirection: 'column',
       }}
     >
-        <div style={{ display: 'grid', gridTemplateColumns: '88px 1fr 28px', alignItems: 'center', gap: 8, padding: '14px 16px 10px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '88px minmax(0, 1fr) 28px', alignItems: 'center', gap: 8, padding: '14px 16px 10px' }}>
           {mode === 'node' && sel ? (
             <button
               type="button"
                 onClick={backToSearch}
               title="返回搜索"
-              style={{ ...softButton, border: 'none', background: 'transparent', padding: '4px 6px', color: 'var(--text-muted)', width: 88, textAlign: 'left' }}
+                style={{ position: 'relative', zIndex: 2, boxSizing: 'border-box', width: 88, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'flex-start', padding: 0, border: 'none', background: 'transparent', color: 'var(--text-muted)', fontSize: 11.5, lineHeight: 1, whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none' }}
             >
               ← 返回搜索
             </button>

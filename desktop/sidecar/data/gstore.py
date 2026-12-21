@@ -147,7 +147,7 @@ def _migrate_from_json(c: sqlite3.Connection) -> None:
     try:
         if c.execute("SELECT 1 FROM project LIMIT 1").fetchone() is not None:
             return
-        import projectstore
+        from data import projectstore
 
         items = projectstore.load()
     except Exception:  # noqa: BLE001

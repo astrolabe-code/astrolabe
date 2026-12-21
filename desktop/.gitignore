@@ -7,6 +7,13 @@ node_modules/
 #   里面是 SQLite + 解析出来的仓库，**是用户的私人笔记**，⛔ 绝不入库
 data/
 
+# ★★ 例外：sidecar/data/*.py 是源码，不是用户数据。
+#   这些模块被 core/main.py、data/store.py、data/gstore.py 等直接 import，
+#   ⛔ 必须进库；运行数据（projects.json / *.db / __pycache__）继续忽略。
+!sidecar/data/
+sidecar/data/*
+!sidecar/data/*.py
+
 # ★ 打包产物
 dist_electron/
 out/

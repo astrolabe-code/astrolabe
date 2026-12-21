@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-13 16:07:01",
+  "generated_at": "2026-12-21 08:07:01",
   "dir_exists": true,
   "count": 8,
   "latest": {
@@ -7,7 +7,7 @@
     "size": 176117,
     "mtime": 1794168002,
     "time": "2026-11-09 04:00",
-    "age_hours": 828.1
+    "age_hours": 1012.1
   },
   "kuma_latest": "uptime-kuma-2026-11-03.tar.gz"
 }
